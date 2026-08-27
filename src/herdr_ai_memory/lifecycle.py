@@ -169,12 +169,16 @@ def _local_owner_pid(lease_owner: str) -> int:
 
 
 def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, record: LaunchRecord) -> None:
-    expected_argv = ("run", "--workstream", record.workstream_name, identity.agent)
-    joined = "\0".join(wrapper.argv)
-    if not all(value in wrapper.argv for value in expected_argv) or "ai-memory" not in joined:
+    command = wrapper.argv[1:] if wrapper.argv and Path(wrapper.argv[0]).name == "ai-memory" else ()
+    expected_commands = {
+        ("run", "--new", record.workstream_name, identity.agent),
+        ("run", "--workstream", record.workstream_name, identity.agent),
+        ("run", "--workstream", record.workstream_name, "--fresh", identity.agent),
+    }
+    if tuple(command) not in expected_commands:
         raise PluginError(
             f"process {wrapper.pid} argv {wrapper.argv!r}: "
-            f"expected ai-memory run for {record.workstream_name!r}",
+            f"expected ai-memory run with exact arguments for {record.workstream_name!r}",
         )
     if wrapper.cwd != identity.cwd.resolve() or wrapper.cwd != Path(record.checkout_root):
         raise PluginError(f"process {wrapper.pid} cwd {wrapper.cwd}: expected checkout {record.checkout_root}")
