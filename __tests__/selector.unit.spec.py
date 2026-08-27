@@ -1,0 +1,48 @@
+import subprocess
+import unittest
+
+from herdr_ai_memory.models import Workstream
+from herdr_ai_memory.selector import WorkstreamSelector, fzf_arguments, render_rows, validate_new_name
+
+
+class QueueExecutor:
+    def __init__(self, outputs):
+        self.outputs = iter(outputs)
+
+    def __call__(self, *args, **kwargs):
+        return subprocess.CompletedProcess(args[0], 0, next(self.outputs), "")
+
+
+class SelectorTests(unittest.TestCase):
+    def test_name_validation_rejects_shape_and_duplicate(self):
+        self.assertIn("esperado", validate_new_name("Bad name", lambda _: False))
+        self.assertIn("duplicado", validate_new_name("feature", lambda _: True))
+        self.assertIsNone(validate_new_name("feature-1", lambda _: False))
+
+    def test_rows_dim_active_and_show_empty_notice(self):
+        active = Workstream("feature", "codex", 1_000_000, True)
+        self.assertIn("[em uso]", render_rows([active])[1])
+        self.assertIn("Nenhum workstream", render_rows([])[1])
+
+    def test_resume_cancel_and_new_retry_flows(self):
+        row = Workstream("feature", "codex", 1_000_000, False)
+        resume = WorkstreamSelector(QueueExecutor(["enter\nfeature\tFeature\n"])).choose([row], lambda _: False)
+        cancel = WorkstreamSelector(QueueExecutor(["q\nfeature\tFeature\n"])).choose([row], lambda _: False)
+        names = iter(["Bad name", "new-one"])
+        create = WorkstreamSelector(QueueExecutor(["n\n__new__\t+ Novo\n"]), lambda _: next(names)).choose([], lambda _: False)
+        self.assertEqual((resume.action, resume.workstream_name), ("resume", "feature"))
+        self.assertEqual(cancel.action, "cancel")
+        self.assertEqual((create.action, create.workstream_name), ("new", "new-one"))
+
+    def test_active_and_empty_rows_cannot_be_opened(self):
+        active = Workstream("busy", "codex", 1_000_000, True)
+        executor = QueueExecutor(["enter\nbusy\tBusy\n", "enter\n__new__\t+ Novo\n"])
+        selected = WorkstreamSelector(executor, lambda _: "fresh").choose([active], lambda _: False)
+        self.assertEqual(selected.action, "new")
+
+    def test_fzf_contract_has_normal_and_search_modes(self):
+        arguments = " ".join(fzf_arguments())
+        self.assertIn("--disabled", arguments)
+        self.assertIn("enable-search", arguments)
+        self.assertIn("disable-search", arguments)
+

@@ -1,0 +1,87 @@
+from pathlib import Path
+import subprocess
+import unittest
+
+from herdr_ai_memory.commands import HerdrClient, LayoutBuilder, build_agent_command
+from herdr_ai_memory.errors import PluginError
+
+
+class JsonExecutor:
+    def __init__(self, responses):
+        self.responses = iter(responses)
+        self.commands = []
+
+    def __call__(self, command, **kwargs):
+        self.commands.append(command)
+        return next(self.responses)
+
+
+class RecordingClient:
+    def __init__(self, fail_at=None):
+        self.events = []
+        self.fail_at = fail_at
+
+    def split(self, pane, direction, ratio, cwd):
+        self.events.append(("split", pane, direction, ratio, cwd))
+        return f"{direction}-pane"
+
+    def rename_tab(self, tab, label):
+        self.events.append(("rename", tab, label))
+        if self.fail_at == "rename":
+            raise PluginError("rename failed")
+
+    def run(self, pane, command):
+        self.events.append(("run", pane, command))
+        if self.fail_at == "agent" and command == "agent":
+            raise PluginError("agent response failed")
+        if self.fail_at == "editor" and command == "nvim .":
+            raise PluginError("editor failed")
+
+    def close(self, pane):
+        self.events.append(("close", pane))
+
+
+class CommandTests(unittest.TestCase):
+    def test_agent_command_is_shell_safe_and_has_no_native_arguments(self):
+        command = build_agent_command("new", "feature-1", "codex")
+        self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --new feature-1 codex")
+
+    def test_herdr_client_parses_split_and_builds_argv(self):
+        response = subprocess.CompletedProcess([], 0, '{"result":{"pane":{"pane_id":"p2"}}}', "")
+        executor = JsonExecutor([response])
+        pane = HerdrClient("herdr", executor).split("p1", "down", 0.15, Path("/repo"))
+        self.assertEqual(pane, "p2")
+        self.assertEqual(executor.commands[0][:4], ["herdr", "pane", "split", "p1"])
+
+    def test_herdr_client_reports_failed_and_malformed_commands(self):
+        failed = subprocess.CompletedProcess([], 1, "", "bad")
+        malformed = subprocess.CompletedProcess([], 0, "not json", "")
+        with self.assertRaisesRegex(PluginError, "failed"):
+            HerdrClient("herdr", JsonExecutor([failed])).close("p1")
+        with self.assertRaisesRegex(PluginError, "expected JSON"):
+            HerdrClient("herdr", JsonExecutor([malformed])).close("p1")
+
+    def test_layout_matches_hdl_and_preserves_source_focus(self):
+        client = RecordingClient()
+        LayoutBuilder(client).apply("source", "tab", Path("/repo"), "agent command")
+        self.assertEqual(client.events[0][2:4], ("down", 0.15))
+        self.assertEqual(client.events[1][2:4], ("right", 0.30))
+        self.assertEqual(client.events[-1], ("run", "source", "nvim ."))
+
+    def test_failure_before_process_rolls_back_reverse_order(self):
+        client = RecordingClient("rename")
+        with self.assertRaises(PluginError):
+            LayoutBuilder(client).apply("source", "tab", Path("/repo"), "agent")
+        self.assertEqual(client.events[-2:], [("close", "right-pane"), ("close", "down-pane")])
+
+    def test_failure_after_agent_start_preserves_created_panes(self):
+        client = RecordingClient("editor")
+        with self.assertRaises(PluginError):
+            LayoutBuilder(client).apply("source", "tab", Path("/repo"), "agent")
+        self.assertNotIn("close", [event[0] for event in client.events])
+
+    def test_uncertain_agent_submission_never_rolls_back_panes(self):
+        client = RecordingClient("agent")
+        with self.assertRaises(PluginError):
+            LayoutBuilder(client).apply("source", "tab", Path("/repo"), "agent")
+        self.assertNotIn("close", [event[0] for event in client.events])
