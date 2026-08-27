@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from herdr_ai_memory.app import launch_popup, run_picker
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.models import PluginConfig, ProjectScope, Selection, Workstream
+from herdr_ai_memory.registry import LaunchRecord
 
 
 class FakeRepository:
@@ -61,8 +62,20 @@ class CloseThenCancelSelector:
         return Selection("cancel")
 
 
+class RestartThenCancelSelector:
+    calls = 0
+
+    def choose(self, workstreams, duplicate_check):
+        """Request Fresh restart once, then leave after a failed termination."""
+        self.__class__.calls += 1
+        if self.calls == 1:
+            return Selection("restart_fresh", "feature", True)
+        return Selection("cancel")
+
+
 class RecordingWorkspaceClient:
     closed = []
+    runs = []
 
     def __init__(self, executable):
         """Accept Herdr executable and reset through class fixture."""
@@ -71,6 +84,10 @@ class RecordingWorkspaceClient:
     def close_workspace(self, workspace_id):
         """Record exact workspace close target."""
         self.closed.append(workspace_id)
+
+    def run(self, pane_id, command):
+        """Record command submitted to an existing verified agent pane."""
+        self.runs.append((pane_id, command))
 
 
 class FailingWorkspaceClient(RecordingWorkspaceClient):
@@ -152,6 +169,47 @@ class AppFlowTests(unittest.TestCase):
         status, calls = self.run_selection(Selection("resume", "feature", True))
         self.assertEqual(status, 0)
         self.assertIn("--workstream feature --fresh codex", calls[0][3])
+
+    def test_fresh_restart_terminates_before_launching_new_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "memory.sqlite"
+            database.touch()
+            FakeSelector.selection = Selection("restart_fresh", "feature", True)
+            FakeLayout.calls = []
+            RecordingWorkspaceClient.runs = []
+            record = LaunchRecord("feature", "codex", "workspace-1",
+                                  "workspace-1:agent", directory)
+            terminate = Mock(return_value=record)
+            with patch.multiple(
+                "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
+                require_executables=Mock(), require_database=Mock(),
+                resolve_scope=Mock(return_value=ProjectScope("default", "project", Path(directory))),
+                WorkstreamRepository=FakeRepository, WorkstreamSelector=FakeSelector,
+                _terminate_selection=terminate, HerdrClient=RecordingWorkspaceClient,
+                LayoutBuilder=FakeLayout,
+            ):
+                status = run_picker(self.picker_environment(directory))
+            terminate.assert_called_once()
+            self.assertEqual((status, FakeLayout.calls), (0, []))
+            self.assertEqual(RecordingWorkspaceClient.runs[0][0], "workspace-1:agent")
+            self.assertIn("--workstream feature --fresh codex", RecordingWorkspaceClient.runs[0][1])
+
+    def test_fresh_restart_failure_never_launches_duplicate_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "memory.sqlite"
+            database.touch()
+            RestartThenCancelSelector.calls = 0
+            FakeLayout.calls = []
+            with patch.multiple(
+                "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
+                require_executables=Mock(), require_database=Mock(),
+                resolve_scope=Mock(return_value=ProjectScope("default", "project", Path(directory))),
+                WorkstreamRepository=FakeRepository, WorkstreamSelector=RestartThenCancelSelector,
+                _terminate_selection=Mock(side_effect=PluginError("unsafe target")),
+                LayoutBuilder=FakeLayout,
+            ), patch("builtins.input", return_value=""):
+                status = run_picker(self.picker_environment(directory))
+            self.assertEqual((status, FakeLayout.calls), (0, []))
 
     def test_cancel_does_not_modify_layout(self):
         """Cancellation exits successfully with no pane mutation."""

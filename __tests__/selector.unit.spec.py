@@ -34,16 +34,17 @@ class SelectorTests(unittest.TestCase):
         cancel = WorkstreamSelector(QueueExecutor(["q\nfeature\tFeature\n"])).choose([row], lambda _: False)
         names = iter(["Bad name", "new-one"])
         create = WorkstreamSelector(QueueExecutor(["n\n__new__\t+ Novo\n"]), lambda _: next(names)).choose([], lambda _: False)
-        self.assertEqual((resume.action, resume.workstream_name), ("resume", "feature"))
+        self.assertEqual((resume.action, resume.workstream_name, resume.fresh),
+                         ("resume", "feature", True))
         self.assertEqual(cancel.action, "cancel")
         self.assertEqual((create.action, create.workstream_name), ("new", "new-one"))
 
-    def test_f_toggles_fresh_mode_for_existing_workstream(self):
+    def test_f_toggles_default_fresh_mode_off_for_existing_workstream(self):
         row = Workstream("feature", "codex", 1_000_000, False)
         executor = QueueExecutor(["f\nfeature\tFeature\n", "enter\nfeature\tFeature\n"])
         selected = WorkstreamSelector(executor).choose([row], lambda _: False)
         self.assertEqual((selected.action, selected.workstream_name, selected.fresh),
-                         ("resume", "feature", True))
+                         ("resume", "feature", False))
 
     def test_fresh_toggle_is_ignored_for_new_workstream(self):
         executor = QueueExecutor(["f\n__new__\t+ Novo\n", "n\n__new__\t+ Novo\n"])
@@ -53,9 +54,22 @@ class SelectorTests(unittest.TestCase):
 
     def test_active_and_empty_rows_cannot_be_opened(self):
         active = Workstream("busy", "codex", 1_000_000, True)
-        executor = QueueExecutor(["enter\nbusy\tBusy\n", "enter\n__new__\t+ Novo\n"])
+        executor = QueueExecutor(["f\nbusy\tBusy\n", "enter\nbusy\tBusy\n",
+                                  "enter\n__empty__\tEmpty\n", "enter\n__new__\t+ Novo\n"])
         selected = WorkstreamSelector(executor, lambda _: "fresh").choose([active], lambda _: False)
         self.assertEqual(selected.action, "new")
+
+    def test_default_fresh_restarts_active_row_after_confirmation(self):
+        active = Workstream("busy", "codex", 1_000_000, True)
+        prompts = []
+        selector = WorkstreamSelector(
+            QueueExecutor(["enter\nbusy\tBusy\n"]),
+            lambda prompt: prompts.append(prompt) or "sim",
+        )
+        selected = selector.choose([active], lambda _: False)
+        self.assertEqual((selected.action, selected.workstream_name, selected.fresh),
+                         ("restart_fresh", "busy", True))
+        self.assertIn("sincronizar", prompts[0])
 
     def test_active_row_requires_confirmation_before_termination(self):
         active = Workstream("busy", "codex", 1_000_000, True)
@@ -95,5 +109,5 @@ class SelectorTests(unittest.TestCase):
         self.assertIn("x encerra", arguments)
         self.assertIn("e encerra+fecha", arguments)
         self.assertIn("Fresh: OFF", arguments)
-        self.assertIn("Fresh: ON", " ".join(fzf_arguments(True)))
+        self.assertIn("Fresh: ON", " ".join(fzf_arguments()))
         self.assertIn("start:pos(2)", " ".join(fzf_arguments(True, 2)))

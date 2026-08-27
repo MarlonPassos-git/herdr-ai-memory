@@ -113,9 +113,10 @@ class LifecycleTests(unittest.TestCase):
         procfs = FakeProcfs(self.checkout)
         api = FakeApi()
         terminator = self.terminator(procfs, api)
-        terminator.terminate(self.row, self.checkout, "w1")
+        record = terminator.terminate(self.row, self.checkout, "w1")
         self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
         self.assertEqual(api.calls[0][:2], (self.row.active_run.run_id, "http://memory.test"))
+        self.assertEqual(record.pane_id, "w1:p2")
         self.assertIsNone(self.registry.find(self.checkout, "feature"))
 
     def test_missing_process_uses_official_cancel_for_recorded_stale_lease(self):
