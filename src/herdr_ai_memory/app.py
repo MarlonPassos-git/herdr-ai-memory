@@ -32,7 +32,7 @@ def launch_popup(arguments: list[str] | None = None, environment: dict[str, str]
         pane_id, tab_id, workspace_id = _launcher_context(env)
         cwd = Path.cwd().resolve(strict=True)
         herdr = env.get("HERDR_BIN_PATH") or shutil.which("herdr") or "herdr"
-        config_dir = _plugin_config_dir(herdr)
+        config_dir = plugin_config_dir(herdr)
         ensure_config(config_dir / "config.toml")
         return _open_popup(herdr, pane_id, tab_id, workspace_id, cwd, agent)
     except PluginError as error:
@@ -182,10 +182,6 @@ def _launcher_context(environment: dict[str, str]) -> tuple[str, str, str]:
         found = (pane_id, tab_id, workspace_id)
         raise PluginError(f"pane context {found!r}: expected HERDR_PANE_ID, HERDR_TAB_ID, and HERDR_WORKSPACE_ID")
     return pane_id, tab_id, workspace_id
-
-
-def _plugin_config_dir(herdr: str) -> Path:
-    return plugin_config_dir(herdr, subprocess.run)
 
 
 def _open_popup(herdr: str, pane_id: str, tab_id: str, workspace_id: str, cwd: Path, agent: str) -> int:

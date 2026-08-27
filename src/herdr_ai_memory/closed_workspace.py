@@ -3,7 +3,6 @@
 import json
 import os
 from pathlib import Path
-import socket
 import sys
 import time
 
@@ -11,7 +10,7 @@ from .ai_memory_api import AiMemoryRunClient
 from .config import load_config
 from .database import WorkstreamRepository
 from .errors import PluginError
-from .processes import ProcfsInspector
+from .processes import ProcfsInspector, parse_local_lease_pid
 from .registry import LaunchRecord, LaunchRegistry
 from .scope import resolve_scope
 
@@ -79,13 +78,7 @@ def _release_record(record: LaunchRecord, database_path: Path, registry: LaunchR
 
 
 def _wait_for_herdr_teardown(lease_owner: str, procfs: ProcfsInspector) -> None:
-    host, separator, raw_pid = lease_owner.rpartition(":")
-    if not separator or host not in {socket.gethostname(), socket.gethostname().split(".")[0]}:
-        raise PluginError(f"lease owner {lease_owner!r}: expected local hostname:PID")
-    try:
-        pid = int(raw_pid)
-    except ValueError as error:
-        raise PluginError(f"lease owner {lease_owner!r}: expected local hostname:PID") from error
+    pid = parse_local_lease_pid(lease_owner)
     for _ in range(15):
         if procfs.snapshot(pid) is None:
             return

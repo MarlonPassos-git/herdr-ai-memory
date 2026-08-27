@@ -37,10 +37,11 @@ def _close_workspace(environment: dict[str, str]) -> None:
     config = load_config(config_dir / "config.toml")
     repository = WorkstreamRepository(config.database_path)
     registry = LaunchRegistry(config_dir / "launches.json")
-    checkout = resolve_scope(pane_cwd).checkout_root
+    scope = resolve_scope(pane_cwd)
+    checkout = scope.checkout_root
     record = _current_launch(registry, workspace_id, checkout)
     if record is not None:
-        workstreams = repository.list_for(resolve_scope(pane_cwd))
+        workstreams = repository.list_for(scope)
         _terminate_record(record, workstreams, checkout, workspace_id, herdr,
                           registry, config.database_path)
     HerdrClient(herdr).close_workspace(workspace_id)

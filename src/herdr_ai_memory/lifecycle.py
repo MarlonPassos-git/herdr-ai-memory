@@ -2,13 +2,14 @@
 
 from collections.abc import Callable
 from pathlib import Path
-import socket
 import time
 
 from .ai_memory_api import AiMemoryRunClient
 from .errors import PluginError
 from .models import ActiveRunIdentity, Workstream
-from .processes import FORCED_SIGNAL, GRACEFUL_SIGNAL, ProcfsInspector, ProcessSnapshot
+from .processes import (
+    FORCED_SIGNAL, GRACEFUL_SIGNAL, ProcfsInspector, ProcessSnapshot, parse_local_lease_pid,
+)
 from .registry import LaunchRecord, LaunchRegistry
 
 
@@ -35,7 +36,7 @@ class RunTerminator:
         """
         identity = _require_active_identity(workstream)
         _verify_checkout_ownership(identity, checkout)
-        wrapper_pid = _local_owner_pid(identity.lease_owner)
+        wrapper_pid = parse_local_lease_pid(identity.lease_owner)
         snapshot = self.procfs.snapshot(wrapper_pid)
         record = self._resolve_record(workstream, checkout, workspace_id, identity, snapshot)
         endpoint, token = None, None
@@ -156,16 +157,6 @@ def _verify_checkout_ownership(identity: ActiveRunIdentity, checkout: Path) -> N
     if identity.cwd.resolve() == checkout:
         return
     raise PluginError(f"launch ownership checkout {identity.cwd}: expected current checkout {checkout}")
-
-
-def _local_owner_pid(lease_owner: str) -> int:
-    host, separator, raw_pid = lease_owner.rpartition(":")
-    if not separator or host not in {socket.gethostname(), socket.gethostname().split(".")[0]}:
-        raise PluginError(f"lease owner {lease_owner!r}: expected local hostname:PID")
-    try:
-        return int(raw_pid)
-    except ValueError as error:
-        raise PluginError(f"lease owner {lease_owner!r}: expected local hostname:PID") from error
 
 
 def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, record: LaunchRecord) -> None:

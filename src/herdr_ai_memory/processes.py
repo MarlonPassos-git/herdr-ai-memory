@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import signal
+import socket
 
 from .errors import PluginError
 
@@ -76,6 +77,22 @@ class ProcfsInspector:
         except OSError as error:
             message = f"process group {process_group}: expected signal {signal_number} delivery: {error}"
             raise PluginError(message) from error
+
+
+def parse_local_lease_pid(lease_owner: str, hostnames: set[str] | None = None) -> int:
+    """Return PID only for a lease owned by this host.
+
+    Usage example: ``parse_local_lease_pid("host:123", {"host"}) == 123``.
+    """
+    local_names = ({socket.gethostname(), socket.gethostname().split(".")[0]}
+                   if hostnames is None else hostnames)
+    host, separator, raw_pid = lease_owner.rpartition(":")
+    if not separator or host not in local_names:
+        raise PluginError(f"lease owner {lease_owner!r}: expected local hostname:PID")
+    try:
+        return int(raw_pid)
+    except ValueError as error:
+        raise PluginError(f"lease owner {lease_owner!r}: expected local hostname:PID") from error
 
 
 def _nul_values(path: Path) -> tuple[str, ...]:
