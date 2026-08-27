@@ -52,15 +52,52 @@ Modo normal:
 
 - `j`/`k`: navegar
 - `l`/`Enter`: abrir
+- `x`: encerrar execução da linha `[em uso]`
 - `h`/`q`: cancelar
 - `n`: novo workstream
 - `/`: busca
 
 Na busca, caracteres filtram normalmente e `Esc` retorna ao modo normal.
 
+`x` pede confirmação com nome e agente. Cancelar confirmação volta ao picker sem
+alterar processo, pane, banco ou layout. Após sucesso, lista é consultada
+novamente e workstream fica retomável imediatamente.
+
 Retomada executa `ai-memory run --workstream <nome> <agente>`. Criação executa `ai-memory run --new <nome> <agente>`. V1 não encaminha argumentos nativos nem `--yolo`.
 
 Layout reproduz `hdl`: topo 85%, terminal inferior 15%, editor 70% do topo e agente 30%. Painel original inicia `nvim .`; painel direito recebe `HERDR_AGENT=<agente>`; foco permanece no editor.
+
+## Ciclo de vida
+
+Plugin registra somente launches feitos por ele, vinculando workstream,
+checkout, workspace, pane e agente. Isso permite encerramento fail-closed:
+
+1. confirma registro do launch e identidade completa da run ativa;
+2. valida hostname/PID do lease, `/proc`, CWD, argv, grupo de processos,
+   ancestralidade do shell do pane e IDs exportados pelo AI Memory ao agente;
+3. envia `Ctrl-C` ao pane e aguarda encerramento normal do wrapper;
+4. se necessário, revalida identidade antes de `SIGTERM` e novamente antes de
+   `SIGKILL`;
+5. consulta identidade no endpoint oficial e usa
+   `POST /workstream/runs/{run_id}/cancel` para liberar lease;
+6. mantém popup aberto com progresso ou erro e atualiza lista após sucesso.
+
+PID reutilizado, processo ilegível, pane divergente, outro workspace, outro
+checkout ou launch anterior à instalação desta versão são recusados sem enviar
+sinais. Processo ausente só é tratado como lease obsoleto quando existe registro
+do launch no mesmo workspace e checkout.
+
+Herdr 0.8 expõe hook oficial pós-evento `workspace.closed`. Plugin usa esse hook
+para aguardar teardown dos processos feito pelo próprio Herdr e liberar leases
+registrados via API do AI Memory. Fechar/desanexar janela e `Super+W` não emitem
+`workspace.closed`; portanto não encerram workstream.
+
+Limitação Herdr: hook é posterior ao fechamento. Herdr já aplica sua sequência
+HUP → TERM → KILL aos runtimes; hook não pode adiar ou vetar fechamento para dar
+prazo adicional ao wrapper. Encerramento realmente gracioso fica disponível no
+`x`, enquanto pane ainda existe. Hook pós-fechamento apenas confirma que processo
+sumiu e libera lease; se processo persistir, falha fechado em vez de sinalizar
+alvo não verificável.
 
 ## Integração Codex opcional
 
@@ -79,10 +116,16 @@ Consulte [AI Memory dentro do Herdr](https://github.com/akitaonrails/ai-memory/b
 - Consultas usam parâmetros e nenhuma instrução mutável.
 - Nome novo precisa corresponder a `^[a-z0-9][a-z0-9._-]{0,63}$` e ser único no checkout.
 - Run fica desabilitado somente quando `state = active` e lease ainda não expirou.
+- Toda liberação usa endpoint HTTP oficial do AI Memory; não existe `UPDATE` ou
+  `DELETE` no código do plugin.
+- URL e bearer usam primeiro ambiente `AI_MEMORY_*`, depois `config.toml` ao lado
+  do data dir correspondente ao SQLite configurado.
 - Preflight valida todos os executáveis, config e banco antes de mudar layout.
 - Falha pré-processo fecha apenas panes criados pelo plugin, em ordem reversa.
 
-SQLite de workstreams é interface interna do AI Memory. Versão futura deve preferir endpoint/comando oficial quando disponível.
+SQLite de workstreams continua interface interna somente para leitura e seleção.
+AI Memory 1.32.2 ainda não oferece listagem equivalente completa por CLI/API; a
+mutação de lifecycle já usa endpoint oficial.
 
 ## Desenvolvimento
 
@@ -95,6 +138,8 @@ Testes usam `unittest`, SQLite temporário e processos simulados. Nunca escrevem
 
 Auditoria da exceção única usada na instalação local de AI Memory 1.32.2 está em [`docs/dependency-audit-ai-memory-1.32.2.json`](docs/dependency-audit-ai-memory-1.32.2.json).
 
-## Limites da V1
+## Limites
 
-Sem múltiplos checkouts simultâneos, múltiplos repositórios, seletor visual de agente, hotkey própria ou argumentos nativos. Licença MIT.
+Sem seletor visual de agente, hotkey própria ou argumentos nativos. Runs abertas
+antes da versão 0.2.0 não possuem registro de provenance e são recusadas pelo
+encerramento manual até terminarem ou expirarem normalmente. Licença MIT.
