@@ -48,13 +48,24 @@ class FakeHerdr:
         """Expose one pane and mutate only fixture liveness."""
         self.procfs = procfs
         self.interrupts = []
+        self.exposes_wrapper = True
 
     def list_panes(self, workspace_id):
         """Return one workspace-owned pane."""
-        return [{"pane_id": "w1:p2", "workspace_id": workspace_id}]
+        pane_id = "w1:p2" if self.exposes_wrapper else "w1:p9"
+        return [{"pane_id": pane_id, "workspace_id": workspace_id}]
+
+    def list_all_panes(self):
+        """Expose verified wrapper location for actionable cross-workspace refusal."""
+        return [{"pane_id": "w1:p2", "workspace_id": "w1"}] if self.exposes_wrapper else [
+            {"pane_id": "w2:p2", "workspace_id": "w2"},
+        ]
 
     def process_info(self, pane_id):
         """Return certified shell, process group, and child."""
+        if pane_id == "w1:p9":
+            return {"pane_id": pane_id, "shell_pid": 900, "foreground_process_group_id": 900,
+                    "foreground_processes": []}
         return {"pane_id": pane_id, "shell_pid": 100, "foreground_process_group_id": 700,
                 "foreground_processes": [{"pid": 701}]}
 
@@ -108,6 +119,33 @@ class LifecycleTests(unittest.TestCase):
         self.assertIsNone(self.registry.find(self.checkout, "feature"))
 
     def test_missing_process_uses_official_cancel_for_recorded_stale_lease(self):
+        procfs = FakeProcfs(self.checkout)
+        procfs.alive = False
+        api = FakeApi()
+        self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+        self.assertEqual(api.calls, [(self.row.active_run.run_id, None, None)])
+
+    def test_missing_record_is_recovered_from_verified_current_workspace_pane(self):
+        self.registry.remove(self.checkout, "feature")
+        procfs = FakeProcfs(self.checkout)
+        api = FakeApi()
+        terminator = self.terminator(procfs, api)
+        terminator.terminate(self.row, self.checkout, "w1")
+        self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
+        self.assertEqual(len(api.calls), 1)
+
+    def test_missing_record_refuses_process_outside_current_workspace(self):
+        self.registry.remove(self.checkout, "feature")
+        procfs = FakeProcfs(self.checkout)
+        api = FakeApi()
+        terminator = self.terminator(procfs, api)
+        terminator.herdr.exposes_wrapper = False
+        with self.assertRaisesRegex(PluginError, "belongs to workspace 'w2'.*herdr workspace focus w2"):
+            terminator.terminate(self.row, self.checkout, "w1")
+        self.assertEqual((terminator.herdr.interrupts, api.calls), ([], []))
+
+    def test_missing_process_without_record_releases_stale_lease(self):
+        self.registry.remove(self.checkout, "feature")
         procfs = FakeProcfs(self.checkout)
         procfs.alive = False
         api = FakeApi()

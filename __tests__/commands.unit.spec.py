@@ -77,6 +77,13 @@ class CommandTests(unittest.TestCase):
         HerdrClient("herdr", executor).close_workspace("w1")
         self.assertEqual(executor.commands[0], ["herdr", "workspace", "close", "w1"])
 
+    def test_global_pane_list_uses_official_unscoped_command(self):
+        response = subprocess.CompletedProcess([], 0, '{"result":{"panes":[{"pane_id":"w2:p2"}]}}', "")
+        executor = JsonExecutor([response])
+        panes = HerdrClient("herdr", executor).list_all_panes()
+        self.assertEqual((panes, executor.commands[0]),
+                         ([{"pane_id": "w2:p2"}], ["herdr", "pane", "list"]))
+
     def test_herdr_client_reports_failed_and_malformed_commands(self):
         failed = subprocess.CompletedProcess([], 1, "", "bad")
         malformed = subprocess.CompletedProcess([], 0, "not json", "")
