@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Link local plugin, seed config if absent, and expose launcher.
+
+Usage example: ``python3 scripts/install-local``.
+"""
+
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from herdr_ai_memory.config import ensure_config
+
+PLUGIN_ID = "marlonpassos.herdr-ai-memory"
+
+
+def main() -> int:
+    """Install local development link without replacing user files.
+
+    Usage example: ``raise SystemExit(main())``.
+    """
+    herdr = shutil.which("herdr")
+    if herdr is None:
+        return fail("missing herdr: expected Herdr 0.8.0+ on PATH")
+    subprocess.run([herdr, "plugin", "link", str(ROOT)], check=True)
+    config_dir = subprocess.run(
+        [herdr, "plugin", "config-dir", PLUGIN_ID], check=True,
+        capture_output=True, text=True,
+    ).stdout.strip()
+    ensure_config(Path(config_dir) / "config.toml")
+    return install_launcher(Path.home() / ".local/bin/herdr-ai-memory")
+
+
+def install_launcher(destination: Path) -> int:
+    """Create launcher symlink or accept matching existing link.
+
+    Usage example: ``install_launcher(Path.home() / '.local/bin/tool')``.
+    """
+    source = ROOT / "bin/herdr-ai-memory"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.is_symlink() and destination.resolve() == source:
+        return 0
+    if destination.exists() or destination.is_symlink():
+        return fail(f"launcher {destination}: expected absent path or matching symlink")
+    os.symlink(source, destination)
+    return 0
+
+
+def fail(message: str) -> int:
+    """Print one user-facing setup failure and return nonzero.
+
+    Usage example: ``return fail('missing command')``.
+    """
+    print(f"herdr-ai-memory setup: {message}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
