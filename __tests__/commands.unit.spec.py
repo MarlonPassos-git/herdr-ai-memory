@@ -71,8 +71,9 @@ class CommandTests(unittest.TestCase):
     def test_layout_matches_hdl_and_preserves_source_focus(self):
         client = RecordingClient()
         LayoutBuilder(client).apply("source", "tab", Path("/repo"), "agent command")
-        self.assertEqual(client.events[0][2:4], ("down", 0.15))
-        self.assertEqual(client.events[1][2:4], ("right", 0.30))
+        self.assertEqual(client.events[0][2:4], ("down", 0.85))
+        self.assertEqual(client.events[1][2:4], ("right", 0.70))
+        self.assertIn(("run", "right-pane", "agent command"), client.events)
         self.assertEqual(client.events[-1], ("run", "source", "nvim ."))
 
     def test_failure_before_process_rolls_back_reverse_order(self):
