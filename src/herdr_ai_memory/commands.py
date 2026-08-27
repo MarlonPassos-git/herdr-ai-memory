@@ -98,9 +98,9 @@ class LayoutBuilder:
         created: list[str] = []
         process_started = False
         try:
-            bottom_pane = self.client.split(source_pane, "down", 0.15, cwd)
+            bottom_pane = self.client.split(source_pane, "down", 0.85, cwd)
             created.append(bottom_pane)
-            agent_pane = self.client.split(source_pane, "right", 0.30, cwd)
+            agent_pane = self.client.split(source_pane, "right", 0.70, cwd)
             created.append(agent_pane)
             self.client.rename_tab(tab_id, cwd.name)
             process_started = True
