@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Gracefully close current Herdr workspace when managed by AI Memory."""
+
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from herdr_ai_memory.close_workspace import close_active_workspace
+
+
+if __name__ == "__main__":
+    raise SystemExit(close_active_workspace())

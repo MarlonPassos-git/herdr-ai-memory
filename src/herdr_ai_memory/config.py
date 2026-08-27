@@ -1,12 +1,28 @@
 """Read and initialize user-editable plugin configuration."""
 
 from pathlib import Path
+import subprocess
 import tomllib
 
 from .errors import PluginError
 from .models import PluginConfig
 
 DEFAULT_DATABASE_PATH = Path.home() / ".local/share/ai-memory/db/memory.sqlite"
+PLUGIN_ID = "marlonpassos.herdr-ai-memory"
+
+
+def plugin_config_dir(herdr: str, runner=subprocess.run) -> Path:
+    """Resolve plugin-owned config through Herdr's official API.
+
+    Usage example: ``plugin_config_dir("herdr")``.
+    """
+    result = runner(
+        [herdr, "plugin", "config-dir", PLUGIN_ID], check=False,
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        raise PluginError(f"herdr config-dir failed: {result.stderr.strip()}")
+    return Path(result.stdout.strip()).resolve()
 
 
 def ensure_config(config_path: Path) -> None:
@@ -33,4 +49,3 @@ def load_config(config_path: Path) -> PluginConfig:
     if not isinstance(database_path, str) or not database_path:
         raise PluginError(f"invalid database_path {database_path!r}: expected non-empty string")
     return PluginConfig(Path(database_path).expanduser())
-

@@ -9,7 +9,7 @@ import sys
 
 from .agents import canonical_harness
 from .commands import HerdrClient, LayoutBuilder, build_agent_command
-from .config import ensure_config, load_config
+from .config import PLUGIN_ID, ensure_config, load_config, plugin_config_dir
 from .database import WorkstreamRepository
 from .errors import PluginError
 from .ai_memory_api import AiMemoryRunClient
@@ -20,9 +20,6 @@ from .preflight import require_database, require_executables, require_runtime_co
 from .registry import LaunchRecord, LaunchRegistry
 from .scope import resolve_scope
 from .selector import WorkstreamSelector
-
-PLUGIN_ID = "marlonpassos.herdr-ai-memory"
-
 
 def launch_popup(arguments: list[str] | None = None, environment: dict[str, str] | None = None) -> int:
     """Validate pane context and open 80% by 70% picker popup.
@@ -200,12 +197,7 @@ def _launcher_context(environment: dict[str, str]) -> tuple[str, str, str]:
 
 
 def _plugin_config_dir(herdr: str) -> Path:
-    result = subprocess.run(
-        [herdr, "plugin", "config-dir", PLUGIN_ID], check=False, capture_output=True, text=True,
-    )
-    if result.returncode != 0:
-        raise PluginError(f"herdr config-dir failed: {result.stderr.strip()}")
-    return Path(result.stdout.strip()).resolve()
+    return plugin_config_dir(herdr, subprocess.run)
 
 
 def _open_popup(herdr: str, pane_id: str, tab_id: str, workspace_id: str, cwd: Path, agent: str) -> int:
