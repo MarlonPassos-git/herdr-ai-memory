@@ -29,6 +29,8 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(installer.install_entrypoints(destination), 0)
             self.assertEqual((destination / "herdr-ai-memory").resolve(), installer.ROOT / "bin/herdr-ai-memory")
             self.assertEqual((destination / "herdr-ai-memory-picker").resolve(), installer.ROOT / "scripts/herdr-ai-memory-picker")
+            self.assertEqual((destination / "herdr-ai-memory-close-workspace").resolve(),
+                             installer.ROOT / "scripts/herdr-ai-memory-close-workspace")
 
     def test_entrypoint_link_is_idempotent_and_never_overwrites(self):
         installer = load_installer()

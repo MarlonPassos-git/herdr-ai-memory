@@ -1,0 +1,88 @@
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from herdr_ai_memory.close_workspace import close_active_workspace
+from herdr_ai_memory.errors import PluginError
+from herdr_ai_memory.models import PluginConfig, ProjectScope, Workstream
+from herdr_ai_memory.registry import LaunchRecord
+
+
+class FakeRegistry:
+    records = []
+
+    def __init__(self, path):
+        self.path = path
+
+    def for_workspace(self, workspace_id):
+        return [record for record in self.records if record.workspace_id == workspace_id]
+
+
+class FakeRepository:
+    rows = []
+
+    def __init__(self, database_path):
+        self.database_path = database_path
+
+    def list_for(self, scope):
+        return self.rows
+
+
+class RecordingHerdr:
+    closed = []
+    events = []
+
+    def __init__(self, executable):
+        self.executable = executable
+
+    def close_workspace(self, workspace_id):
+        self.closed.append(workspace_id)
+        self.events.append(f"closed:{workspace_id}")
+
+
+class CloseWorkspaceCommandTests(unittest.TestCase):
+    def environment(self, directory):
+        return {"HERDR_ACTIVE_WORKSPACE_ID": "w1", "HERDR_ACTIVE_PANE_CWD": directory,
+                "HERDR_BIN_PATH": "herdr"}
+
+    def run_close(self, directory, terminate):
+        database = Path(directory) / "memory.sqlite"
+        database.touch()
+        with patch.multiple(
+            "herdr_ai_memory.close_workspace",
+            plugin_config_dir=Mock(return_value=Path(directory)),
+            load_config=Mock(return_value=PluginConfig(database)),
+            resolve_scope=Mock(return_value=ProjectScope("default", "project", Path(directory))),
+            LaunchRegistry=FakeRegistry, WorkstreamRepository=FakeRepository,
+            HerdrClient=RecordingHerdr, RunTerminator=Mock(return_value=Mock(terminate=terminate)),
+        ):
+            return close_active_workspace(self.environment(directory))
+
+    def test_managed_workspace_terminates_before_close(self):
+        with tempfile.TemporaryDirectory() as directory:
+            FakeRegistry.records = [LaunchRecord("feature", "codex", "w1", "p1", directory)]
+            FakeRepository.rows = [Workstream("feature", "codex", 1, True, Mock())]
+            RecordingHerdr.closed = []
+            RecordingHerdr.events = []
+            terminate = Mock(side_effect=lambda *args: RecordingHerdr.events.append("terminated"))
+            status = self.run_close(directory, terminate)
+            self.assertEqual((status, RecordingHerdr.events), (0, ["terminated", "closed:w1"]))
+
+    def test_unmanaged_workspace_uses_normal_close(self):
+        with tempfile.TemporaryDirectory() as directory:
+            FakeRegistry.records = []
+            FakeRepository.rows = []
+            RecordingHerdr.closed = []
+            terminate = Mock()
+            status = self.run_close(directory, terminate)
+            self.assertEqual((status, RecordingHerdr.closed), (0, ["w1"]))
+            terminate.assert_not_called()
+
+    def test_termination_failure_keeps_workspace_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            FakeRegistry.records = [LaunchRecord("feature", "codex", "w1", "p1", directory)]
+            FakeRepository.rows = [Workstream("feature", "codex", 1, True, Mock())]
+            RecordingHerdr.closed = []
+            status = self.run_close(directory, Mock(side_effect=PluginError("unsafe target")))
+            self.assertEqual((status, RecordingHerdr.closed), (1, []))
