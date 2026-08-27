@@ -22,17 +22,17 @@ cd herdr-ai-memory
 python3 scripts/install-local
 ```
 
-For reliable session capture when closing a workspace, bind the Herdr workspace-close
-shortcut to `herdr-ai-memory-close-workspace`. The dispatcher gracefully ends a verified
-plugin-managed run before closing; workspaces without a plugin launch close normally.
+Para capturar sessão ao fechar workspace, associe atalho de fechamento do Herdr
+a `herdr-ai-memory-close-workspace`. Comando encerra execução verificada antes de
+fechar; workspace sem launch do plugin fecha normalmente.
 
 Instalador:
 
 - vincula checkout com `herdr plugin link` e deixa plugin habilitado;
 - cria `$(herdr plugin config-dir marlonpassos.herdr-ai-memory)/config.toml` somente se ausente;
-- cria `~/.local/bin/herdr-ai-memory`, `~/.local/bin/herdr-ai-memory-picker` e
-  `~/.local/bin/herdr-ai-memory-workspace-closed` somente quando caminhos estão
-  livres ou já apontam para entrypoints corretos;
+- cria entrypoints `herdr-ai-memory`, `herdr-ai-memory-picker`,
+  `herdr-ai-memory-close-workspace` e `herdr-ai-memory-workspace-closed` em
+  `~/.local/bin` somente quando caminhos estão livres ou já apontam corretamente;
 - não instala nem atualiza AI Memory e não altera configuração Omarchy, `prefix+c` ou `hdl`.
 
 Config padrão:
@@ -60,7 +60,6 @@ Modo normal:
 - `l`/`Enter`: abrir
 - `f`: alternar `Fresh: OFF/ON`
 - `x`: encerrar execução da linha `[em uso]`
-- `e`: encerrar execução e fechar workspace após sucesso
 - `h`/`q`: cancelar
 - `n`: novo workstream
 - `/`: busca
@@ -80,10 +79,9 @@ finalizar. Fresh pode iniciar próxima sessão, mas não recupera transcript que
 nunca foi sincronizado antes da expiração.
 
 `x` pede confirmação com nome e agente, finaliza execução e retorna à lista.
-`e` pede confirmação explícita adicional, executa mesma finalização e só fecha
-workspace depois do sucesso. Falha na finalização ou no fechamento mantém picker
-disponível com erro. Cancelar confirmação não altera processo, pane, banco ou
-layout.
+`prefix+Backspace` executa mesma finalização e só fecha workspace depois do
+sucesso. Falha mantém workspace aberto com erro. Cancelar confirmação de `x` não
+altera processo, pane, banco ou layout.
 
 Retomada executa `ai-memory run --workstream <nome> [--fresh] <agente>`.
 Criação executa `ai-memory run --new <nome> <agente>`. Plugin não encaminha
