@@ -13,10 +13,11 @@ def resolve_scope(cwd: Path, home: Path | None = None) -> ProjectScope:
     """
     canonical_cwd = cwd.resolve(strict=True)
     checkout_root = resolve_checkout_root(canonical_cwd)
+    main_repo_root = resolve_main_repo_root(canonical_cwd, checkout_root)
     marker_path = find_nearest_marker(canonical_cwd, home or Path.home(), checkout_root)
     marker_values = read_marker_values(marker_path) if marker_path else {}
     workspace = marker_values.get("workspace", "default")
-    project = resolve_project(marker_values, canonical_cwd, checkout_root)
+    project = resolve_project(marker_values, canonical_cwd, main_repo_root)
     return ProjectScope(workspace, project, checkout_root)
 
 
@@ -32,6 +33,21 @@ def resolve_checkout_root(cwd: Path) -> Path:
     if result.returncode != 0:
         return cwd.resolve(strict=True)
     return Path(result.stdout.strip()).resolve(strict=True)
+
+
+def resolve_main_repo_root(cwd: Path, checkout_root: Path) -> Path:
+    """Return main repository root shared by linked worktrees.
+
+    Usage example: ``resolve_main_repo_root(Path.cwd(), Path.cwd())``.
+    """
+    result = subprocess.run(
+        ["git", "-C", str(cwd), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        check=False, capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        return checkout_root
+    common_directory = Path(result.stdout.strip()).resolve(strict=True)
+    return common_directory.parent if common_directory.name == ".git" else checkout_root
 
 
 def find_nearest_marker(cwd: Path, home: Path, checkout_root: Path) -> Path | None:
@@ -92,4 +108,3 @@ def resolve_project(values: dict[str, str], cwd: Path, checkout_root: Path) -> s
     if values and strategy not in {"repo-root", "repo_root"}:
         return cwd.name
     return checkout_root.name
-
