@@ -75,7 +75,7 @@ class AppFlowTests(unittest.TestCase):
                 status = run_picker(self.picker_environment(directory))
             return status, list(FakeLayout.calls)
 
-    def test_popup_launcher_passes_source_pane_cwd_and_dimensions(self):
+    def test_popup_launcher_opens_without_targeting_active_pane(self):
         with tempfile.TemporaryDirectory() as directory:
             environment = {"HERDR_ENV": "1", "HERDR_PANE_ID": "p1", "HERDR_TAB_ID": "t1"}
             completed = subprocess.CompletedProcess([], 0, directory + "\n", "")
@@ -85,7 +85,8 @@ class AppFlowTests(unittest.TestCase):
                  patch("herdr_ai_memory.app.subprocess.run", side_effect=[completed, opened]) as runner:
                 self.assertEqual(launch_popup(["--agent", "codex"], environment), 0)
             command = runner.call_args_list[1].args[0]
-            self.assertIn("--target-pane", command)
+            self.assertNotIn("--target-pane", command)
+            self.assertIn("HERDR_AI_MEMORY_SOURCE_PANE=p1", command)
             self.assertIn("HERDR_AI_MEMORY_SOURCE_CWD=" + directory, command)
             self.assertNotIn("--placement", command)
 
