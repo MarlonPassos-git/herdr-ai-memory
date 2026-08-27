@@ -82,8 +82,10 @@ Layout reproduz `hdl`: topo 85%, terminal inferior 15%, editor 70% do topo e age
 
 ## Ciclo de vida
 
-Plugin registra somente launches feitos por ele, vinculando workstream,
-checkout, workspace, pane e agente. Isso permite encerramento fail-closed:
+Plugin registra launches feitos por ele, vinculando workstream, checkout,
+workspace, pane e agente. Registro ausente de versão anterior só é reconstruído
+quando processo e pane do workspace atual passam pela validação completa. Isso
+permite encerramento fail-closed:
 
 1. confirma registro do launch e identidade completa da run ativa;
 2. valida hostname/PID do lease, `/proc`, CWD, argv, grupo de processos,
@@ -95,10 +97,11 @@ checkout, workspace, pane e agente. Isso permite encerramento fail-closed:
    `POST /workstream/runs/{run_id}/cancel` para liberar lease;
 6. mantém popup aberto com progresso ou erro e atualiza lista após sucesso.
 
-PID reutilizado, processo ilegível, pane divergente, outro workspace, outro
-checkout ou launch anterior à instalação desta versão são recusados sem enviar
-sinais. Processo ausente só é tratado como lease obsoleto quando existe registro
-do launch no mesmo workspace e checkout.
+PID reutilizado, processo ilegível, pane divergente, outro workspace ou outro
+checkout são recusados sem enviar sinais. Quando processo verificado pertence a
+outro workspace, erro informa ID e comando para focá-lo. Processo ausente é
+tratado como lease obsoleto pela identidade oficial da run e checkout atual,
+mesmo quando registro local antigo não existe.
 
 Herdr 0.8 expõe hook oficial pós-evento `workspace.closed`. Plugin usa hook
 somente como recuperação de lease depois do teardown feito pelo próprio Herdr.
