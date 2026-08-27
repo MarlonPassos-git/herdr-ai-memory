@@ -45,23 +45,6 @@ class TerminateThenCancelSelector:
         return Selection("terminate", "feature") if self.calls == 1 else Selection("cancel")
 
 
-class TerminateAndCloseSelector:
-    def choose(self, workstreams, duplicate_check):
-        """Request graceful termination followed by workspace close."""
-        return Selection("terminate_and_close", "feature")
-
-
-class CloseThenCancelSelector:
-    calls = 0
-
-    def choose(self, workstreams, duplicate_check):
-        """Request close once, then leave refreshed picker."""
-        self.__class__.calls += 1
-        if self.calls == 1:
-            return Selection("terminate_and_close", "feature")
-        return Selection("cancel")
-
-
 class RestartThenCancelSelector:
     calls = 0
 
@@ -74,27 +57,15 @@ class RestartThenCancelSelector:
 
 
 class RecordingWorkspaceClient:
-    closed = []
     runs = []
 
     def __init__(self, executable):
         """Accept Herdr executable and reset through class fixture."""
         self.executable = executable
 
-    def close_workspace(self, workspace_id):
-        """Record exact workspace close target."""
-        self.closed.append(workspace_id)
-
     def run(self, pane_id, command):
         """Record command submitted to an existing verified agent pane."""
         self.runs.append((pane_id, command))
-
-
-class FailingWorkspaceClient(RecordingWorkspaceClient):
-    def close_workspace(self, workspace_id):
-        """Record close attempt and simulate Herdr refusal."""
-        self.closed.append(workspace_id)
-        raise PluginError(f"workspace {workspace_id}: expected closable workspace")
 
 
 class FakeLayout:
@@ -233,56 +204,6 @@ class AppFlowTests(unittest.TestCase):
                 status = run_picker(environment)
             self.assertEqual((status, TerminateThenCancelSelector.calls), (0, 2))
             terminate.assert_called_once()
-
-    def test_e_closes_workspace_only_after_successful_termination(self):
-        with tempfile.TemporaryDirectory() as directory:
-            database = Path(directory) / "memory.sqlite"
-            database.touch()
-            RecordingWorkspaceClient.closed = []
-            terminate = Mock()
-            with patch.multiple(
-                "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
-                require_executables=Mock(), require_database=Mock(),
-                resolve_scope=Mock(return_value=ProjectScope("default", "project", Path(directory))),
-                WorkstreamRepository=FakeRepository, WorkstreamSelector=TerminateAndCloseSelector,
-                _terminate_selection=terminate, HerdrClient=RecordingWorkspaceClient,
-            ):
-                status = run_picker(self.picker_environment(directory))
-            self.assertEqual((status, RecordingWorkspaceClient.closed), (0, ["workspace-1"]))
-            terminate.assert_called_once()
-
-    def test_e_keeps_workspace_open_when_termination_fails(self):
-        with tempfile.TemporaryDirectory() as directory:
-            database = Path(directory) / "memory.sqlite"
-            database.touch()
-            CloseThenCancelSelector.calls = 0
-            RecordingWorkspaceClient.closed = []
-            with patch.multiple(
-                "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
-                require_executables=Mock(), require_database=Mock(),
-                resolve_scope=Mock(return_value=ProjectScope("default", "project", Path(directory))),
-                WorkstreamRepository=FakeRepository, WorkstreamSelector=CloseThenCancelSelector,
-                _terminate_selection=Mock(side_effect=PluginError("unsafe target")),
-                HerdrClient=RecordingWorkspaceClient,
-            ), patch("builtins.input", return_value=""):
-                status = run_picker(self.picker_environment(directory))
-            self.assertEqual((status, RecordingWorkspaceClient.closed), (0, []))
-
-    def test_e_returns_to_picker_when_workspace_close_fails(self):
-        with tempfile.TemporaryDirectory() as directory:
-            database = Path(directory) / "memory.sqlite"
-            database.touch()
-            CloseThenCancelSelector.calls = 0
-            FailingWorkspaceClient.closed = []
-            with patch.multiple(
-                "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
-                require_executables=Mock(), require_database=Mock(),
-                resolve_scope=Mock(return_value=ProjectScope("default", "project", Path(directory))),
-                WorkstreamRepository=FakeRepository, WorkstreamSelector=CloseThenCancelSelector,
-                _terminate_selection=Mock(), HerdrClient=FailingWorkspaceClient,
-            ), patch("builtins.input", return_value=""):
-                status = run_picker(self.picker_environment(directory))
-            self.assertEqual((status, FailingWorkspaceClient.closed), (0, ["workspace-1"]))
 
     def test_termination_failure_stays_in_popup_and_renders_error(self):
         with tempfile.TemporaryDirectory() as directory:

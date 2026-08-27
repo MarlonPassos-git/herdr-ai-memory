@@ -2,13 +2,15 @@ from pathlib import Path
 import tomllib
 import unittest
 
+from herdr_ai_memory import __version__
+
 
 class ManifestTests(unittest.TestCase):
     def test_manifest_declares_linux_popup_contract(self):
         root = Path(__file__).resolve().parents[1]
         manifest = tomllib.loads((root / "herdr-plugin.toml").read_text())
         self.assertEqual(manifest["id"], "marlonpassos.herdr-ai-memory")
-        self.assertEqual(manifest["version"], "0.2.6")
+        self.assertEqual(manifest["version"], __version__)
         self.assertEqual(manifest["min_herdr_version"], "0.8.0")
         self.assertEqual(manifest["platforms"], ["linux"])
         self.assertEqual(manifest["panes"][0]["placement"], "popup")
