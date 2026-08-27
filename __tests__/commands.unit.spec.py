@@ -60,6 +60,12 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(pane, "p2")
         self.assertEqual(executor.commands[0][:4], ["herdr", "pane", "split", "p1"])
 
+    def test_plain_pane_command_accepts_empty_success_output(self):
+        response = subprocess.CompletedProcess([], 0, "", "")
+        executor = JsonExecutor([response])
+        HerdrClient("herdr", executor).run("editor", "nvim .")
+        self.assertEqual(executor.commands[0], ["herdr", "pane", "run", "editor", "nvim ."])
+
     def test_herdr_client_reports_failed_and_malformed_commands(self):
         failed = subprocess.CompletedProcess([], 1, "", "bad")
         malformed = subprocess.CompletedProcess([], 0, "not json", "")
