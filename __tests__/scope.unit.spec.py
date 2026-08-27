@@ -5,7 +5,7 @@ import unittest
 
 from herdr_ai_memory.scope import (
     find_nearest_marker, parse_marker_line, read_marker_values, resolve_checkout_root,
-    resolve_project, resolve_scope,
+    resolve_main_repo_root, resolve_project, resolve_scope,
 )
 
 
@@ -35,6 +35,19 @@ class ScopeTests(unittest.TestCase):
             cwd = Path(directory).resolve()
             self.assertEqual(resolve_checkout_root(cwd), cwd)
 
+    def test_linked_worktree_uses_main_project_and_distinct_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            main = Path(directory) / "main-project"
+            linked = Path(directory) / "feature-checkout"
+            main.mkdir()
+            subprocess.run(["git", "init", "-q", str(main)], check=True)
+            subprocess.run(["git", "-C", str(main), "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "init"], check=True)
+            subprocess.run(["git", "-C", str(main), "worktree", "add", "-q", str(linked), "-b", "feature"], check=True)
+            scope = resolve_scope(linked, Path(directory))
+            self.assertEqual(scope.project, "main-project")
+            self.assertEqual(scope.checkout_root, linked.resolve())
+            self.assertEqual(resolve_main_repo_root(linked, linked), main.resolve())
+
     def test_marker_walk_and_line_parser_are_bounded(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -53,4 +66,3 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(resolve_project({"project": "pinned"}, cwd, root), "pinned")
         self.assertEqual(resolve_project({"workspace": "team"}, cwd, root), "subdir")
         self.assertEqual(resolve_project({"project_strategy": "repo_root"}, cwd, root), "repo")
-

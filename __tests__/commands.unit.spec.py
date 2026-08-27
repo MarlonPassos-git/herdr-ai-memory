@@ -8,20 +8,24 @@ from herdr_ai_memory.errors import PluginError
 
 class JsonExecutor:
     def __init__(self, responses):
+        """Seed deterministic Herdr JSON responses."""
         self.responses = iter(responses)
         self.commands = []
 
     def __call__(self, command, **kwargs):
+        """Record argv and return next response."""
         self.commands.append(command)
         return next(self.responses)
 
 
 class RecordingClient:
     def __init__(self, fail_at=None):
+        """Configure optional simulated mutation failure."""
         self.events = []
         self.fail_at = fail_at
 
     def split(self, pane, direction, ratio, cwd):
+        """Record split and return predictable pane ID."""
         self.events.append(("split", pane, direction, ratio, cwd))
         return f"{direction}-pane"
 
@@ -38,11 +42,14 @@ class RecordingClient:
             raise PluginError("editor failed")
 
     def close(self, pane):
+        """Record rollback close."""
+
         self.events.append(("close", pane))
 
 
 class CommandTests(unittest.TestCase):
     def test_agent_command_is_shell_safe_and_has_no_native_arguments(self):
+        """Generated launch command preserves strict V1 argv."""
         command = build_agent_command("new", "feature-1", "codex")
         self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --new feature-1 codex")
 

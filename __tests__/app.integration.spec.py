@@ -10,12 +10,18 @@ from herdr_ai_memory.models import PluginConfig, ProjectScope, Selection, Workst
 
 class FakeRepository:
     def __init__(self, database_path):
+        """Accept same construction boundary as real repository."""
+
         self.database_path = database_path
 
     def list_for(self, scope):
+        """Return one checkout-local workstream."""
+
         return [Workstream("feature", "codex", 1, False)]
 
     def name_exists(self, scope, name):
+        """Model duplicate check for existing fixture."""
+
         return name == "feature"
 
 
@@ -23,6 +29,8 @@ class FakeSelector:
     selection = Selection("cancel")
 
     def choose(self, workstreams, duplicate_check):
+        """Return scenario-controlled selection."""
+
         return self.selection
 
 
@@ -30,9 +38,13 @@ class FakeLayout:
     calls = []
 
     def __init__(self, client):
+        """Accept same client injection as real layout."""
+
         self.client = client
 
     def apply(self, pane, tab, cwd, command):
+        """Record observable layout launch request."""
+
         self.calls.append((pane, tab, cwd, command))
 
 
@@ -86,6 +98,7 @@ class AppFlowTests(unittest.TestCase):
         self.assertIn("--workstream feature codex", resume_calls[0][3])
 
     def test_cancel_does_not_modify_layout(self):
+        """Cancellation exits successfully with no pane mutation."""
         status, calls = self.run_selection(Selection("cancel"))
         self.assertEqual((status, calls), (0, []))
 

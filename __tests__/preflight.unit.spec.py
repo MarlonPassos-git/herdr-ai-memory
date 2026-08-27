@@ -14,6 +14,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(set(seen), {"herdr", "fzf", "nvim", "ai-memory", "codex"})
 
     def test_missing_tools_name_offending_values(self):
+        """Missing executable appears in actionable failure."""
         with self.assertRaisesRegex(PluginError, "fzf"):
             require_executables("codex", finder=lambda name: None if name == "fzf" else name)
 
@@ -34,5 +35,6 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(found[:2], ("p1", "t1"))
 
     def test_database_must_exist(self):
+        """Missing configured database blocks layout changes."""
         with self.assertRaisesRegex(PluginError, "expected existing SQLite file"):
             require_database(PluginConfig(Path("/missing/memory.sqlite")))

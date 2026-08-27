@@ -31,6 +31,7 @@ class DatabaseTests(unittest.TestCase):
         self.connection.execute("INSERT INTO projects VALUES (?, ?, ?)", (b"p", b"w", "project"))
 
     def tearDown(self):
+        """Close fixture database before removing temporary tree."""
         self.connection.close()
         self.temporary.cleanup()
 

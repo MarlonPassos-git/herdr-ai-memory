@@ -7,9 +7,13 @@ from herdr_ai_memory.selector import WorkstreamSelector, fzf_arguments, render_r
 
 class QueueExecutor:
     def __init__(self, outputs):
+        """Seed deterministic fzf responses."""
+
         self.outputs = iter(outputs)
 
     def __call__(self, *args, **kwargs):
+        """Return next simulated subprocess response."""
+
         return subprocess.CompletedProcess(args[0], 0, next(self.outputs), "")
 
 
@@ -45,4 +49,3 @@ class SelectorTests(unittest.TestCase):
         self.assertIn("--disabled", arguments)
         self.assertIn("enable-search", arguments)
         self.assertIn("disable-search", arguments)
-
