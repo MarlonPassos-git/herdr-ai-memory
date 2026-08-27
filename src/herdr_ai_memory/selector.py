@@ -34,22 +34,38 @@ class WorkstreamSelector:
             if key in {"h", "q"} or row_id is None:
                 return Selection("cancel")
             if key == "f":
-                fresh = not fresh
-                selected_id = row_id
+                fresh, selected_id = not fresh, row_id
                 continue
-            if key == "n" or row_id == "__new__":
-                return Selection("new", self._read_new_name(duplicate_check))
-            if row_id == "__empty__":
-                continue
-            selected = next(item for item in workstreams if item.name == row_id)
-            if key == "x" and selected.active and self._confirm_termination(selected):
-                return Selection("terminate", selected.name)
-            if not selected.active:
-                return Selection("resume", selected.name, fresh)
+            selection = self._selection_for_row(key, row_id, workstreams, fresh, duplicate_check)
+            if selection is not None:
+                return selection
 
-    def _confirm_termination(self, selected: Workstream) -> bool:
+    def _selection_for_row(self, key: str, row_id: str, workstreams: list[Workstream], fresh: bool,
+                           duplicate_check: Callable[[str], bool]) -> Selection | None:
+        if key == "n" or row_id == "__new__":
+            return Selection("new", self._read_new_name(duplicate_check))
+        if row_id == "__empty__":
+            return None
+        selected = next(item for item in workstreams if item.name == row_id)
+        if key in {"x", "e"}:
+            return self._lifecycle_selection(key, selected)
+        if selected.active:
+            return None
+        return Selection("resume", selected.name, fresh)
+
+    def _lifecycle_selection(self, key: str, selected: Workstream) -> Selection | None:
+        if not selected.active:
+            return None
+        close_workspace = key == "e"
+        if not self._confirm_termination(selected, close_workspace):
+            return None
+        action = "terminate_and_close" if close_workspace else "terminate"
+        return Selection(action, selected.name)
+
+    def _confirm_termination(self, selected: Workstream, close_workspace: bool) -> bool:
         agent = selected.latest_agent or "sem agente"
-        prompt = f"Encerrar execução '{selected.name}' ({agent})? [y/N]: "
+        suffix = " e fechar workspace" if close_workspace else ""
+        prompt = f"Encerrar execução '{selected.name}' ({agent}){suffix}? [y/N]: "
         return self.input_reader(prompt).strip().lower() in {"y", "yes", "s", "sim"}
 
     def _run_fzf(self, workstreams: list[Workstream], fresh: bool,
@@ -120,16 +136,16 @@ def fzf_arguments(fresh: bool = False, row_position: int | None = None) -> list[
     Usage example: ``fzf_arguments()[0] == "fzf"``.
     """
     fresh_state = "ON — nova sessão" if fresh else "OFF — continuar sessão"
-    navigation = "j/k navegam · l/Enter abre · x encerra [em uso]"
+    navigation = "j/k navegam · l/Enter abre · x encerra · e encerra+fecha [em uso]"
     normal_footer = f"Fresh: {fresh_state} · f alterna · {navigation} · h/q cancela · n novo · / busca"
     search_footer = "Busca: digite para filtrar · Esc volta ao modo normal"
-    enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,f,x,h,q,n,/)+rebind(esc)"
+    enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,f,x,e,h,q,n,/)+rebind(esc)"
     leave_search = (f"esc:disable-search+clear-query+change-header({normal_footer})"
-                    "+rebind(j,k,l,f,x,h,q,n,/)+unbind(esc)")
+                    "+rebind(j,k,l,f,x,e,h,q,n,/)+unbind(esc)")
     start_action = "start:unbind(esc)" if row_position is None else f"start:pos({row_position})+unbind(esc)"
     return [
         "fzf", "--ansi", "--disabled", "--delimiter=\t", "--with-nth=2..",
-        "--prompt=Workstreams> ", f"--header={normal_footer}", "--expect=enter,l,f,x,n,h,q",
+        "--prompt=Workstreams> ", f"--header={normal_footer}", "--expect=enter,l,f,x,e,n,h,q",
         "--bind=j:down,k:up", f"--bind={enter_search}",
         f"--bind={leave_search}", f"--bind={start_action}",
     ]

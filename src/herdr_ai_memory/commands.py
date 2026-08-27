@@ -83,6 +83,10 @@ class HerdrClient:
         """
         self.invoke_json(["pane", "close", pane_id])
 
+    def close_workspace(self, workspace_id: str) -> None:
+        """Close one explicit workspace; example: ``client.close_workspace("w1")``."""
+        self.invoke_json(["workspace", "close", workspace_id])
+
     def rename_tab(self, tab_id: str, label: str) -> None:
         """Name current tab after checkout directory.
 
