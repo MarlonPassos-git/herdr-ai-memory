@@ -25,10 +25,10 @@ class HerdrClient:
         self.executable = executable
         self.executor = executor
 
-    def invoke_json(self, arguments: list[str]) -> dict:
-        """Run one command and decode its deterministic JSON response.
+    def invoke(self, arguments: list[str]) -> subprocess.CompletedProcess[str]:
+        """Run one command that may have no successful output.
 
-        Usage example: ``client.invoke_json(["pane", "current"])``.
+        Usage example: ``client.invoke(["pane", "run", "p1", "nvim ."])``.
         """
         result = self.executor(
             [self.executable, *arguments], check=False, capture_output=True, text=True,
@@ -36,6 +36,14 @@ class HerdrClient:
         if result.returncode != 0:
             joined = shlex.join(arguments)
             raise PluginError(f"herdr command {joined!r} failed: {result.stderr.strip()}")
+        return result
+
+    def invoke_json(self, arguments: list[str]) -> dict:
+        """Run one command and decode its deterministic JSON response.
+
+        Usage example: ``client.invoke_json(["pane", "current"])``.
+        """
+        result = self.invoke(arguments)
         try:
             return json.loads(result.stdout)
         except json.JSONDecodeError as error:
@@ -60,7 +68,7 @@ class HerdrClient:
 
         Usage example: ``client.run("pane-1", "nvim .")``.
         """
-        self.invoke_json(["pane", "run", pane_id, command])
+        self.invoke(["pane", "run", pane_id, command])
 
     def close(self, pane_id: str) -> None:
         """Close one plugin-created pane during rollback.
