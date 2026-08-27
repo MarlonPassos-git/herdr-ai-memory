@@ -22,18 +22,19 @@ def require_executables(
         raise PluginError(f"missing executables {missing!r}: expected every command on PATH")
 
 
-def require_runtime_context(environment: dict[str, str]) -> tuple[str, str, Path]:
+def require_runtime_context(environment: dict[str, str]) -> tuple[str, str, str, Path]:
     """Validate source pane, tab, and CWD passed into popup.
 
     Usage example: ``require_runtime_context(dict(os.environ))``.
     """
     pane_id = environment.get("HERDR_AI_MEMORY_SOURCE_PANE", "")
     tab_id = environment.get("HERDR_AI_MEMORY_SOURCE_TAB", "")
+    workspace_id = environment.get("HERDR_AI_MEMORY_SOURCE_WORKSPACE", "")
     raw_cwd = environment.get("HERDR_AI_MEMORY_SOURCE_CWD", "")
-    if not pane_id or not tab_id or not raw_cwd:
-        found = (pane_id, tab_id, raw_cwd)
-        raise PluginError(f"invalid popup context {found!r}: expected pane id, tab id, and cwd")
-    return pane_id, tab_id, Path(raw_cwd).resolve(strict=True)
+    if not pane_id or not tab_id or not workspace_id or not raw_cwd:
+        found = (pane_id, tab_id, workspace_id, raw_cwd)
+        raise PluginError(f"invalid popup context {found!r}: expected pane, tab, workspace, and cwd")
+    return pane_id, tab_id, workspace_id, Path(raw_cwd).resolve(strict=True)
 
 
 def require_database(config: PluginConfig) -> None:

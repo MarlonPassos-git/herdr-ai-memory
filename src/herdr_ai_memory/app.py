@@ -12,7 +12,11 @@ from .commands import HerdrClient, LayoutBuilder, build_agent_command
 from .config import ensure_config, load_config
 from .database import WorkstreamRepository
 from .errors import PluginError
+from .ai_memory_api import AiMemoryRunClient
+from .lifecycle import RunTerminator
+from .processes import ProcfsInspector
 from .preflight import require_database, require_executables, require_runtime_context
+from .registry import LaunchRecord, LaunchRegistry
 from .scope import resolve_scope
 from .selector import WorkstreamSelector
 
@@ -26,13 +30,13 @@ def launch_popup(arguments: list[str] | None = None, environment: dict[str, str]
     """
     try:
         agent = canonical_harness(_argument_parser().parse_args(arguments).agent)
-        env = environment or dict(os.environ)
-        pane_id, tab_id = _launcher_context(env)
+        env = dict(os.environ) if environment is None else dict(environment)
+        pane_id, tab_id, workspace_id = _launcher_context(env)
         cwd = Path.cwd().resolve(strict=True)
         herdr = env.get("HERDR_BIN_PATH") or shutil.which("herdr") or "herdr"
         config_dir = _plugin_config_dir(herdr)
         ensure_config(config_dir / "config.toml")
-        return _open_popup(herdr, pane_id, tab_id, cwd, agent)
+        return _open_popup(herdr, pane_id, tab_id, workspace_id, cwd, agent)
     except PluginError as error:
         print(f"herdr-ai-memory: {error}", file=sys.stderr)
         return 1
@@ -44,7 +48,7 @@ def run_picker(environment: dict[str, str] | None = None) -> int:
     Usage example: ``run_picker(dict(os.environ))``.
     """
     try:
-        return _execute_picker(environment or dict(os.environ))
+        return _execute_picker(dict(os.environ) if environment is None else dict(environment))
     except (PluginError, OSError) as error:
         print(f"herdr-ai-memory: {error}", file=sys.stderr)
         return 1
@@ -52,7 +56,7 @@ def run_picker(environment: dict[str, str] | None = None) -> int:
 
 def _execute_picker(environment: dict[str, str]) -> int:
     agent = canonical_harness(environment.get("HERDR_AI_MEMORY_AGENT", "codex"))
-    pane_id, tab_id, cwd = require_runtime_context(environment)
+    pane_id, tab_id, workspace_id, cwd = require_runtime_context(environment)
     config_path = Path(environment["HERDR_PLUGIN_CONFIG_DIR"]) / "config.toml"
     config = load_config(config_path)
     herdr = environment.get("HERDR_BIN_PATH", "herdr")
@@ -60,12 +64,62 @@ def _execute_picker(environment: dict[str, str]) -> int:
     require_database(config)
     scope = resolve_scope(cwd)
     repository = WorkstreamRepository(config.database_path)
-    selection = WorkstreamSelector().choose(repository.list_for(scope), lambda name: repository.name_exists(scope, name))
+    selector = WorkstreamSelector()
+    registry = LaunchRegistry(config_path.parent / "launches.json")
+    return _picker_loop(repository, selector, scope, registry, pane_id, tab_id,
+                        workspace_id, cwd, agent, herdr, config.database_path)
+
+
+def _picker_loop(repository, selector, scope, registry, pane_id: str, tab_id: str,
+                 workspace_id: str, cwd: Path, agent: str, herdr: str, database_path: Path) -> int:
+    while True:
+        done = _run_picker_action(repository, selector, scope, registry, pane_id, tab_id,
+                                  workspace_id, cwd, agent, herdr, database_path)
+        if done:
+            return 0
+
+
+def _run_picker_action(repository, selector, scope, registry, pane_id: str, tab_id: str,
+                       workspace_id: str, cwd: Path, agent: str, herdr: str,
+                       database_path: Path) -> bool:
+    workstreams = repository.list_for(scope)
+    selection = selector.choose(workstreams, lambda name: repository.name_exists(scope, name))
     if selection.action == "cancel":
-        return 0
+        return True
+    if selection.action == "terminate":
+        _attempt_termination(selection.workstream_name or "", workstreams, cwd, workspace_id,
+                             herdr, registry, database_path)
+        return False
+    _launch_selection(selection, registry, pane_id, tab_id, workspace_id, cwd, agent, herdr)
+    return True
+
+
+def _attempt_termination(name: str, workstreams, cwd: Path, workspace_id: str,
+                         herdr: str, registry: LaunchRegistry, database_path: Path) -> None:
+    try:
+        _terminate_selection(name, workstreams, cwd, workspace_id, herdr, registry, database_path)
+    except PluginError as error:
+        print(f"Erro ao encerrar: {error}")
+        input("Pressione Enter para voltar à lista…")
+
+
+def _launch_selection(selection, registry: LaunchRegistry, pane_id: str, tab_id: str,
+                      workspace_id: str, cwd: Path, agent: str, herdr: str) -> None:
     command = build_agent_command(selection.action, selection.workstream_name or "", agent)
-    LayoutBuilder(HerdrClient(herdr)).apply(pane_id, tab_id, cwd, command)
-    return 0
+    def record_launch(agent_pane: str) -> None:
+        registry.save(LaunchRecord(selection.workstream_name or "", agent,
+                                   workspace_id, agent_pane, str(cwd)))
+    LayoutBuilder(HerdrClient(herdr)).apply(pane_id, tab_id, cwd, command, record_launch)
+
+
+def _terminate_selection(name: str, workstreams, cwd: Path, workspace_id: str,
+                         herdr: str, registry: LaunchRegistry, database_path: Path) -> None:
+    selected = next((item for item in workstreams if item.name == name), None)
+    if selected is None:
+        raise PluginError(f"workstream {name!r}: expected selected row in refreshed list")
+    terminator = RunTerminator(HerdrClient(herdr), ProcfsInspector(),
+                               AiMemoryRunClient(database_path=database_path), registry)
+    terminator.terminate(selected, cwd, workspace_id)
 
 
 def _argument_parser() -> argparse.ArgumentParser:
@@ -74,14 +128,16 @@ def _argument_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _launcher_context(environment: dict[str, str]) -> tuple[str, str]:
+def _launcher_context(environment: dict[str, str]) -> tuple[str, str, str]:
     if environment.get("HERDR_ENV") != "1":
         raise PluginError(f"HERDR_ENV {environment.get('HERDR_ENV')!r}: expected '1' inside Herdr pane")
     pane_id = environment.get("HERDR_PANE_ID", "")
     tab_id = environment.get("HERDR_TAB_ID", "")
-    if not pane_id or not tab_id:
-        raise PluginError(f"pane context {(pane_id, tab_id)!r}: expected HERDR_PANE_ID and HERDR_TAB_ID")
-    return pane_id, tab_id
+    workspace_id = environment.get("HERDR_WORKSPACE_ID", "")
+    if not pane_id or not tab_id or not workspace_id:
+        found = (pane_id, tab_id, workspace_id)
+        raise PluginError(f"pane context {found!r}: expected HERDR_PANE_ID, HERDR_TAB_ID, and HERDR_WORKSPACE_ID")
+    return pane_id, tab_id, workspace_id
 
 
 def _plugin_config_dir(herdr: str) -> Path:
@@ -93,9 +149,10 @@ def _plugin_config_dir(herdr: str) -> Path:
     return Path(result.stdout.strip()).resolve()
 
 
-def _open_popup(herdr: str, pane_id: str, tab_id: str, cwd: Path, agent: str) -> int:
+def _open_popup(herdr: str, pane_id: str, tab_id: str, workspace_id: str, cwd: Path, agent: str) -> int:
     env_values = [
         f"HERDR_AI_MEMORY_SOURCE_PANE={pane_id}", f"HERDR_AI_MEMORY_SOURCE_TAB={tab_id}",
+        f"HERDR_AI_MEMORY_SOURCE_WORKSPACE={workspace_id}",
         f"HERDR_AI_MEMORY_SOURCE_CWD={cwd}", f"HERDR_AI_MEMORY_AGENT={agent}",
     ]
     command = [herdr, "plugin", "pane", "open", "--plugin", PLUGIN_ID, "--entrypoint", "picker",

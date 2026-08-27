@@ -11,6 +11,12 @@ from .errors import PluginError
 CommandExecutor = Callable[..., subprocess.CompletedProcess[str]]
 
 
+def _ignore_agent_pane(pane_id: str) -> None:
+    """Accept optional launch notification when no registry is attached."""
+    if not pane_id:
+        return
+
+
 class HerdrClient:
     """Call Herdr CLI through an injected process boundary.
 
@@ -84,6 +90,35 @@ class HerdrClient:
         """
         self.invoke_json(["tab", "rename", tab_id, label])
 
+    def list_panes(self, workspace_id: str) -> list[dict]:
+        """List panes from one explicit workspace.
+
+        Usage example: ``client.list_panes("w1")``.
+        """
+        response = self.invoke_json(["pane", "list", "--workspace", workspace_id])
+        try:
+            return list(response["result"]["panes"])
+        except (KeyError, TypeError) as error:
+            raise PluginError(f"herdr pane list output {response!r}: expected result.panes") from error
+
+    def process_info(self, pane_id: str) -> dict:
+        """Read process identity for one explicit pane.
+
+        Usage example: ``client.process_info("w1:p1")``.
+        """
+        response = self.invoke_json(["pane", "process-info", "--pane", pane_id])
+        try:
+            return dict(response["result"]["process_info"])
+        except (KeyError, TypeError) as error:
+            raise PluginError(f"herdr process-info output {response!r}: expected result.process_info") from error
+
+    def interrupt(self, pane_id: str) -> None:
+        """Send terminal Ctrl-C to one already certified pane.
+
+        Usage example: ``client.interrupt("w1:p1")``.
+        """
+        self.invoke(["pane", "send-keys", pane_id, "ctrl+c"])
+
 
 class LayoutBuilder:
     """Reproduce hdl layout while limiting rollback ownership.
@@ -98,11 +133,9 @@ class LayoutBuilder:
         """
         self.client = client
 
-    def apply(self, source_pane: str, tab_id: str, cwd: Path, agent_command: str) -> None:
-        """Create 85/15 then 70/30 layout and start editor/agent.
-
-        Usage example: ``builder.apply("p1", "t1", Path.cwd(), "ai-memory run codex")``.
-        """
+    def apply(self, source_pane: str, tab_id: str, cwd: Path, agent_command: str,
+              after_agent_start: Callable[[str], None] = _ignore_agent_pane) -> str:
+        """Create hdl-equivalent layout; example: ``builder.apply("p1", "t1", cwd, command)``."""
         created: list[str] = []
         process_started = False
         try:
@@ -113,7 +146,9 @@ class LayoutBuilder:
             self.client.rename_tab(tab_id, cwd.name)
             process_started = True
             self.client.run(agent_pane, agent_command)
+            after_agent_start(agent_pane)
             self.client.run(source_pane, "nvim .")
+            return agent_pane
         except PluginError:
             if not process_started:
                 self._rollback(created)

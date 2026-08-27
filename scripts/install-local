@@ -43,6 +43,7 @@ def install_entrypoints(destination_dir: Path) -> int:
     entrypoints = (
         (ROOT / "bin/herdr-ai-memory", destination_dir / "herdr-ai-memory"),
         (ROOT / "scripts/herdr-ai-memory-picker", destination_dir / "herdr-ai-memory-picker"),
+        (ROOT / "scripts/herdr-ai-memory-workspace-closed", destination_dir / "herdr-ai-memory-workspace-closed"),
     )
     for source, destination in entrypoints:
         status = install_entrypoint(source, destination)

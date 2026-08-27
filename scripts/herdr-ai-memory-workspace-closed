@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Handle Herdr's post-close workspace lifecycle hook."""
+
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from herdr_ai_memory.closed_workspace import handle_workspace_closed
+
+
+if __name__ == "__main__":
+    raise SystemExit(handle_workspace_closed())

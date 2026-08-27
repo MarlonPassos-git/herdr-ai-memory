@@ -27,6 +27,22 @@ class ProjectScope:
 
 
 @dataclass(frozen=True)
+class ActiveRunIdentity:
+    """Carry the exact managed-run identity needed for safe termination.
+
+    Usage example: ``ActiveRunIdentity("run", "ws", "codex", "host:1", Path.cwd(), "r", "t")``.
+    """
+
+    run_id: str
+    workstream_id: str
+    agent: str
+    lease_owner: str
+    cwd: Path
+    repo_fingerprint: str
+    worktree_fingerprint: str
+
+
+@dataclass(frozen=True)
 class Workstream:
     """Describe one picker row from AI Memory.
 
@@ -37,6 +53,7 @@ class Workstream:
     latest_agent: str | None
     last_activity: int
     active: bool
+    active_run: ActiveRunIdentity | None = None
 
 
 @dataclass(frozen=True)
@@ -48,4 +65,3 @@ class Selection:
 
     action: str
     workstream_name: str | None = None
-

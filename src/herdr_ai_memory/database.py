@@ -3,17 +3,21 @@
 from pathlib import Path
 import sqlite3
 import time
+import uuid
 
 from .errors import PluginError
-from .models import ProjectScope, Workstream
+from .models import ActiveRunIdentity, ProjectScope, Workstream
 from .selector import NAME_PATTERN
 
 EXPECTED_COLUMNS = {
     "workspaces": {"id", "name"},
     "projects": {"id", "workspace_id", "name"},
-    "workstreams": {"id", "workspace_id", "project_id", "repo_fingerprint", "worktree_fingerprint", "name", "cwd", "selected_at", "updated_at"},
+    "workstreams": {
+        "id", "workspace_id", "project_id", "repo_fingerprint", "worktree_fingerprint",
+        "name", "cwd", "selected_at", "updated_at",
+    },
     "workstream_native_sessions": {"workstream_id", "agent_kind", "is_current", "updated_at"},
-    "managed_runs": {"workstream_id", "state", "lease_expires_at", "started_at"},
+    "managed_runs": {"id", "workstream_id", "agent_kind", "lease_owner", "state", "lease_expires_at", "started_at"},
 }
 
 
@@ -71,17 +75,41 @@ class WorkstreamRepository:
     def _map_current_checkout(self, rows: list[tuple], root: Path) -> list[Workstream]:
         matches: list[Workstream] = []
         now_micros = self.clock() // 1_000
-        for name, cwd, selected_at, updated_at, agent, state, lease in rows:
+        for row in rows:
+            name, cwd, selected_at, updated_at, native_agent, *run_values = row
             if _saved_checkout_root(Path(cwd)) != root:
                 continue
             if not isinstance(name, str) or not NAME_PATTERN.fullmatch(name):
                 raise PluginError(f"invalid workstream name {name!r}: expected ^[a-z0-9][a-z0-9._-]{{0,63}}$")
             _validate_persisted_label("workstream name", name)
+            active_run = _map_active_run(run_values, Path(cwd), now_micros)
+            agent = active_run.agent if active_run else native_agent
             if agent is not None:
                 _validate_persisted_label("agent kind", agent)
-            active = state == "active" and lease is not None and lease > now_micros
-            matches.append(Workstream(name, agent, max(selected_at, updated_at), active))
+            matches.append(Workstream(name, agent, max(selected_at, updated_at), active_run is not None, active_run))
         return matches
+
+
+def _map_active_run(values: list[object], cwd: Path, now_micros: int) -> ActiveRunIdentity | None:
+    run_id, workstream_id, agent, owner, state, lease, repo, worktree = values
+    if state != "active" or not isinstance(lease, int) or lease <= now_micros:
+        return None
+    labels = (("run agent", agent), ("lease owner", owner),
+              ("repository fingerprint", repo), ("worktree fingerprint", worktree))
+    for field, value in labels:
+        _validate_persisted_label(field, value)
+    return ActiveRunIdentity(
+        _uuid_text(run_id, "managed run id"), _uuid_text(workstream_id, "workstream id"),
+        str(agent), str(owner), cwd, str(repo), str(worktree),
+    )
+
+
+def _uuid_text(value: object, field: str) -> str:
+    try:
+        raw = bytes(value) if isinstance(value, (bytes, bytearray, memoryview)) else str(value)
+        return str(uuid.UUID(bytes=raw) if isinstance(raw, bytes) else uuid.UUID(raw))
+    except (TypeError, ValueError, AttributeError) as error:
+        raise PluginError(f"invalid {field} {value!r}: expected UUID bytes or text") from error
 
 
 def _saved_checkout_root(saved_cwd: Path) -> Path | None:
@@ -103,13 +131,16 @@ SELECT ws.name, ws.cwd, ws.selected_at, ws.updated_at,
        (SELECT ns.agent_kind FROM workstream_native_sessions ns
         WHERE ns.workstream_id = ws.id AND ns.is_current = 1
         ORDER BY ns.updated_at DESC LIMIT 1) AS latest_agent,
-       (SELECT mr.state FROM managed_runs mr WHERE mr.workstream_id = ws.id
-        ORDER BY mr.started_at DESC LIMIT 1) AS run_state,
-       (SELECT mr.lease_expires_at FROM managed_runs mr WHERE mr.workstream_id = ws.id
-        ORDER BY mr.started_at DESC LIMIT 1) AS lease_expires_at
+       mr.id, mr.workstream_id, mr.agent_kind, mr.lease_owner, mr.state,
+       mr.lease_expires_at, ws.repo_fingerprint, ws.worktree_fingerprint
 FROM workstreams ws
 JOIN workspaces w ON w.id = ws.workspace_id
 JOIN projects p ON p.id = ws.project_id
+LEFT JOIN managed_runs mr ON mr.id = (
+    SELECT candidate.id FROM managed_runs candidate
+    WHERE candidate.workstream_id = ws.id AND candidate.state = 'active'
+    ORDER BY candidate.started_at DESC LIMIT 1
+)
 WHERE w.name = ? AND p.name = ?
 ORDER BY ws.selected_at DESC
 """

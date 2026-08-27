@@ -40,8 +40,15 @@ class WorkstreamSelector:
             if row_id == "__empty__":
                 continue
             selected = next(item for item in workstreams if item.name == row_id)
+            if key == "x" and selected.active and self._confirm_termination(selected):
+                return Selection("terminate", selected.name)
             if not selected.active:
                 return Selection("resume", selected.name)
+
+    def _confirm_termination(self, selected: Workstream) -> bool:
+        agent = selected.latest_agent or "sem agente"
+        prompt = f"Encerrar execução '{selected.name}' ({agent})? [y/N]: "
+        return self.input_reader(prompt).strip().lower() in {"y", "yes", "s", "sim"}
 
     def _run_fzf(self, workstreams: list[Workstream]) -> tuple[str, str | None]:
         lines = render_rows(workstreams)
@@ -101,13 +108,13 @@ def fzf_arguments() -> list[str]:
 
     Usage example: ``fzf_arguments()[0] == "fzf"``.
     """
-    normal_footer = "Normal: j/k navegam · l/Enter abre · h/q cancela · n novo · / busca"
+    normal_footer = "Normal: j/k navegam · l/Enter abre · x encerra [em uso] · h/q cancela · n novo · / busca"
     search_footer = "Busca: digite para filtrar · Esc volta ao modo normal"
-    enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,h,q,n,/)+rebind(esc)"
-    leave_search = f"esc:disable-search+clear-query+change-header({normal_footer})+rebind(j,k,l,h,q,n,/)+unbind(esc)"
+    enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,x,h,q,n,/)+rebind(esc)"
+    leave_search = f"esc:disable-search+clear-query+change-header({normal_footer})+rebind(j,k,l,x,h,q,n,/)+unbind(esc)"
     return [
         "fzf", "--ansi", "--disabled", "--delimiter=\t", "--with-nth=2..",
-        "--prompt=Workstreams> ", f"--header={normal_footer}", "--expect=enter,l,n,h,q",
+        "--prompt=Workstreams> ", f"--header={normal_footer}", "--expect=enter,l,x,n,h,q",
         "--bind=j:down,k:up", f"--bind={enter_search}",
         f"--bind={leave_search}", "--bind=start:unbind(esc)",
     ]
