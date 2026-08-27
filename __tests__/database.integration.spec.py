@@ -2,6 +2,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+import uuid
 
 from herdr_ai_memory.database import WorkstreamRepository
 from herdr_ai_memory.errors import PluginError
@@ -16,7 +17,8 @@ CREATE TABLE workstreams (id BLOB, workspace_id BLOB, project_id BLOB, repo_fing
                           updated_at INTEGER);
 CREATE TABLE workstream_native_sessions (workstream_id BLOB, agent_kind TEXT, is_current INTEGER,
                                          updated_at INTEGER);
-CREATE TABLE managed_runs (workstream_id BLOB, state TEXT, lease_expires_at INTEGER, started_at INTEGER);
+CREATE TABLE managed_runs (id BLOB, workstream_id BLOB, agent_kind TEXT, lease_owner TEXT,
+                           state TEXT, lease_expires_at INTEGER, started_at INTEGER);
 """
 
 
@@ -43,21 +45,43 @@ class DatabaseTests(unittest.TestCase):
         if agent:
             self.connection.execute("INSERT INTO workstream_native_sessions VALUES (?, ?, 1, ?)", (identifier, agent, selected))
         if run:
-            self.connection.execute("INSERT INTO managed_runs VALUES (?, ?, ?, ?)", (identifier, *run))
+            run_id = uuid.uuid5(uuid.NAMESPACE_OID, name).bytes
+            self.connection.execute(
+                "INSERT INTO managed_runs VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (run_id, identifier, run[0], run[1], *run[2:]),
+            )
         self.connection.commit()
 
     def test_orders_rows_filters_checkout_and_computes_lease_state(self):
         other = self.root / "other"
         other.mkdir()
         now = 2_000_000
-        self.insert_workstream(b"1", "older", self.root, 10, "claude", ("active", now + 1, 1))
-        self.insert_workstream(b"2", "newer", self.root, 20, "codex", ("active", now - 1, 2))
+        older_id = uuid.uuid4().bytes
+        newer_id = uuid.uuid4().bytes
+        self.insert_workstream(older_id, "older", self.root, 10, "claude", ("codex", "host:7", "active", now + 1, 1))
+        self.insert_workstream(newer_id, "newer", self.root, 20, "codex", ("claude", "host:8", "active", now - 1, 2))
         self.insert_workstream(b"3", "hidden", other, 30)
         scope = ProjectScope("default", "project", self.root.resolve())
         rows = WorkstreamRepository(self.database_path, clock=lambda: now * 1_000).list_for(scope)
         self.assertEqual([row.name for row in rows], ["newer", "older"])
         self.assertEqual([row.active for row in rows], [False, True])
         self.assertEqual(rows[0].latest_agent, "codex")
+        self.assertEqual(rows[1].latest_agent, "codex")
+        self.assertEqual(rows[1].active_run.lease_owner, "host:7")
+
+    def test_database_remains_query_only_and_rejects_invalid_run_identity(self):
+        identifier = uuid.uuid4().bytes
+        now = 2_000_000
+        self.insert_workstream(identifier, "feature", self.root, 10, run=("codex", "host:7", "active", now + 1, 1))
+        repository = WorkstreamRepository(self.database_path, clock=lambda: now * 1_000)
+        with repository._connect() as connection:
+            with self.assertRaisesRegex(sqlite3.OperationalError, "readonly"):
+                connection.execute("UPDATE workstreams SET name = 'changed'")
+        self.connection.execute("UPDATE managed_runs SET id = ?", (b"bad",))
+        self.connection.commit()
+        scope = ProjectScope("default", "project", self.root.resolve())
+        with self.assertRaisesRegex(PluginError, "expected UUID"):
+            repository.list_for(scope)
 
     def test_duplicate_check_is_limited_to_current_checkout(self):
         self.insert_workstream(b"1", "feature", self.root, 10)

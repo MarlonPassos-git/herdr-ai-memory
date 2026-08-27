@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from herdr_ai_memory.app import launch_popup, run_picker
+from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.models import PluginConfig, ProjectScope, Selection, Workstream
 
 
@@ -34,6 +35,15 @@ class FakeSelector:
         return self.selection
 
 
+class TerminateThenCancelSelector:
+    calls = 0
+
+    def choose(self, workstreams, duplicate_check):
+        """Terminate once, then prove refreshed picker iteration."""
+        self.__class__.calls += 1
+        return Selection("terminate", "feature") if self.calls == 1 else Selection("cancel")
+
+
 class FakeLayout:
     calls = []
 
@@ -42,10 +52,12 @@ class FakeLayout:
 
         self.client = client
 
-    def apply(self, pane, tab, cwd, command):
+    def apply(self, pane, tab, cwd, command, after_agent_start=lambda pane_id: None):
         """Record observable layout launch request."""
 
         self.calls.append((pane, tab, cwd, command))
+        after_agent_start("workspace-1:agent")
+        return "workspace-1:agent"
 
 
 class AppFlowTests(unittest.TestCase):
@@ -54,6 +66,7 @@ class AppFlowTests(unittest.TestCase):
             "HERDR_AI_MEMORY_AGENT": "codex",
             "HERDR_AI_MEMORY_SOURCE_PANE": "pane-1",
             "HERDR_AI_MEMORY_SOURCE_TAB": "tab-1",
+            "HERDR_AI_MEMORY_SOURCE_WORKSPACE": "workspace-1",
             "HERDR_AI_MEMORY_SOURCE_CWD": directory,
             "HERDR_PLUGIN_CONFIG_DIR": directory,
             "HERDR_BIN_PATH": "fake-herdr",
@@ -77,7 +90,7 @@ class AppFlowTests(unittest.TestCase):
 
     def test_popup_launcher_opens_without_targeting_active_pane(self):
         with tempfile.TemporaryDirectory() as directory:
-            environment = {"HERDR_ENV": "1", "HERDR_PANE_ID": "p1", "HERDR_TAB_ID": "t1"}
+            environment = {"HERDR_ENV": "1", "HERDR_PANE_ID": "p1", "HERDR_TAB_ID": "t1", "HERDR_WORKSPACE_ID": "w1"}
             completed = subprocess.CompletedProcess([], 0, directory + "\n", "")
             opened = subprocess.CompletedProcess([], 0, "", "")
             with patch("herdr_ai_memory.app.Path.cwd", return_value=Path(directory)), \
@@ -88,6 +101,7 @@ class AppFlowTests(unittest.TestCase):
             self.assertNotIn("--target-pane", command)
             self.assertIn("HERDR_AI_MEMORY_SOURCE_PANE=p1", command)
             self.assertIn("HERDR_AI_MEMORY_SOURCE_CWD=" + directory, command)
+            self.assertIn("HERDR_AI_MEMORY_SOURCE_WORKSPACE=w1", command)
             self.assertNotIn("--placement", command)
 
     def test_create_and_resume_build_only_supported_commands(self):
@@ -102,6 +116,41 @@ class AppFlowTests(unittest.TestCase):
         """Cancellation exits successfully with no pane mutation."""
         status, calls = self.run_selection(Selection("cancel"))
         self.assertEqual((status, calls), (0, []))
+
+    def test_successful_termination_refreshes_picker_without_layout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "memory.sqlite"
+            database.touch()
+            TerminateThenCancelSelector.calls = 0
+            environment = self.picker_environment(directory)
+            terminate = Mock()
+            with patch.multiple(
+                "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
+                require_executables=Mock(), require_database=Mock(),
+                resolve_scope=Mock(return_value=ProjectScope("default", "project", Path(directory))),
+                WorkstreamRepository=FakeRepository, WorkstreamSelector=TerminateThenCancelSelector,
+                _terminate_selection=terminate, LayoutBuilder=FakeLayout,
+            ):
+                status = run_picker(environment)
+            self.assertEqual((status, TerminateThenCancelSelector.calls), (0, 2))
+            terminate.assert_called_once()
+
+    def test_termination_failure_stays_in_popup_and_renders_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "memory.sqlite"
+            database.touch()
+            TerminateThenCancelSelector.calls = 0
+            with patch.multiple(
+                "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
+                require_executables=Mock(), require_database=Mock(),
+                resolve_scope=Mock(return_value=ProjectScope("default", "project", Path(directory))),
+                WorkstreamRepository=FakeRepository, WorkstreamSelector=TerminateThenCancelSelector,
+                _terminate_selection=Mock(side_effect=PluginError("unsafe target")),
+                LayoutBuilder=FakeLayout,
+            ), patch("builtins.input", return_value=""), patch("builtins.print") as printer:
+                status = run_picker(self.picker_environment(directory))
+            self.assertEqual(status, 0)
+            self.assertTrue(any("unsafe target" in str(call) for call in printer.call_args_list))
 
     def test_outside_herdr_fails_without_opening_popup(self):
         with patch("herdr_ai_memory.app.subprocess.run") as runner:

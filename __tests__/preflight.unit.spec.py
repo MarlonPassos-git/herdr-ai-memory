@@ -25,14 +25,15 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn("herdr", seen)
 
     def test_runtime_context_requires_all_explicit_values(self):
-        with self.assertRaisesRegex(PluginError, "expected pane id"):
+        with self.assertRaisesRegex(PluginError, "expected pane, tab, workspace"):
             require_runtime_context({})
         with tempfile.TemporaryDirectory() as directory:
             found = require_runtime_context({
                 "HERDR_AI_MEMORY_SOURCE_PANE": "p1", "HERDR_AI_MEMORY_SOURCE_TAB": "t1",
+                "HERDR_AI_MEMORY_SOURCE_WORKSPACE": "w1",
                 "HERDR_AI_MEMORY_SOURCE_CWD": directory,
             })
-            self.assertEqual(found[:2], ("p1", "t1"))
+            self.assertEqual(found[:3], ("p1", "t1", "w1"))
 
     def test_database_must_exist(self):
         """Missing configured database blocks layout changes."""

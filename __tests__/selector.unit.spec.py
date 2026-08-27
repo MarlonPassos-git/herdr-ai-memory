@@ -44,8 +44,28 @@ class SelectorTests(unittest.TestCase):
         selected = WorkstreamSelector(executor, lambda _: "fresh").choose([active], lambda _: False)
         self.assertEqual(selected.action, "new")
 
+    def test_active_row_requires_confirmation_before_termination(self):
+        active = Workstream("busy", "codex", 1_000_000, True)
+        prompts = []
+        answers = iter(["n", "sim"])
+        executor = QueueExecutor(["x\nbusy\tBusy\n", "x\nbusy\tBusy\n"])
+        selector = WorkstreamSelector(executor, lambda prompt: prompts.append(prompt) or next(answers))
+        selected = selector.choose([active], lambda _: False)
+        self.assertEqual(selected, type(selected)("terminate", "busy"))
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("busy", prompts[0])
+        self.assertIn("codex", prompts[0])
+
+    def test_x_does_not_terminate_inactive_row(self):
+        inactive = Workstream("ready", "codex", 1_000_000, False)
+        executor = QueueExecutor(["x\nready\tReady\n"])
+        selected = WorkstreamSelector(executor).choose([inactive], lambda _: False)
+        self.assertEqual((selected.action, selected.workstream_name), ("resume", "ready"))
+
     def test_fzf_contract_has_normal_and_search_modes(self):
         arguments = " ".join(fzf_arguments())
         self.assertIn("--disabled", arguments)
         self.assertIn("enable-search", arguments)
         self.assertIn("disable-search", arguments)
+        self.assertIn("--expect=enter,l,x,n,h,q", arguments)
+        self.assertIn("x encerra [em uso]", arguments)

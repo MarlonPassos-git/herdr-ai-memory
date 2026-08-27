@@ -90,9 +90,11 @@ class CommandTests(unittest.TestCase):
 
     def test_failure_after_agent_start_preserves_created_panes(self):
         client = RecordingClient("editor")
+        recorded = []
         with self.assertRaises(PluginError):
-            LayoutBuilder(client).apply("source", "tab", Path("/repo"), "agent")
+            LayoutBuilder(client).apply("source", "tab", Path("/repo"), "agent", recorded.append)
         self.assertNotIn("close", [event[0] for event in client.events])
+        self.assertEqual(recorded, ["right-pane"])
 
     def test_uncertain_agent_submission_never_rolls_back_panes(self):
         client = RecordingClient("agent")

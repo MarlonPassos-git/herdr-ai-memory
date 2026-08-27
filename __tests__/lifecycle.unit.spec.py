@@ -1,0 +1,140 @@
+from pathlib import Path
+import signal
+import socket
+import tempfile
+import unittest
+
+from herdr_ai_memory.errors import PluginError
+from herdr_ai_memory.lifecycle import RunTerminator
+from herdr_ai_memory.models import ActiveRunIdentity, Workstream
+from herdr_ai_memory.processes import ProcessSnapshot
+from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
+
+
+class FakeProcfs:
+    def __init__(self, checkout, exit_on_interrupt=True):
+        """Build one certified wrapper/agent process tree."""
+        self.exit_on_interrupt = exit_on_interrupt
+        self.alive = True
+        self.signals = []
+        self.wrapper = ProcessSnapshot(
+            700, 100, 700, "11", checkout,
+            ("ai-memory", "run", "--workstream", "feature", "codex"), {},
+        )
+        environment = {"AI_MEMORY_RUN_ID": "00000000-0000-0000-0000-000000000001",
+                       "AI_MEMORY_WORKSTREAM_ID": "00000000-0000-0000-0000-000000000002",
+                       "AI_MEMORY_HOOK_URL": "http://memory.test"}
+        self.child = ProcessSnapshot(701, 700, 700, "12", checkout, ("codex",), environment)
+
+    def snapshot(self, pid):
+        """Return fixture snapshots until termination."""
+        if not self.alive:
+            return None
+        return {700: self.wrapper, 701: self.child, 100: ProcessSnapshot(100, 1, 100, "1", Path("/"), ("sh",), {})}.get(pid)
+
+    def descends_from(self, pid, ancestor):
+        """Model exact shell, wrapper, and child ancestry."""
+        return (pid, ancestor) in {(700, 100), (701, 700)} or pid == ancestor
+
+    def signal_group(self, process_group, signal_number):
+        """Record escalation and exit only after SIGKILL."""
+        self.signals.append((process_group, signal_number))
+        if signal_number == signal.SIGKILL:
+            self.alive = False
+
+
+class FakeHerdr:
+    def __init__(self, procfs):
+        """Expose one pane and mutate only fixture liveness."""
+        self.procfs = procfs
+        self.interrupts = []
+
+    def list_panes(self, workspace_id):
+        """Return one workspace-owned pane."""
+        return [{"pane_id": "w1:p2", "workspace_id": workspace_id}]
+
+    def process_info(self, pane_id):
+        """Return certified shell, process group, and child."""
+        return {"pane_id": pane_id, "shell_pid": 100, "foreground_process_group_id": 700,
+                "foreground_processes": [{"pid": 701}]}
+
+    def interrupt(self, pane_id):
+        """Record Ctrl-C and optionally finish gracefully."""
+        self.interrupts.append(pane_id)
+        if self.procfs.exit_on_interrupt:
+            self.procfs.alive = False
+
+
+class FakeApi:
+    def __init__(self, failure=None):
+        """Record official cancellation requests."""
+        self.calls = []
+        self.failure = failure
+
+    def cancel(self, identity, endpoint=None, token=None):
+        """Record identity and simulate optional endpoint failure."""
+        self.calls.append((identity.run_id, endpoint, token))
+        if self.failure:
+            raise PluginError(self.failure)
+
+
+class LifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.checkout = Path(self.temporary.name).resolve()
+        self.registry = LaunchRegistry(self.checkout / "launches.json")
+        self.registry.save(LaunchRecord("feature", "codex", "w1", "w1:p2", str(self.checkout)))
+        identity = ActiveRunIdentity(
+            "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002",
+            "codex", f"{socket.gethostname()}:700", self.checkout, "repo", "tree",
+        )
+        self.row = Workstream("feature", "codex", 1, True, identity)
+
+    def tearDown(self):
+        """Remove registry fixture tree."""
+        self.temporary.cleanup()
+
+    def terminator(self, procfs, api):
+        """Build deterministic lifecycle orchestration."""
+        return RunTerminator(FakeHerdr(procfs), procfs, api, self.registry, lambda _: None, lambda _: None)
+
+    def test_verified_active_process_exits_gracefully_and_releases_run(self):
+        procfs = FakeProcfs(self.checkout)
+        api = FakeApi()
+        terminator = self.terminator(procfs, api)
+        terminator.terminate(self.row, self.checkout, "w1")
+        self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
+        self.assertEqual(api.calls[0][:2], (self.row.active_run.run_id, "http://memory.test"))
+        self.assertIsNone(self.registry.find(self.checkout, "feature"))
+
+    def test_missing_process_uses_official_cancel_for_recorded_stale_lease(self):
+        procfs = FakeProcfs(self.checkout)
+        procfs.alive = False
+        api = FakeApi()
+        self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+        self.assertEqual(api.calls, [(self.row.active_run.run_id, None, None)])
+
+    def test_unverified_process_and_other_checkout_fail_without_side_effects(self):
+        procfs = FakeProcfs(self.checkout)
+        procfs.wrapper = ProcessSnapshot(700, 100, 700, "11", self.checkout, ("unrelated",), {})
+        api = FakeApi()
+        terminator = self.terminator(procfs, api)
+        with self.assertRaisesRegex(PluginError, "expected ai-memory run"):
+            terminator.terminate(self.row, self.checkout, "w1")
+        with self.assertRaisesRegex(PluginError, "launch ownership"):
+            terminator.terminate(self.row, self.checkout / "other", "w1")
+        self.assertEqual((terminator.herdr.interrupts, api.calls, procfs.signals), ([], [], []))
+
+    def test_persistent_process_escalates_only_after_revalidation(self):
+        procfs = FakeProcfs(self.checkout, exit_on_interrupt=False)
+        api = FakeApi()
+        self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+        self.assertEqual(procfs.signals, [(700, signal.SIGTERM), (700, signal.SIGKILL)])
+        self.assertEqual(len(api.calls), 1)
+
+    def test_cancel_failure_keeps_provenance_and_reports_error(self):
+        procfs = FakeProcfs(self.checkout)
+        api = FakeApi("endpoint unavailable")
+        with self.assertRaisesRegex(PluginError, "endpoint unavailable"):
+            self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+        self.assertIsNotNone(self.registry.find(self.checkout, "feature"))
