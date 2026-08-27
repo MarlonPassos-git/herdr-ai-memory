@@ -12,7 +12,9 @@ from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 class ClosedWorkspaceTests(unittest.TestCase):
     def environment(self, directory, event="workspace.closed", workspace_id="w1"):
         """Build one official Herdr event environment."""
-        payload = {"type": "workspace_closed", "workspace_id": workspace_id}
+        payload = {"event": "workspace_closed", "data": {
+            "type": "workspace_closed", "workspace_id": workspace_id,
+        }}
         return {"HERDR_PLUGIN_EVENT": event, "HERDR_PLUGIN_EVENT_JSON": json.dumps(payload),
                 "HERDR_PLUGIN_CONFIG_DIR": directory}
 
@@ -40,6 +42,16 @@ class ClosedWorkspaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             environment = self.environment(directory)
             environment["HERDR_PLUGIN_EVENT_JSON"] = "not-json"
+            with patch("herdr_ai_memory.closed_workspace._release_workspace_records") as releaser:
+                self.assertEqual(handle_workspace_closed(environment), 1)
+            releaser.assert_not_called()
+
+    def test_flat_payload_is_rejected_instead_of_guessing_workspace_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment = self.environment(directory)
+            environment["HERDR_PLUGIN_EVENT_JSON"] = json.dumps({
+                "type": "workspace_closed", "workspace_id": "w1",
+            })
             with patch("herdr_ai_memory.closed_workspace._release_workspace_records") as releaser:
                 self.assertEqual(handle_workspace_closed(environment), 1)
             releaser.assert_not_called()

@@ -69,9 +69,20 @@ class SelectorTests(unittest.TestCase):
         self.assertIn("busy", prompts[0])
         self.assertIn("codex", prompts[0])
 
-    def test_x_does_not_terminate_inactive_row(self):
+    def test_e_confirms_termination_and_workspace_close(self):
+        active = Workstream("busy", "codex", 1_000_000, True)
+        prompts = []
+        executor = QueueExecutor(["e\nbusy\tBusy\n"])
+        selector = WorkstreamSelector(executor, lambda prompt: prompts.append(prompt) or "sim")
+        selected = selector.choose([active], lambda _: False)
+        self.assertEqual((selected.action, selected.workstream_name),
+                         ("terminate_and_close", "busy"))
+        self.assertIn("fechar workspace", prompts[0])
+
+    def test_lifecycle_keys_do_not_open_inactive_row(self):
         inactive = Workstream("ready", "codex", 1_000_000, False)
-        executor = QueueExecutor(["x\nready\tReady\n"])
+        executor = QueueExecutor(["x\nready\tReady\n", "e\nready\tReady\n",
+                                  "enter\nready\tReady\n"])
         selected = WorkstreamSelector(executor).choose([inactive], lambda _: False)
         self.assertEqual((selected.action, selected.workstream_name), ("resume", "ready"))
 
@@ -80,8 +91,9 @@ class SelectorTests(unittest.TestCase):
         self.assertIn("--disabled", arguments)
         self.assertIn("enable-search", arguments)
         self.assertIn("disable-search", arguments)
-        self.assertIn("--expect=enter,l,f,x,n,h,q", arguments)
-        self.assertIn("x encerra [em uso]", arguments)
+        self.assertIn("--expect=enter,l,f,x,e,n,h,q", arguments)
+        self.assertIn("x encerra", arguments)
+        self.assertIn("e encerra+fecha", arguments)
         self.assertIn("Fresh: OFF", arguments)
         self.assertIn("Fresh: ON", " ".join(fzf_arguments(True)))
         self.assertIn("start:pos(2)", " ".join(fzf_arguments(True, 2)))

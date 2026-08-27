@@ -71,6 +71,12 @@ class CommandTests(unittest.TestCase):
         HerdrClient("herdr", executor).run("editor", "nvim .")
         self.assertEqual(executor.commands[0], ["herdr", "pane", "run", "editor", "nvim ."])
 
+    def test_workspace_close_targets_only_explicit_workspace(self):
+        response = subprocess.CompletedProcess([], 0, '{"result":{}}', "")
+        executor = JsonExecutor([response])
+        HerdrClient("herdr", executor).close_workspace("w1")
+        self.assertEqual(executor.commands[0], ["herdr", "workspace", "close", "w1"])
+
     def test_herdr_client_reports_failed_and_malformed_commands(self):
         failed = subprocess.CompletedProcess([], 1, "", "bad")
         malformed = subprocess.CompletedProcess([], 0, "not json", "")
