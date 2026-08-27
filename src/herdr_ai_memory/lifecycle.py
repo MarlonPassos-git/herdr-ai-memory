@@ -27,7 +27,8 @@ class RunTerminator:
         self.sleeper = sleeper
         self.reporter = reporter
 
-    def terminate(self, workstream: Workstream, checkout: Path, workspace_id: str) -> None:
+    def terminate(self, workstream: Workstream, checkout: Path,
+                  workspace_id: str) -> LaunchRecord | None:
         """Terminate only a run whose launch and live identity both verify.
 
         Usage example: ``terminator.terminate(row, Path.cwd(), "w1")``.
@@ -45,6 +46,7 @@ class RunTerminator:
         self.api.cancel(identity, endpoint, token)
         self.registry.remove(checkout, workstream.name)
         self.reporter("Execução encerrada.")
+        return record
 
     def _resolve_record(self, workstream: Workstream, checkout: Path, workspace_id: str,
                         identity: ActiveRunIdentity,

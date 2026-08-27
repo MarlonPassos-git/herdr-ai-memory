@@ -28,7 +28,7 @@ class WorkstreamSelector:
 
     def choose(self, workstreams: list[Workstream], duplicate_check: Callable[[str], bool]) -> Selection:
         """Run picker until actionable; example: ``selector.choose([], lambda _: False)``."""
-        fresh, selected_id = False, None
+        fresh, selected_id = True, None
         while True:
             key, row_id = self._run_fzf(workstreams, fresh, selected_id)
             if key in {"h", "q"} or row_id is None:
@@ -50,8 +50,19 @@ class WorkstreamSelector:
         if key in {"x", "e"}:
             return self._lifecycle_selection(key, selected)
         if selected.active:
-            return None
+            return self._fresh_restart_selection(key, selected, fresh)
         return Selection("resume", selected.name, fresh)
+
+    def _fresh_restart_selection(self, key: str, selected: Workstream,
+                                 fresh: bool) -> Selection | None:
+        if not fresh or key not in {"enter", "l"}:
+            return None
+        agent = selected.latest_agent or "sem agente"
+        prompt = (f"Encerrar e sincronizar '{selected.name}' ({agent}) antes de iniciar "
+                  "sessão Fresh? [y/N]: ")
+        if self.input_reader(prompt).strip().lower() not in {"y", "yes", "s", "sim"}:
+            return None
+        return Selection("restart_fresh", selected.name, True)
 
     def _lifecycle_selection(self, key: str, selected: Workstream) -> Selection | None:
         if not selected.active:
@@ -130,13 +141,13 @@ def _row_position(lines: list[str], selected_id: str | None) -> int | None:
                  if line.startswith(f"{selected_id}\t")), None)
 
 
-def fzf_arguments(fresh: bool = False, row_position: int | None = None) -> list[str]:
+def fzf_arguments(fresh: bool = True, row_position: int | None = None) -> list[str]:
     """Return fzf argv implementing normal/search mode keyboard contract.
 
     Usage example: ``fzf_arguments()[0] == "fzf"``.
     """
     fresh_state = "ON — nova sessão" if fresh else "OFF — continuar sessão"
-    navigation = "j/k navegam · l/Enter abre · x encerra · e encerra+fecha [em uso]"
+    navigation = "j/k navegam · l/Enter abre/reinicia Fresh · x encerra · e encerra+fecha [em uso]"
     normal_footer = f"Fresh: {fresh_state} · f alterna · {navigation} · h/q cancela · n novo · / busca"
     search_footer = "Busca: digite para filtrar · Esc volta ao modo normal"
     enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,f,x,e,h,q,n,/)+rebind(esc)"

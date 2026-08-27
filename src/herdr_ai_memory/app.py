@@ -14,6 +14,7 @@ from .database import WorkstreamRepository
 from .errors import PluginError
 from .ai_memory_api import AiMemoryRunClient
 from .lifecycle import RunTerminator
+from .models import Selection
 from .processes import ProcfsInspector
 from .preflight import require_database, require_executables, require_runtime_context
 from .registry import LaunchRecord, LaunchRegistry
@@ -86,6 +87,9 @@ def _run_picker_action(repository, selector, scope, registry, pane_id: str, tab_
     selection = selector.choose(workstreams, lambda name: repository.name_exists(scope, name))
     if selection.action == "cancel":
         return True
+    if selection.action == "restart_fresh":
+        return _restart_fresh(selection, workstreams, registry, pane_id, tab_id,
+                              workspace_id, cwd, agent, herdr, database_path)
     if selection.action in {"terminate", "terminate_and_close"}:
         terminated = _attempt_termination(selection.workstream_name or "", workstreams, cwd,
                                           workspace_id, herdr, registry, database_path)
@@ -96,15 +100,39 @@ def _run_picker_action(repository, selector, scope, registry, pane_id: str, tab_
     return True
 
 
+def _restart_fresh(selection: Selection, workstreams, registry: LaunchRegistry,
+                   pane_id: str, tab_id: str, workspace_id: str, cwd: Path,
+                   agent: str, herdr: str, database_path: Path) -> bool:
+    name = selection.workstream_name or ""
+    terminated, record = _termination_result(name, workstreams, cwd, workspace_id,
+                                             herdr, registry, database_path)
+    if not terminated:
+        return False
+    fresh_selection = Selection("resume", name, True)
+    if record is not None:
+        return _restart_agent_pane(fresh_selection, record, registry, agent, herdr)
+    _launch_selection(fresh_selection, registry, pane_id, tab_id,
+                      workspace_id, cwd, agent, herdr)
+    return True
+
+
 def _attempt_termination(name: str, workstreams, cwd: Path, workspace_id: str,
                          herdr: str, registry: LaunchRegistry, database_path: Path) -> bool:
+    return _termination_result(name, workstreams, cwd, workspace_id,
+                               herdr, registry, database_path)[0]
+
+
+def _termination_result(name: str, workstreams, cwd: Path, workspace_id: str,
+                        herdr: str, registry: LaunchRegistry,
+                        database_path: Path) -> tuple[bool, LaunchRecord | None]:
     try:
-        _terminate_selection(name, workstreams, cwd, workspace_id, herdr, registry, database_path)
-        return True
+        record = _terminate_selection(name, workstreams, cwd, workspace_id,
+                                      herdr, registry, database_path)
+        return True, record
     except PluginError as error:
         print(f"Erro ao encerrar: {error}")
         input("Pressione Enter para voltar à lista…")
-        return False
+        return False, None
 
 
 def _attempt_workspace_close(workspace_id: str, herdr: str) -> bool:
@@ -127,14 +155,30 @@ def _launch_selection(selection, registry: LaunchRegistry, pane_id: str, tab_id:
     LayoutBuilder(HerdrClient(herdr)).apply(pane_id, tab_id, cwd, command, record_launch)
 
 
+def _restart_agent_pane(selection: Selection, record: LaunchRecord,
+                        registry: LaunchRegistry, agent: str, herdr: str) -> bool:
+    command = build_agent_command("resume", selection.workstream_name or "", agent, True)
+    replacement = LaunchRecord(selection.workstream_name or "", agent, record.workspace_id,
+                               record.pane_id, record.checkout_root)
+    try:
+        HerdrClient(herdr).run(record.pane_id, command)
+        registry.save(replacement)
+        return True
+    except PluginError as error:
+        print(f"Execução encerrada, mas sessão Fresh não iniciou: {error}")
+        input("Pressione Enter para voltar à lista…")
+        return False
+
+
 def _terminate_selection(name: str, workstreams, cwd: Path, workspace_id: str,
-                         herdr: str, registry: LaunchRegistry, database_path: Path) -> None:
+                         herdr: str, registry: LaunchRegistry,
+                         database_path: Path) -> LaunchRecord | None:
     selected = next((item for item in workstreams if item.name == name), None)
     if selected is None:
         raise PluginError(f"workstream {name!r}: expected selected row in refreshed list")
     terminator = RunTerminator(HerdrClient(herdr), ProcfsInspector(),
                                AiMemoryRunClient(database_path=database_path), registry)
-    terminator.terminate(selected, cwd, workspace_id)
+    return terminator.terminate(selected, cwd, workspace_id)
 
 
 def _argument_parser() -> argparse.ArgumentParser:
