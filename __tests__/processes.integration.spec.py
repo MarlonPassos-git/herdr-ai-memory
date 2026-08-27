@@ -2,9 +2,21 @@ from pathlib import Path
 import os
 import signal
 import subprocess
+import time
 import unittest
 
 from herdr_ai_memory.processes import ProcfsInspector
+
+
+def wait_for_process_argv(inspector, pid):
+    """Wait until exec publishes observable argv for the test-owned child."""
+    deadline = time.monotonic() + 1
+    while time.monotonic() < deadline:
+        snapshot = inspector.snapshot(pid)
+        if snapshot is not None and snapshot.argv:
+            return snapshot
+        time.sleep(0.001)
+    return inspector.snapshot(pid)
 
 
 class ProcessIntegrationTests(unittest.TestCase):
@@ -12,7 +24,7 @@ class ProcessIntegrationTests(unittest.TestCase):
         process = subprocess.Popen(["sleep", "30"], cwd=Path.cwd(), start_new_session=True)
         inspector = ProcfsInspector()
         try:
-            snapshot = inspector.snapshot(process.pid)
+            snapshot = wait_for_process_argv(inspector, process.pid)
             self.assertEqual((snapshot.pid, snapshot.process_group), (process.pid, process.pid))
             self.assertEqual(snapshot.argv, ("sleep", "30"))
             self.assertTrue(inspector.descends_from(process.pid, process.pid))
