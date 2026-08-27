@@ -67,7 +67,7 @@
       "rule": "MINIMUM_RELEASE_AGE",
       "justification": "Briefing explicitly approves this exact one-time upgrade after PKGBUILD, install script, AUR identity, and official SHA256 verification.",
       "approvedBy": "repository owner",
-      "expiresAt": "2026-08-28T02:59:59Z",
+      "expiresAt": "2026-08-27T18:00:00Z",
       "scope": "global"
     }
   ],
@@ -80,7 +80,8 @@
     "serviceVersion": "1.32.2",
     "databaseQuickCheck": "ok",
     "foreignKeyViolations": 0,
-    "codexExternalHooksPreserved": true
+    "codexExternalHooksPreserved": true,
+    "exceptionExpiredAfterInstallation": true
   },
   "notes": [
     "Official x86_64 artifact SHA256: 0bfbff21b957ca27ab90ab95587818681c22cdbb2481a341c4bd4f52277665d5.",
