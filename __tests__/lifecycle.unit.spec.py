@@ -119,6 +119,16 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(record.pane_id, "w1:p2")
         self.assertIsNone(self.registry.find(self.checkout, "feature"))
 
+    def test_new_workstream_process_is_verified_and_terminated(self):
+        procfs = FakeProcfs(self.checkout)
+        procfs.wrapper = ProcessSnapshot(
+            700, 100, 700, "11", self.checkout,
+            ("ai-memory", "run", "--new", "feature", "codex"), {},
+        )
+        api = FakeApi()
+        self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+        self.assertEqual((procfs.alive, len(api.calls)), (False, 1))
+
     def test_missing_process_uses_official_cancel_for_recorded_stale_lease(self):
         procfs = FakeProcfs(self.checkout)
         procfs.alive = False

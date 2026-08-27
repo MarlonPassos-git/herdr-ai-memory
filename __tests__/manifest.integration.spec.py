@@ -8,7 +8,7 @@ class ManifestTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         manifest = tomllib.loads((root / "herdr-plugin.toml").read_text())
         self.assertEqual(manifest["id"], "marlonpassos.herdr-ai-memory")
-        self.assertEqual(manifest["version"], "0.2.5")
+        self.assertEqual(manifest["version"], "0.2.6")
         self.assertEqual(manifest["min_herdr_version"], "0.8.0")
         self.assertEqual(manifest["platforms"], ["linux"])
         self.assertEqual(manifest["panes"][0]["placement"], "popup")
