@@ -1,4 +1,4 @@
-"""Release plugin-owned runs after Herdr's official workspace.closed event."""
+"""Recover orphan leases after Herdr has already closed a workspace."""
 
 import json
 import os
@@ -17,7 +17,7 @@ from .scope import resolve_scope
 
 
 def handle_workspace_closed(environment: dict[str, str] | None = None) -> int:
-    """Release leases only for an official explicit workspace-close event.
+    """Recover leases only after an official post-teardown close event.
 
     Usage example: ``handle_workspace_closed(dict(os.environ))``.
     """
@@ -29,7 +29,7 @@ def handle_workspace_closed(environment: dict[str, str] | None = None) -> int:
         registry = LaunchRegistry(config_dir / "launches.json")
         return _release_workspace_records(workspace_id, config.database_path, registry, env)
     except (KeyError, OSError, PluginError) as error:
-        print(f"herdr-ai-memory close hook: {error}", file=sys.stderr)
+        print(f"herdr-ai-memory lease recovery hook: {error}", file=sys.stderr)
         return 1
 
 
@@ -42,9 +42,14 @@ def _closed_workspace_id(environment: dict[str, str]) -> str:
         payload = json.loads(raw)
     except json.JSONDecodeError as error:
         raise PluginError(f"Herdr event JSON {raw!r}: expected workspace_closed object") from error
-    if payload.get("type") != "workspace_closed" or not isinstance(payload.get("workspace_id"), str):
-        raise PluginError(f"Herdr event payload {payload!r}: expected workspace_closed with workspace_id")
-    return payload["workspace_id"]
+    event_data = payload.get("data")
+    valid_envelope = payload.get("event") == "workspace_closed" and isinstance(event_data, dict)
+    if not valid_envelope or event_data.get("type") != "workspace_closed":
+        raise PluginError(f"Herdr event payload {payload!r}: expected workspace_closed data envelope")
+    workspace_id = event_data.get("workspace_id")
+    if not isinstance(workspace_id, str) or not workspace_id:
+        raise PluginError(f"Herdr workspace id {workspace_id!r}: expected non-empty string")
+    return workspace_id
 
 
 def _release_workspace_records(workspace_id: str, database_path: Path, registry: LaunchRegistry,
@@ -55,7 +60,7 @@ def _release_workspace_records(workspace_id: str, database_path: Path, registry:
             _release_record(record, database_path, registry, environment)
         except PluginError as error:
             failures += 1
-            print(f"herdr-ai-memory close hook: {error}", file=sys.stderr)
+            print(f"herdr-ai-memory lease recovery hook: {error}", file=sys.stderr)
     return 1 if failures else 0
 
 

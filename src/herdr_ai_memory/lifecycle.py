@@ -43,7 +43,7 @@ class RunTerminator:
             self.reporter("Processo ausente; liberando lease obsoleto…")
         self.api.cancel(identity, endpoint, token)
         self.registry.remove(checkout, workstream.name)
-        self.reporter("Execução encerrada. Lista atualizada.")
+        self.reporter("Execução encerrada.")
 
     def _require_record(self, workstream: Workstream, checkout: Path, workspace_id: str) -> LaunchRecord:
         record = self.registry.find(checkout, workstream.name)
