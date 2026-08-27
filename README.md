@@ -17,7 +17,7 @@ Runtime Python usa somente biblioteca padrão.
 ## Instalação local
 
 ```bash
-git clone https://github.com/marlonpassos/herdr-ai-memory.git
+git clone https://github.com/MarlonPassos-git/herdr-ai-memory.git
 cd herdr-ai-memory
 python3 scripts/install-local
 ```
