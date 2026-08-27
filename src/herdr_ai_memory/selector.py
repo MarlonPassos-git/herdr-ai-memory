@@ -47,8 +47,8 @@ class WorkstreamSelector:
         if row_id == "__empty__":
             return None
         selected = next(item for item in workstreams if item.name == row_id)
-        if key in {"x", "e"}:
-            return self._lifecycle_selection(key, selected)
+        if key == "x":
+            return self._termination_selection(selected)
         if selected.active:
             return self._fresh_restart_selection(key, selected, fresh)
         return Selection("resume", selected.name, fresh)
@@ -64,20 +64,14 @@ class WorkstreamSelector:
             return None
         return Selection("restart_fresh", selected.name, True)
 
-    def _lifecycle_selection(self, key: str, selected: Workstream) -> Selection | None:
+    def _termination_selection(self, selected: Workstream) -> Selection | None:
         if not selected.active:
             return None
-        close_workspace = key == "e"
-        if not self._confirm_termination(selected, close_workspace):
-            return None
-        action = "terminate_and_close" if close_workspace else "terminate"
-        return Selection(action, selected.name)
-
-    def _confirm_termination(self, selected: Workstream, close_workspace: bool) -> bool:
         agent = selected.latest_agent or "sem agente"
-        suffix = " e fechar workspace" if close_workspace else ""
-        prompt = f"Encerrar execução '{selected.name}' ({agent}){suffix}? [y/N]: "
-        return self.input_reader(prompt).strip().lower() in {"y", "yes", "s", "sim"}
+        prompt = f"Encerrar execução '{selected.name}' ({agent})? [y/N]: "
+        if self.input_reader(prompt).strip().lower() not in {"y", "yes", "s", "sim"}:
+            return None
+        return Selection("terminate", selected.name)
 
     def _run_fzf(self, workstreams: list[Workstream], fresh: bool,
                  selected_id: str | None) -> tuple[str, str | None]:
@@ -147,16 +141,16 @@ def fzf_arguments(fresh: bool = True, row_position: int | None = None) -> list[s
     Usage example: ``fzf_arguments()[0] == "fzf"``.
     """
     fresh_state = "ON — nova sessão" if fresh else "OFF — continuar sessão"
-    navigation = "j/k navegam · l/Enter abre/reinicia Fresh · x encerra · e encerra+fecha [em uso]"
+    navigation = "j/k navegam · l/Enter abre/reinicia Fresh · x encerra [em uso]"
     normal_footer = f"Fresh: {fresh_state} · f alterna · {navigation} · h/q cancela · n novo · / busca"
     search_footer = "Busca: digite para filtrar · Esc volta ao modo normal"
-    enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,f,x,e,h,q,n,/)+rebind(esc)"
+    enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,f,x,h,q,n,/)+rebind(esc)"
     leave_search = (f"esc:disable-search+clear-query+change-header({normal_footer})"
-                    "+rebind(j,k,l,f,x,e,h,q,n,/)+unbind(esc)")
+                    "+rebind(j,k,l,f,x,h,q,n,/)+unbind(esc)")
     start_action = "start:unbind(esc)" if row_position is None else f"start:pos({row_position})+unbind(esc)"
     return [
         "fzf", "--ansi", "--disabled", "--delimiter=\t", "--with-nth=2..",
-        "--prompt=Workstreams> ", f"--header={normal_footer}", "--expect=enter,l,f,x,e,n,h,q",
+        "--prompt=Workstreams> ", f"--header={normal_footer}", "--expect=enter,l,f,x,n,h,q",
         "--bind=j:down,k:up", f"--bind={enter_search}",
         f"--bind={leave_search}", f"--bind={start_action}",
     ]

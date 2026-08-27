@@ -87,11 +87,9 @@ def _run_picker_action(repository, selector, scope, registry, pane_id: str, tab_
     if selection.action == "restart_fresh":
         return _restart_fresh(selection, workstreams, registry, pane_id, tab_id,
                               workspace_id, cwd, agent, herdr, database_path)
-    if selection.action in {"terminate", "terminate_and_close"}:
-        terminated = _attempt_termination(selection.workstream_name or "", workstreams, cwd,
-                                          workspace_id, herdr, registry, database_path)
-        if selection.action == "terminate_and_close" and terminated:
-            return _attempt_workspace_close(workspace_id, herdr)
+    if selection.action == "terminate":
+        _attempt_termination(selection.workstream_name or "", workstreams, cwd,
+                             workspace_id, herdr, registry, database_path)
         return False
     _launch_selection(selection, registry, pane_id, tab_id, workspace_id, cwd, agent, herdr)
     return True
@@ -130,16 +128,6 @@ def _termination_result(name: str, workstreams, cwd: Path, workspace_id: str,
         print(f"Erro ao encerrar: {error}")
         input("Pressione Enter para voltar à lista…")
         return False, None
-
-
-def _attempt_workspace_close(workspace_id: str, herdr: str) -> bool:
-    try:
-        HerdrClient(herdr).close_workspace(workspace_id)
-        return True
-    except PluginError as error:
-        print(f"Execução finalizada, mas workspace {workspace_id!r} não fechou: {error}")
-        input("Pressione Enter para voltar à lista…")
-        return False
 
 
 def _launch_selection(selection, registry: LaunchRegistry, pane_id: str, tab_id: str,
