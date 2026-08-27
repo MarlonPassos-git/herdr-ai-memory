@@ -26,7 +26,9 @@ Instalador:
 
 - vincula checkout com `herdr plugin link` e deixa plugin habilitado;
 - cria `$(herdr plugin config-dir marlonpassos.herdr-ai-memory)/config.toml` somente se ausente;
-- cria `~/.local/bin/herdr-ai-memory` e `~/.local/bin/herdr-ai-memory-picker` somente quando caminhos estão livres ou já apontam para entrypoints corretos;
+- cria `~/.local/bin/herdr-ai-memory`, `~/.local/bin/herdr-ai-memory-picker` e
+  `~/.local/bin/herdr-ai-memory-workspace-closed` somente quando caminhos estão
+  livres ou já apontam para entrypoints corretos;
 - não instala nem atualiza AI Memory e não altera configuração Omarchy, `prefix+c` ou `hdl`.
 
 Config padrão:
@@ -54,6 +56,7 @@ Modo normal:
 - `l`/`Enter`: abrir
 - `f`: alternar `Fresh: OFF/ON`
 - `x`: encerrar execução da linha `[em uso]`
+- `e`: encerrar execução e fechar workspace após sucesso
 - `h`/`q`: cancelar
 - `n`: novo workstream
 - `/`: busca
@@ -65,9 +68,11 @@ mantém mesmo workstream e memória, mas inicia sessão nova do Codex/Claude/out
 harness. Seleção permanece na mesma linha ao alternar. Novo workstream ignora
 toggle porque já começa com sessão nova.
 
-`x` pede confirmação com nome e agente. Cancelar confirmação volta ao picker sem
-alterar processo, pane, banco ou layout. Após sucesso, lista é consultada
-novamente e workstream fica retomável imediatamente.
+`x` pede confirmação com nome e agente, finaliza execução e retorna à lista.
+`e` pede confirmação explícita adicional, executa mesma finalização e só fecha
+workspace depois do sucesso. Falha na finalização ou no fechamento mantém picker
+disponível com erro. Cancelar confirmação não altera processo, pane, banco ou
+layout.
 
 Retomada executa `ai-memory run --workstream <nome> [--fresh] <agente>`.
 Criação executa `ai-memory run --new <nome> <agente>`. Plugin não encaminha
@@ -95,10 +100,10 @@ checkout ou launch anterior à instalação desta versão são recusados sem env
 sinais. Processo ausente só é tratado como lease obsoleto quando existe registro
 do launch no mesmo workspace e checkout.
 
-Herdr 0.8 expõe hook oficial pós-evento `workspace.closed`. Plugin usa esse hook
-para aguardar teardown dos processos feito pelo próprio Herdr e liberar leases
-registrados via API do AI Memory. Fechar/desanexar janela e `Super+W` não emitem
-`workspace.closed`; portanto não encerram workstream.
+Herdr 0.8 expõe hook oficial pós-evento `workspace.closed`. Plugin usa hook
+somente como recuperação de lease depois do teardown feito pelo próprio Herdr.
+Hook não é encerramento gracioso e não importa transcript. Fechar/desanexar
+janela e `Super+W` não emitem `workspace.closed`; portanto não acionam recovery.
 
 Limitação Herdr: hook é posterior ao fechamento. Herdr já aplica sua sequência
 HUP → TERM → KILL aos runtimes; hook não pode adiar ou vetar fechamento para dar
