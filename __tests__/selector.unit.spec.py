@@ -38,6 +38,19 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(cancel.action, "cancel")
         self.assertEqual((create.action, create.workstream_name), ("new", "new-one"))
 
+    def test_f_toggles_fresh_mode_for_existing_workstream(self):
+        row = Workstream("feature", "codex", 1_000_000, False)
+        executor = QueueExecutor(["f\nfeature\tFeature\n", "enter\nfeature\tFeature\n"])
+        selected = WorkstreamSelector(executor).choose([row], lambda _: False)
+        self.assertEqual((selected.action, selected.workstream_name, selected.fresh),
+                         ("resume", "feature", True))
+
+    def test_fresh_toggle_is_ignored_for_new_workstream(self):
+        executor = QueueExecutor(["f\n__new__\t+ Novo\n", "n\n__new__\t+ Novo\n"])
+        selected = WorkstreamSelector(executor, lambda _: "new-one").choose([], lambda _: False)
+        self.assertEqual((selected.action, selected.workstream_name, selected.fresh),
+                         ("new", "new-one", False))
+
     def test_active_and_empty_rows_cannot_be_opened(self):
         active = Workstream("busy", "codex", 1_000_000, True)
         executor = QueueExecutor(["enter\nbusy\tBusy\n", "enter\n__new__\t+ Novo\n"])
@@ -63,9 +76,12 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual((selected.action, selected.workstream_name), ("resume", "ready"))
 
     def test_fzf_contract_has_normal_and_search_modes(self):
-        arguments = " ".join(fzf_arguments())
+        arguments = " ".join(fzf_arguments(False))
         self.assertIn("--disabled", arguments)
         self.assertIn("enable-search", arguments)
         self.assertIn("disable-search", arguments)
-        self.assertIn("--expect=enter,l,x,n,h,q", arguments)
+        self.assertIn("--expect=enter,l,f,x,n,h,q", arguments)
         self.assertIn("x encerra [em uso]", arguments)
+        self.assertIn("Fresh: OFF", arguments)
+        self.assertIn("Fresh: ON", " ".join(fzf_arguments(True)))
+        self.assertIn("start:pos(2)", " ".join(fzf_arguments(True, 2)))

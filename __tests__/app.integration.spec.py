@@ -112,6 +112,11 @@ class AppFlowTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("--workstream feature codex", resume_calls[0][3])
 
+    def test_fresh_selection_reaches_agent_launch_command(self):
+        status, calls = self.run_selection(Selection("resume", "feature", True))
+        self.assertEqual(status, 0)
+        self.assertIn("--workstream feature --fresh codex", calls[0][3])
+
     def test_cancel_does_not_modify_layout(self):
         """Cancellation exits successfully with no pane mutation."""
         status, calls = self.run_selection(Selection("cancel"))

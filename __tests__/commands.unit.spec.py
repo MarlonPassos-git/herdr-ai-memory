@@ -53,6 +53,11 @@ class CommandTests(unittest.TestCase):
         command = build_agent_command("new", "feature-1", "codex")
         self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --new feature-1 codex")
 
+    def test_fresh_resume_adds_only_official_wrapper_flag(self):
+        """Fresh mode starts a new native session in the same workstream."""
+        command = build_agent_command("resume", "feature-1", "codex", fresh=True)
+        self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --workstream feature-1 --fresh codex")
+
     def test_herdr_client_parses_split_and_builds_argv(self):
         response = subprocess.CompletedProcess([], 0, '{"result":{"pane":{"pane_id":"p2"}}}', "")
         executor = JsonExecutor([response])
