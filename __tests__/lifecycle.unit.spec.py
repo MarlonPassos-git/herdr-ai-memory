@@ -7,7 +7,7 @@ import unittest
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.lifecycle import RunTerminator
 from herdr_ai_memory.models import ActiveRunIdentity, Workstream
-from herdr_ai_memory.processes import ProcessSnapshot
+from herdr_ai_memory.processes import ProcessSnapshot, parse_local_lease_pid
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 
 
@@ -187,3 +187,11 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(PluginError, "endpoint unavailable"):
             self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
         self.assertIsNotNone(self.registry.find(self.checkout, "feature"))
+
+
+class LeaseOwnerTests(unittest.TestCase):
+    def test_parser_accepts_local_identity_and_rejects_other_shapes(self):
+        self.assertEqual(parse_local_lease_pid("local:42", {"local"}), 42)
+        for owner in ("remote:42", "local:not-a-pid", "missing-separator"):
+            with self.subTest(owner=owner), self.assertRaisesRegex(PluginError, repr(owner)):
+                parse_local_lease_pid(owner, {"local"})

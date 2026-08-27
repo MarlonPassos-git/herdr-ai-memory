@@ -115,13 +115,13 @@ class AppFlowTests(unittest.TestCase):
     def test_popup_launcher_opens_without_targeting_active_pane(self):
         with tempfile.TemporaryDirectory() as directory:
             environment = {"HERDR_ENV": "1", "HERDR_PANE_ID": "p1", "HERDR_TAB_ID": "t1", "HERDR_WORKSPACE_ID": "w1"}
-            completed = subprocess.CompletedProcess([], 0, directory + "\n", "")
             opened = subprocess.CompletedProcess([], 0, "", "")
             with patch("herdr_ai_memory.app.Path.cwd", return_value=Path(directory)), \
                  patch("herdr_ai_memory.app.shutil.which", return_value="herdr"), \
-                 patch("herdr_ai_memory.app.subprocess.run", side_effect=[completed, opened]) as runner:
+                 patch("herdr_ai_memory.app.plugin_config_dir", return_value=Path(directory)), \
+                 patch("herdr_ai_memory.app.subprocess.run", return_value=opened) as runner:
                 self.assertEqual(launch_popup(["--agent", "codex"], environment), 0)
-            command = runner.call_args_list[1].args[0]
+            command = runner.call_args.args[0]
             self.assertNotIn("--target-pane", command)
             self.assertIn("HERDR_AI_MEMORY_SOURCE_PANE=p1", command)
             self.assertIn("HERDR_AI_MEMORY_SOURCE_CWD=" + directory, command)
