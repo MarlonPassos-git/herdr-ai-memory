@@ -22,6 +22,10 @@ cd herdr-ai-memory
 python3 scripts/install-local
 ```
 
+For reliable session capture when closing a workspace, bind the Herdr workspace-close
+shortcut to `herdr-ai-memory-close-workspace`. The dispatcher gracefully ends a verified
+plugin-managed run before closing; workspaces without a plugin launch close normally.
+
 Instalador:
 
 - vincula checkout com `herdr plugin link` e deixa plugin habilitado;
