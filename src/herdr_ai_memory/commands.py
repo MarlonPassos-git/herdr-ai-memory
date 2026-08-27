@@ -100,10 +100,11 @@ class HerdrClient:
         Usage example: ``client.list_panes("w1")``.
         """
         response = self.invoke_json(["pane", "list", "--workspace", workspace_id])
-        try:
-            return list(response["result"]["panes"])
-        except (KeyError, TypeError) as error:
-            raise PluginError(f"herdr pane list output {response!r}: expected result.panes") from error
+        return _pane_list(response)
+
+    def list_all_panes(self) -> list[dict]:
+        """List panes across workspaces; example: ``client.list_all_panes()``."""
+        return _pane_list(self.invoke_json(["pane", "list"]))
 
     def process_info(self, pane_id: str) -> dict:
         """Read process identity for one explicit pane.
@@ -122,6 +123,13 @@ class HerdrClient:
         Usage example: ``client.interrupt("w1:p1")``.
         """
         self.invoke(["pane", "send-keys", pane_id, "ctrl+c"])
+
+
+def _pane_list(response: dict) -> list[dict]:
+    try:
+        return list(response["result"]["panes"])
+    except (KeyError, TypeError) as error:
+        raise PluginError(f"herdr pane list output {response!r}: expected result.panes") from error
 
 
 class LayoutBuilder:

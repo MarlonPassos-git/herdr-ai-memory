@@ -33,11 +33,12 @@ class RunTerminator:
         Usage example: ``terminator.terminate(row, Path.cwd(), "w1")``.
         """
         identity = _require_active_identity(workstream)
-        record = self._require_record(workstream, checkout, workspace_id)
+        _verify_checkout_ownership(identity, checkout)
         wrapper_pid = _local_owner_pid(identity.lease_owner)
         snapshot = self.procfs.snapshot(wrapper_pid)
+        record = self._resolve_record(workstream, checkout, workspace_id, identity, snapshot)
         endpoint, token = None, None
-        if snapshot is not None:
+        if snapshot is not None and record is not None:
             endpoint, token = self._terminate_process(identity, record, snapshot)
         else:
             self.reporter("Processo ausente; liberando lease obsoleto…")
@@ -45,13 +46,60 @@ class RunTerminator:
         self.registry.remove(checkout, workstream.name)
         self.reporter("Execução encerrada.")
 
-    def _require_record(self, workstream: Workstream, checkout: Path, workspace_id: str) -> LaunchRecord:
+    def _resolve_record(self, workstream: Workstream, checkout: Path, workspace_id: str,
+                        identity: ActiveRunIdentity,
+                        wrapper: ProcessSnapshot | None) -> LaunchRecord | None:
         record = self.registry.find(checkout, workstream.name)
+        if record is None and wrapper is None:
+            return None
+        if record is None:
+            return self._recover_record(workstream, checkout, workspace_id, identity, wrapper)
+        self._verify_record(record, workstream, checkout, workspace_id)
+        return record
+
+    def _verify_record(self, record: LaunchRecord, workstream: Workstream,
+                       checkout: Path, workspace_id: str) -> None:
         expected = (workspace_id, workstream.latest_agent, str(checkout))
-        actual = None if record is None else (record.workspace_id, record.agent, record.checkout_root)
+        actual = (record.workspace_id, record.agent, record.checkout_root)
         if actual != expected:
             raise PluginError(f"launch ownership {actual!r}: expected workspace, agent, checkout {expected!r}")
+
+    def _recover_record(self, workstream: Workstream, checkout: Path, workspace_id: str,
+                        identity: ActiveRunIdentity, wrapper: ProcessSnapshot) -> LaunchRecord:
+        pane = self._recovery_pane(workspace_id, wrapper)
+        record = LaunchRecord(workstream.name, identity.agent, workspace_id,
+                              pane["pane_id"], str(checkout))
+        self._certify(identity, record, wrapper)
+        self.registry.save(record)
         return record
+
+    def _recovery_pane(self, workspace_id: str, wrapper: ProcessSnapshot) -> dict:
+        current = self._verified_panes(self.herdr.list_panes(workspace_id), wrapper)
+        if len(current) == 1:
+            return current[0]
+        others = [pane for pane in self._verified_panes(self.herdr.list_all_panes(), wrapper)
+                  if pane.get("workspace_id") != workspace_id]
+        if len(others) == 1 and isinstance(others[0].get("workspace_id"), str):
+            owner = others[0]["workspace_id"]
+            raise PluginError(
+                f"process {wrapper.pid} belongs to workspace {owner!r}; expected current workspace "
+                f"{workspace_id!r}; run 'herdr workspace focus {owner}' and reopen picker",
+            )
+        raise PluginError(
+            f"process {wrapper.pid} in workspace {workspace_id!r}: expected exactly one verified pane",
+        )
+
+    def _verified_panes(self, panes: list[dict], wrapper: ProcessSnapshot) -> list[dict]:
+        return [pane for pane in panes if self._pane_owns_wrapper(pane, wrapper)]
+
+    def _pane_owns_wrapper(self, pane: dict, wrapper: ProcessSnapshot) -> bool:
+        pane_id = pane.get("pane_id")
+        if not isinstance(pane_id, str) or not pane_id:
+            raise PluginError(f"pane id {pane_id!r}: expected non-empty string")
+        info = self.herdr.process_info(pane_id)
+        shell_pid = info.get("shell_pid")
+        same_group = info.get("foreground_process_group_id") == wrapper.process_group
+        return isinstance(shell_pid, int) and same_group and self.procfs.descends_from(wrapper.pid, shell_pid)
 
     def _terminate_process(self, identity: ActiveRunIdentity, record: LaunchRecord,
                            initial: ProcessSnapshot) -> tuple[str | None, str | None]:
@@ -100,6 +148,12 @@ def _require_active_identity(workstream: Workstream) -> ActiveRunIdentity:
     if workstream.active_run is None:
         raise PluginError(f"workstream {workstream.name!r}: expected active managed-run identity")
     return workstream.active_run
+
+
+def _verify_checkout_ownership(identity: ActiveRunIdentity, checkout: Path) -> None:
+    if identity.cwd.resolve() == checkout:
+        return
+    raise PluginError(f"launch ownership checkout {identity.cwd}: expected current checkout {checkout}")
 
 
 def _local_owner_pid(lease_owner: str) -> int:
