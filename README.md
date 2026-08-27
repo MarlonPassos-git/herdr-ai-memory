@@ -26,7 +26,7 @@ Instalador:
 
 - vincula checkout com `herdr plugin link` e deixa plugin habilitado;
 - cria `$(herdr plugin config-dir marlonpassos.herdr-ai-memory)/config.toml` somente se ausente;
-- cria `~/.local/bin/herdr-ai-memory` somente se caminho estiver livre ou já apontar para launcher correto;
+- cria `~/.local/bin/herdr-ai-memory` e `~/.local/bin/herdr-ai-memory-picker` somente quando caminhos estão livres ou já apontam para entrypoints corretos;
 - não instala nem atualiza AI Memory e não altera configuração Omarchy, `prefix+c` ou `hdl`.
 
 Config padrão:
