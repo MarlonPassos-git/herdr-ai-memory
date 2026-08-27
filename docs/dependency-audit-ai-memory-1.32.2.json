@@ -71,6 +71,17 @@
       "scope": "global"
     }
   ],
+  "installation": {
+    "completedAt": "2026-08-27T14:58:00-03:00",
+    "aurCommit": "094db61706e2ca3a9e9f8798b9c9732f53734887",
+    "package": "ai-memory-bin-1.32.2-1-x86_64.pkg.tar.zst",
+    "packageSha256": "9609f930d68eb8682fbf3d00339521f14139bd3d1b80001be09aa3d23d1d7ad5",
+    "pacmanIntegrity": "203 total files, 0 altered files",
+    "serviceVersion": "1.32.2",
+    "databaseQuickCheck": "ok",
+    "foreignKeyViolations": 0,
+    "codexExternalHooksPreserved": true
+  },
   "notes": [
     "Official x86_64 artifact SHA256: 0bfbff21b957ca27ab90ab95587818681c22cdbb2481a341c4bd4f52277665d5.",
     "OSV-Scanner 2.4.0 found RUSTSEC-2026-0190 only in companions/ai-memory-importer/Cargo.lock; that companion is absent from the release tarball and AUR package contents."
