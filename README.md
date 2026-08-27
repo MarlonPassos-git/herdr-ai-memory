@@ -52,6 +52,7 @@ Modo normal:
 
 - `j`/`k`: navegar
 - `l`/`Enter`: abrir
+- `f`: alternar `Fresh: OFF/ON`
 - `x`: encerrar execução da linha `[em uso]`
 - `h`/`q`: cancelar
 - `n`: novo workstream
@@ -59,11 +60,18 @@ Modo normal:
 
 Na busca, caracteres filtram normalmente e `Esc` retorna ao modo normal.
 
+`Fresh: OFF` retoma sessão nativa existente. `Fresh: ON` executa `--fresh`:
+mantém mesmo workstream e memória, mas inicia sessão nova do Codex/Claude/outro
+harness. Seleção permanece na mesma linha ao alternar. Novo workstream ignora
+toggle porque já começa com sessão nova.
+
 `x` pede confirmação com nome e agente. Cancelar confirmação volta ao picker sem
 alterar processo, pane, banco ou layout. Após sucesso, lista é consultada
 novamente e workstream fica retomável imediatamente.
 
-Retomada executa `ai-memory run --workstream <nome> <agente>`. Criação executa `ai-memory run --new <nome> <agente>`. V1 não encaminha argumentos nativos nem `--yolo`.
+Retomada executa `ai-memory run --workstream <nome> [--fresh] <agente>`.
+Criação executa `ai-memory run --new <nome> <agente>`. Plugin não encaminha
+argumentos nativos nem `--yolo`.
 
 Layout reproduz `hdl`: topo 85%, terminal inferior 15%, editor 70% do topo e agente 30%. Painel original inicia `nvim .`; painel direito recebe `HERDR_AGENT=<agente>`; foco permanece no editor.
 
