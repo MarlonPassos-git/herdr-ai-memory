@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Run selector inside Herdr-managed popup.
+
+Usage example: Herdr invokes this entrypoint from ``herdr-plugin.toml``.
+"""
+
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from herdr_ai_memory.app import run_picker
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_picker())
+
