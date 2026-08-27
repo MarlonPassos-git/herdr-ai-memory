@@ -27,14 +27,16 @@ class WorkstreamSelector:
         self.input_reader = input_reader
 
     def choose(self, workstreams: list[Workstream], duplicate_check: Callable[[str], bool]) -> Selection:
-        """Run picker until selection is actionable or cancelled.
-
-        Usage example: ``selector.choose([], lambda name: False)``.
-        """
+        """Run picker until actionable; example: ``selector.choose([], lambda _: False)``."""
+        fresh, selected_id = False, None
         while True:
-            key, row_id = self._run_fzf(workstreams)
+            key, row_id = self._run_fzf(workstreams, fresh, selected_id)
             if key in {"h", "q"} or row_id is None:
                 return Selection("cancel")
+            if key == "f":
+                fresh = not fresh
+                selected_id = row_id
+                continue
             if key == "n" or row_id == "__new__":
                 return Selection("new", self._read_new_name(duplicate_check))
             if row_id == "__empty__":
@@ -43,17 +45,19 @@ class WorkstreamSelector:
             if key == "x" and selected.active and self._confirm_termination(selected):
                 return Selection("terminate", selected.name)
             if not selected.active:
-                return Selection("resume", selected.name)
+                return Selection("resume", selected.name, fresh)
 
     def _confirm_termination(self, selected: Workstream) -> bool:
         agent = selected.latest_agent or "sem agente"
         prompt = f"Encerrar execução '{selected.name}' ({agent})? [y/N]: "
         return self.input_reader(prompt).strip().lower() in {"y", "yes", "s", "sim"}
 
-    def _run_fzf(self, workstreams: list[Workstream]) -> tuple[str, str | None]:
+    def _run_fzf(self, workstreams: list[Workstream], fresh: bool,
+                 selected_id: str | None) -> tuple[str, str | None]:
         lines = render_rows(workstreams)
+        arguments = fzf_arguments(fresh, _row_position(lines, selected_id))
         result = self.executor(
-            fzf_arguments(), input="\n".join(lines) + "\n", check=False,
+            arguments, input="\n".join(lines) + "\n", check=False,
             capture_output=True, text=True,
         )
         if result.returncode not in {0, 1, 130}:
@@ -103,18 +107,29 @@ def render_rows(workstreams: list[Workstream]) -> list[str]:
     return rows
 
 
-def fzf_arguments() -> list[str]:
+def _row_position(lines: list[str], selected_id: str | None) -> int | None:
+    if selected_id is None:
+        return None
+    return next((index for index, line in enumerate(lines, 1)
+                 if line.startswith(f"{selected_id}\t")), None)
+
+
+def fzf_arguments(fresh: bool = False, row_position: int | None = None) -> list[str]:
     """Return fzf argv implementing normal/search mode keyboard contract.
 
     Usage example: ``fzf_arguments()[0] == "fzf"``.
     """
-    normal_footer = "Normal: j/k navegam · l/Enter abre · x encerra [em uso] · h/q cancela · n novo · / busca"
+    fresh_state = "ON — nova sessão" if fresh else "OFF — continuar sessão"
+    navigation = "j/k navegam · l/Enter abre · x encerra [em uso]"
+    normal_footer = f"Fresh: {fresh_state} · f alterna · {navigation} · h/q cancela · n novo · / busca"
     search_footer = "Busca: digite para filtrar · Esc volta ao modo normal"
-    enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,x,h,q,n,/)+rebind(esc)"
-    leave_search = f"esc:disable-search+clear-query+change-header({normal_footer})+rebind(j,k,l,x,h,q,n,/)+unbind(esc)"
+    enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,f,x,h,q,n,/)+rebind(esc)"
+    leave_search = (f"esc:disable-search+clear-query+change-header({normal_footer})"
+                    "+rebind(j,k,l,f,x,h,q,n,/)+unbind(esc)")
+    start_action = "start:unbind(esc)" if row_position is None else f"start:pos({row_position})+unbind(esc)"
     return [
         "fzf", "--ansi", "--disabled", "--delimiter=\t", "--with-nth=2..",
-        "--prompt=Workstreams> ", f"--header={normal_footer}", "--expect=enter,l,x,n,h,q",
+        "--prompt=Workstreams> ", f"--header={normal_footer}", "--expect=enter,l,f,x,n,h,q",
         "--bind=j:down,k:up", f"--bind={enter_search}",
-        f"--bind={leave_search}", "--bind=start:unbind(esc)",
+        f"--bind={leave_search}", f"--bind={start_action}",
     ]

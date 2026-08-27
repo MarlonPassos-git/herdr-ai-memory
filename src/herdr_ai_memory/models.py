@@ -65,3 +65,4 @@ class Selection:
 
     action: str
     workstream_name: str | None = None
+    fresh: bool = False

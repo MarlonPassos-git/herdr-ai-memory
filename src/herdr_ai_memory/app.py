@@ -105,7 +105,8 @@ def _attempt_termination(name: str, workstreams, cwd: Path, workspace_id: str,
 
 def _launch_selection(selection, registry: LaunchRegistry, pane_id: str, tab_id: str,
                       workspace_id: str, cwd: Path, agent: str, herdr: str) -> None:
-    command = build_agent_command(selection.action, selection.workstream_name or "", agent)
+    command = build_agent_command(selection.action, selection.workstream_name or "",
+                                  agent, selection.fresh)
     def record_launch(agent_pane: str) -> None:
         registry.save(LaunchRecord(selection.workstream_name or "", agent,
                                    workspace_id, agent_pane, str(cwd)))
