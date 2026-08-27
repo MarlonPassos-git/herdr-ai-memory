@@ -63,10 +63,17 @@ Modo normal:
 
 Na busca, caracteres filtram normalmente e `Esc` retorna ao modo normal.
 
-`Fresh: OFF` retoma sessão nativa existente. `Fresh: ON` executa `--fresh`:
-mantém mesmo workstream e memória, mas inicia sessão nova do Codex/Claude/outro
-harness. Seleção permanece na mesma linha ao alternar. Novo workstream ignora
-toggle porque já começa com sessão nova.
+Picker inicia com `Fresh: ON`. Nesse modo, workstream disponível executa
+`--fresh`: mantém mesmo workstream e memória, mas inicia sessão nova do
+Codex/Claude/outro harness. Em linha `[em uso]`, `l`/`Enter` pede confirmação,
+encerra e sincroniza execução atual e só abre sessão Fresh após sucesso. Falha
+volta à lista sem iniciar processo duplicado. `Fresh: OFF` retoma sessão nativa
+existente e mantém linhas em uso bloqueadas. Seleção permanece na mesma linha ao
+alternar. Novo workstream ignora toggle porque já começa com sessão nova.
+
+Runs `expired` já estão encerradas pelo AI Memory; não existe sessão viva para
+finalizar. Fresh pode iniciar próxima sessão, mas não recupera transcript que
+nunca foi sincronizado antes da expiração.
 
 `x` pede confirmação com nome e agente, finaliza execução e retorna à lista.
 `e` pede confirmação explícita adicional, executa mesma finalização e só fecha
