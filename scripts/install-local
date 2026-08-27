@@ -32,20 +32,35 @@ def main() -> int:
         capture_output=True, text=True,
     ).stdout.strip()
     ensure_config(Path(config_dir) / "config.toml")
-    return install_launcher(Path.home() / ".local/bin/herdr-ai-memory")
+    return install_entrypoints(Path.home() / ".local/bin")
 
 
-def install_launcher(destination: Path) -> int:
-    """Create launcher symlink or accept matching existing link.
+def install_entrypoints(destination_dir: Path) -> int:
+    """Expose launcher and picker without overwriting user-owned paths.
 
-    Usage example: ``install_launcher(Path.home() / '.local/bin/tool')``.
+    Usage example: ``install_entrypoints(Path.home() / '.local/bin')``.
     """
-    source = ROOT / "bin/herdr-ai-memory"
+    entrypoints = (
+        (ROOT / "bin/herdr-ai-memory", destination_dir / "herdr-ai-memory"),
+        (ROOT / "scripts/herdr-ai-memory-picker", destination_dir / "herdr-ai-memory-picker"),
+    )
+    for source, destination in entrypoints:
+        status = install_entrypoint(source, destination)
+        if status != 0:
+            return status
+    return 0
+
+
+def install_entrypoint(source: Path, destination: Path) -> int:
+    """Create an entrypoint symlink or accept matching existing link.
+
+    Usage example: ``install_entrypoint(source, Path.home() / '.local/bin/tool')``.
+    """
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.is_symlink() and destination.resolve() == source:
         return 0
     if destination.exists() or destination.is_symlink():
-        return fail(f"launcher {destination}: expected absent path or matching symlink")
+        return fail(f"entrypoint {destination}: expected absent path or matching symlink to {source}")
     os.symlink(source, destination)
     return 0
 
@@ -61,4 +76,3 @@ def fail(message: str) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

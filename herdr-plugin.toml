@@ -1,6 +1,6 @@
 id = "marlonpassos.herdr-ai-memory"
 name = "Herdr AI Memory"
-version = "0.1.0"
+version = "0.1.1"
 min_herdr_version = "0.8.0"
 description = "Select and launch AI Memory workstreams in the current Herdr checkout"
 platforms = ["linux"]
@@ -11,5 +11,4 @@ title = "AI Memory"
 placement = "popup"
 width = "80%"
 height = "70%"
-command = ["scripts/herdr-ai-memory-picker"]
-
+command = ["herdr-ai-memory-picker"]

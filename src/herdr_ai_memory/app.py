@@ -99,7 +99,7 @@ def _open_popup(herdr: str, pane_id: str, tab_id: str, cwd: Path, agent: str) ->
         f"HERDR_AI_MEMORY_SOURCE_CWD={cwd}", f"HERDR_AI_MEMORY_AGENT={agent}",
     ]
     command = [herdr, "plugin", "pane", "open", "--plugin", PLUGIN_ID, "--entrypoint", "picker",
-               "--target-pane", pane_id, "--cwd", str(cwd)]
+               "--cwd", str(cwd)]
     for value in env_values:
         command.extend(["--env", value])
     result = subprocess.run(command, check=False)
