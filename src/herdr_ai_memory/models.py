@@ -8,10 +8,11 @@ from pathlib import Path
 class PluginConfig:
     """Hold validated plugin configuration.
 
-    Usage example: ``PluginConfig(Path("memory.sqlite"))``.
+    Usage example: ``PluginConfig(Path("memory.sqlite"), True)``.
     """
 
     database_path: Path
+    restart_fresh_action_enabled: bool = True
 
 
 @dataclass(frozen=True)

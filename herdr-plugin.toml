@@ -1,6 +1,6 @@
 id = "marlonpassos.herdr-ai-memory"
 name = "Herdr AI Memory"
-version = "0.2.7"
+version = "0.3.1"
 min_herdr_version = "0.8.0"
 description = "Select and launch AI Memory workstreams in the current Herdr checkout"
 platforms = ["linux"]
@@ -12,6 +12,21 @@ placement = "popup"
 width = "80%"
 height = "70%"
 command = ["herdr-ai-memory-picker"]
+
+[[panes]]
+id = "restart-fresh-confirm"
+title = "Restart Codex Fresh"
+placement = "popup"
+width = 48
+height = 5
+command = ["herdr-ai-memory-restart-fresh-confirm"]
+
+[[actions]]
+id = "restart-codex-fresh"
+title = "Restart Codex Fresh"
+description = "Finalize the current AI Memory run and restart Codex Fresh in the same pane"
+contexts = ["pane"]
+command = ["herdr-ai-memory-restart-fresh-action"]
 
 [[events]]
 on = "workspace.closed"

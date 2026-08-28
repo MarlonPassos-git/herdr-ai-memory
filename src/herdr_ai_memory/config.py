@@ -33,7 +33,25 @@ def ensure_config(config_path: Path) -> None:
     if config_path.exists():
         return
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(f'database_path = "{DEFAULT_DATABASE_PATH}"\n', encoding="utf-8")
+    content = (
+        f'database_path = "{DEFAULT_DATABASE_PATH}"\n\n'
+        "[restart_fresh_action]\n"
+        "enabled = true\n"
+    )
+    config_path.write_text(content, encoding="utf-8")
+
+
+def ensure_restart_fresh_option(config_path: Path) -> None:
+    """Append missing feature option; example: ``ensure_restart_fresh_option(path)``."""
+    content = config_path.read_text(encoding="utf-8")
+    try:
+        values = tomllib.loads(content)
+    except tomllib.TOMLDecodeError as error:
+        raise PluginError(f"invalid config {config_path}: expected TOML: {error}") from error
+    if "restart_fresh_action" in values:
+        return
+    suffix = "\n\n[restart_fresh_action]\nenabled = true\n"
+    config_path.write_text(content.rstrip() + suffix, encoding="utf-8")
 
 
 def load_config(config_path: Path) -> PluginConfig:
@@ -48,4 +66,14 @@ def load_config(config_path: Path) -> PluginConfig:
     database_path = values.get("database_path")
     if not isinstance(database_path, str) or not database_path:
         raise PluginError(f"invalid database_path {database_path!r}: expected non-empty string")
-    return PluginConfig(Path(database_path).expanduser())
+    enabled = _restart_fresh_enabled(values.get("restart_fresh_action", {}))
+    return PluginConfig(Path(database_path).expanduser(), enabled)
+
+
+def _restart_fresh_enabled(value: object) -> bool:
+    if not isinstance(value, dict):
+        raise PluginError(f"invalid restart_fresh_action {value!r}: expected TOML table")
+    enabled = value.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise PluginError(f"invalid restart_fresh_action.enabled {enabled!r}: expected boolean")
+    return enabled
