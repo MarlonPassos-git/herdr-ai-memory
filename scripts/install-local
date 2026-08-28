@@ -5,6 +5,7 @@ Usage example: ``python3 scripts/install-local``.
 """
 
 from pathlib import Path
+import argparse
 import os
 import shutil
 import subprocess
@@ -13,26 +14,47 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from herdr_ai_memory.config import ensure_config
+from herdr_ai_memory.config import ensure_config, ensure_restart_fresh_option, load_config
+from herdr_ai_memory.keybindings import herdr_config_path, sync_restart_fresh_binding
 
 PLUGIN_ID = "marlonpassos.herdr-ai-memory"
 
 
-def main() -> int:
+def main(arguments: list[str] | None = None) -> int:
     """Install local development link without replacing user files.
 
     Usage example: ``raise SystemExit(main())``.
     """
+    operation = _argument_parser().parse_args(arguments).operation
     herdr = shutil.which("herdr")
     if herdr is None:
         return fail("missing herdr: expected Herdr 0.8.0+ on PATH")
+    if operation == "uninstall":
+        return uninstall_local(herdr)
+    return _install_local(herdr)
+
+
+def _install_local(herdr: str) -> int:
     subprocess.run([herdr, "plugin", "link", str(ROOT)], check=True)
     config_dir = subprocess.run(
         [herdr, "plugin", "config-dir", PLUGIN_ID], check=True,
         capture_output=True, text=True,
     ).stdout.strip()
-    ensure_config(Path(config_dir) / "config.toml")
-    return install_entrypoints(Path.home() / ".local/bin")
+    config_path = Path(config_dir) / "config.toml"
+    ensure_config(config_path)
+    ensure_restart_fresh_option(config_path)
+    config = load_config(config_path)
+    sync_restart_fresh_binding(herdr_config_path(), config.restart_fresh_action_enabled)
+    status = install_entrypoints(Path.home() / ".local/bin")
+    _reload_config(herdr)
+    return status
+
+
+def _argument_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="install-local")
+    parser.add_argument("operation", nargs="?", default="install",
+                        choices=("install", "refresh", "repair", "uninstall"))
+    return parser
 
 
 def install_entrypoints(destination_dir: Path) -> int:
@@ -40,17 +62,24 @@ def install_entrypoints(destination_dir: Path) -> int:
 
     Usage example: ``install_entrypoints(Path.home() / '.local/bin')``.
     """
-    entrypoints = (
-        (ROOT / "bin/herdr-ai-memory", destination_dir / "herdr-ai-memory"),
-        (ROOT / "scripts/herdr-ai-memory-picker", destination_dir / "herdr-ai-memory-picker"),
-        (ROOT / "scripts/herdr-ai-memory-close-workspace", destination_dir / "herdr-ai-memory-close-workspace"),
-        (ROOT / "scripts/herdr-ai-memory-workspace-closed", destination_dir / "herdr-ai-memory-workspace-closed"),
-    )
-    for source, destination in entrypoints:
+    for source, destination in _entrypoint_pairs(destination_dir):
         status = install_entrypoint(source, destination)
         if status != 0:
             return status
     return 0
+
+
+def _entrypoint_pairs(destination_dir: Path) -> tuple[tuple[Path, Path], ...]:
+    return (
+        (ROOT / "bin/herdr-ai-memory", destination_dir / "herdr-ai-memory"),
+        (ROOT / "scripts/herdr-ai-memory-picker", destination_dir / "herdr-ai-memory-picker"),
+        (ROOT / "scripts/herdr-ai-memory-close-workspace", destination_dir / "herdr-ai-memory-close-workspace"),
+        (ROOT / "scripts/herdr-ai-memory-workspace-closed", destination_dir / "herdr-ai-memory-workspace-closed"),
+        (ROOT / "scripts/herdr-ai-memory-restart-fresh-action",
+         destination_dir / "herdr-ai-memory-restart-fresh-action"),
+        (ROOT / "scripts/herdr-ai-memory-restart-fresh-confirm",
+         destination_dir / "herdr-ai-memory-restart-fresh-confirm"),
+    )
 
 
 def install_entrypoint(source: Path, destination: Path) -> int:
@@ -65,6 +94,28 @@ def install_entrypoint(source: Path, destination: Path) -> int:
         return fail(f"entrypoint {destination}: expected absent path or matching symlink to {source}")
     os.symlink(source, destination)
     return 0
+
+
+def uninstall_local(herdr: str) -> int:
+    """Remove only locally managed artifacts; example: ``uninstall_local('herdr')``."""
+    sync_restart_fresh_binding(herdr_config_path(), False)
+    remove_entrypoints(Path.home() / ".local/bin")
+    subprocess.run([herdr, "plugin", "unlink", PLUGIN_ID], check=False)
+    _reload_config(herdr)
+    return 0
+
+
+def remove_entrypoints(destination_dir: Path) -> None:
+    """Remove matching project links; example: ``remove_entrypoints(Path('bin'))``."""
+    for source, destination in _entrypoint_pairs(destination_dir):
+        if destination.is_symlink() and destination.resolve() == source:
+            destination.unlink()
+
+
+def _reload_config(herdr: str) -> None:
+    """Reload config when server exists; example: ``_reload_config('herdr')``."""
+    command = [herdr, "server", "reload-config"]
+    subprocess.run(command, check=False, capture_output=True, text=True)
 
 
 def fail(message: str) -> int:
