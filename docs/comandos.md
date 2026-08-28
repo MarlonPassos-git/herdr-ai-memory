@@ -1,0 +1,45 @@
+# Comandos e atalhos
+
+`prefix` usa valor configurado no Herdr. Exemplo: com `prefix = "ctrl+space"`,
+`prefix+f` significa `Ctrl+Space` e depois `f`.
+
+## Atalhos
+
+| Atalho | Origem | Ação |
+|---|---|---|
+| `prefix+f` | Instalado pelo plugin quando `restart_fresh_action.enabled = true` | Confirma, finaliza execução atual e inicia Codex Fresh no mesmo pane |
+| `prefix+c` | Configuração manual sugerida | Abre launcher `herdr-ai-memory` |
+| `prefix+Backspace` | Configuração manual sugerida | Executa `herdr-ai-memory-close-workspace` |
+
+## Comandos públicos
+
+| Comando | Finalidade |
+|---|---|
+| `herdr-ai-memory` | Abre seletor de workstreams para Codex |
+| `herdr-ai-memory --agent claude` | Abre seletor usando outro agente compatível |
+| `herdr-ai-memory-close-workspace` | Finaliza run gerenciada e fecha workspace após sucesso |
+| `python3 scripts/install-local` | Instala plugin local, entrypoints e binding gerenciado |
+| `python3 scripts/install-local refresh` | Reaplica instalação e configuração sem duplicar artefatos |
+| `python3 scripts/install-local repair` | Repara links e binding gerenciados |
+| `python3 scripts/install-local uninstall` | Remove somente links e binding gerenciados e desvincula plugin local |
+| `python3 scripts/run_tests.py` | Executa suíte completa do projeto |
+
+Configuração do recurso:
+
+```toml
+[restart_fresh_action]
+enabled = true
+```
+
+Com `false`, instalador remove binding gerenciado e Action recusa execução. Herdr
+plugin v1 mantém Actions declaradas no manifesto visíveis mesmo quando recurso
+está desativado.
+
+## Entrypoints internos
+
+| Comando | Uso pelo Herdr |
+|---|---|
+| `herdr-ai-memory-picker` | Processo do popup do seletor |
+| `herdr-ai-memory-workspace-closed` | Evento `workspace.closed` |
+| `herdr-ai-memory-restart-fresh-action` | Plugin Action `restart-codex-fresh` |
+| `herdr-ai-memory-restart-fresh-confirm` | Popup modal de confirmação Fresh |
