@@ -16,11 +16,18 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(manifest["panes"][0]["placement"], "popup")
         self.assertEqual(manifest["panes"][0]["command"], ["herdr-ai-memory-picker"])
         self.assertEqual((manifest["panes"][0]["width"], manifest["panes"][0]["height"]), ("80%", "70%"))
+        self.assertEqual(manifest["panes"][1]["id"], "restart-fresh-confirm")
+        self.assertEqual(manifest["panes"][1]["placement"], "popup")
+        self.assertEqual(manifest["actions"][0]["id"], "restart-codex-fresh")
+        self.assertEqual(manifest["actions"][0]["contexts"], ["pane"])
         self.assertEqual(manifest["events"], [{"on": "workspace.closed", "command": ["herdr-ai-memory-workspace-closed"]}])
 
     def test_entrypoints_are_executable(self):
         root = Path(__file__).resolve().parents[1]
         for relative in ("bin/herdr-ai-memory", "scripts/herdr-ai-memory-picker",
                          "scripts/herdr-ai-memory-close-workspace",
-                         "scripts/herdr-ai-memory-workspace-closed", "scripts/install-local", "scripts/run_tests.py"):
+                         "scripts/herdr-ai-memory-workspace-closed",
+                         "scripts/herdr-ai-memory-restart-fresh-action",
+                         "scripts/herdr-ai-memory-restart-fresh-confirm",
+                         "scripts/install-local", "scripts/run_tests.py"):
             self.assertTrue((root / relative).stat().st_mode & 0o111, relative)

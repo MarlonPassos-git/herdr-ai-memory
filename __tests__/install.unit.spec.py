@@ -31,6 +31,10 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual((destination / "herdr-ai-memory-picker").resolve(), installer.ROOT / "scripts/herdr-ai-memory-picker")
             self.assertEqual((destination / "herdr-ai-memory-close-workspace").resolve(),
                              installer.ROOT / "scripts/herdr-ai-memory-close-workspace")
+            self.assertEqual((destination / "herdr-ai-memory-restart-fresh-action").resolve(),
+                             installer.ROOT / "scripts/herdr-ai-memory-restart-fresh-action")
+            self.assertEqual((destination / "herdr-ai-memory-restart-fresh-confirm").resolve(),
+                             installer.ROOT / "scripts/herdr-ai-memory-restart-fresh-confirm")
 
     def test_entrypoint_link_is_idempotent_and_never_overwrites(self):
         installer = load_installer()
@@ -45,3 +49,14 @@ class InstallerTests(unittest.TestCase):
             destination.unlink()
             destination.write_text("owned")
             self.assertEqual(installer.install_entrypoint(source, destination), 1)
+
+    def test_uninstall_removes_only_matching_managed_links(self):
+        installer = load_installer()
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "bin"
+            installer.install_entrypoints(destination)
+            manual = destination / "manual"
+            manual.symlink_to(installer.ROOT / "README.md")
+            installer.remove_entrypoints(destination)
+            self.assertTrue(manual.is_symlink())
+            self.assertFalse((destination / "herdr-ai-memory-restart-fresh-action").exists())

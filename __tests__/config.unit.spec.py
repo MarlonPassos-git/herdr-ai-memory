@@ -3,7 +3,9 @@ import subprocess
 import tempfile
 import unittest
 
-from herdr_ai_memory.config import DEFAULT_DATABASE_PATH, ensure_config, load_config, plugin_config_dir
+from herdr_ai_memory.config import (
+    DEFAULT_DATABASE_PATH, ensure_config, ensure_restart_fresh_option, load_config, plugin_config_dir,
+)
 from herdr_ai_memory.errors import PluginError
 
 
@@ -13,9 +15,32 @@ class ConfigTests(unittest.TestCase):
             path = Path(directory) / "nested/config.toml"
             ensure_config(path)
             self.assertIn(str(DEFAULT_DATABASE_PATH), path.read_text())
+            self.assertTrue(load_config(path).restart_fresh_action_enabled)
             path.write_text('database_path = "/custom.sqlite"\n')
             ensure_config(path)
             self.assertEqual(load_config(path).database_path, Path("/custom.sqlite"))
+
+    def test_restart_fresh_action_can_be_disabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.toml"
+            path.write_text('database_path = "/memory.sqlite"\n[restart_fresh_action]\nenabled = false\n')
+            self.assertFalse(load_config(path).restart_fresh_action_enabled)
+
+    def test_missing_restart_fresh_option_is_appended_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.toml"
+            path.write_text('database_path = "/memory.sqlite"\n')
+            ensure_restart_fresh_option(path)
+            ensure_restart_fresh_option(path)
+            self.assertEqual(path.read_text().count("[restart_fresh_action]"), 1)
+            self.assertTrue(load_config(path).restart_fresh_action_enabled)
+
+    def test_restart_fresh_action_rejects_non_boolean(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.toml"
+            path.write_text('database_path = "/memory.sqlite"\n[restart_fresh_action]\nenabled = "yes"\n')
+            with self.assertRaisesRegex(PluginError, "expected boolean"):
+                load_config(path)
 
     def test_invalid_database_path_reports_expected_shape(self):
         with tempfile.TemporaryDirectory() as directory:
