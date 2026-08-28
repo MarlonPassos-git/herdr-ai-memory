@@ -31,21 +31,33 @@ class ProcfsInspector:
     Usage example: ``ProcfsInspector().snapshot(123)``.
     """
 
+    def __init__(self, proc_root: Path = Path("/proc")):
+        """Inject procfs root; example: ``ProcfsInspector(Path("/proc"))``."""
+        self.proc_root = proc_root
+
     def snapshot(self, pid: int) -> ProcessSnapshot | None:
         """Return one immutable process snapshot, or None after exit.
 
         Usage example: ``inspector.snapshot(os.getpid())``.
         """
-        directory = Path("/proc") / str(pid)
-        if not directory.exists():
-            return None
+        directory = self.proc_root / str(pid)
+        start_ticks = None
         try:
-            stat = (directory / "stat").read_text().split()
+            stat = _process_stat(directory)
+            # Zombie keeps proc directory briefly while protected files become unreadable.
+            if stat[2] == "Z":
+                return None
+            start_ticks = stat[21]
             argv = _nul_values(directory / "cmdline")
             environment = _environment_values(directory / "environ")
-            cwd = directory.joinpath("cwd").resolve()
-            return ProcessSnapshot(pid, int(stat[3]), int(stat[4]), stat[21], cwd, argv, environment)
+            cwd = directory.joinpath("cwd").resolve(strict=True)
+            return ProcessSnapshot(pid, int(stat[3]), int(stat[4]), start_ticks,
+                                   cwd, argv, environment)
+        except FileNotFoundError:
+            return None
         except (OSError, ValueError, IndexError) as error:
+            if start_ticks is not None and not _same_live_identity(directory, start_ticks):
+                return None
             raise PluginError(f"process {pid}: expected readable Linux /proc identity: {error}") from error
 
     def descends_from(self, pid: int, ancestor: int) -> bool:
@@ -97,6 +109,25 @@ def parse_local_lease_pid(lease_owner: str, hostnames: set[str] | None = None) -
 
 def _nul_values(path: Path) -> tuple[str, ...]:
     return tuple(value.decode(errors="replace") for value in path.read_bytes().split(b"\0") if value)
+
+
+def _process_stat(directory: Path) -> list[str]:
+    """Read proc stat fields; example: ``_process_stat(Path('/proc/1'))``."""
+    stat_path = directory / "stat"
+    content = stat_path.read_text()
+    return content.split()
+
+
+def _same_live_identity(directory: Path, start_ticks: str) -> bool:
+    try:
+        current = _process_stat(directory)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    if len(current) <= 21:
+        return True
+    return current[2] != "Z" and current[21] == start_ticks
 
 
 def _environment_values(path: Path) -> dict[str, str]:
