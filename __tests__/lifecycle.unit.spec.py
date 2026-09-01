@@ -12,10 +12,13 @@ from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 
 
 class FakeProcfs:
-    def __init__(self, checkout, exit_on_interrupt=True):
+    def __init__(self, checkout, exit_on_interrupt=True, finish_after_polls=None):
         """Build one certified wrapper/agent process tree."""
         self.exit_on_interrupt = exit_on_interrupt
         self.alive = True
+        self.agent_alive = True
+        self.finish_after_polls = finish_after_polls
+        self.remaining_polls = None
         self.signals = []
         self.wrapper = ProcessSnapshot(
             700, 100, 700, "11", checkout,
@@ -30,7 +33,15 @@ class FakeProcfs:
         """Return fixture snapshots until termination."""
         if not self.alive:
             return None
-        return {700: self.wrapper, 701: self.child, 100: ProcessSnapshot(100, 1, 100, "1", Path("/"), ("sh",), {})}.get(pid)
+        if pid == 700 and self.remaining_polls is not None:
+            if self.remaining_polls == 0:
+                self.alive = False
+                return None
+            self.remaining_polls -= 1
+        if pid == 701 and not self.agent_alive:
+            return None
+        return {700: self.wrapper, 701: self.child,
+                100: ProcessSnapshot(100, 1, 100, "1", Path("/"), ("sh",), {})}.get(pid)
 
     def descends_from(self, pid, ancestor):
         """Model exact shell, wrapper, and child ancestry."""
@@ -41,6 +52,15 @@ class FakeProcfs:
         self.signals.append((process_group, signal_number))
         if signal_number == signal.SIGKILL:
             self.alive = False
+
+    def interrupt(self):
+        """Model immediate exit or agent-first wrapper finalization."""
+        if self.exit_on_interrupt:
+            self.alive = False
+            return
+        if self.finish_after_polls is not None:
+            self.agent_alive = False
+            self.remaining_polls = self.finish_after_polls
 
 
 class FakeHerdr:
@@ -66,14 +86,14 @@ class FakeHerdr:
         if pane_id == "w1:p9":
             return {"pane_id": pane_id, "shell_pid": 900, "foreground_process_group_id": 900,
                     "foreground_processes": []}
+        processes = [{"pid": 701}] if self.procfs.agent_alive else []
         return {"pane_id": pane_id, "shell_pid": 100, "foreground_process_group_id": 700,
-                "foreground_processes": [{"pid": 701}]}
+                "foreground_processes": processes}
 
     def interrupt(self, pane_id):
         """Record Ctrl-C and optionally finish gracefully."""
         self.interrupts.append(pane_id)
-        if self.procfs.exit_on_interrupt:
-            self.procfs.alive = False
+        self.procfs.interrupt()
 
 
 class FakeApi:
@@ -145,6 +165,18 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
         self.assertEqual(len(api.calls), 1)
 
+    def test_workspace_selected_run_is_recovered_with_launch_scope(self):
+        self.registry.remove(self.checkout, "feature")
+        procfs = FakeProcfs(self.checkout)
+        procfs.wrapper = ProcessSnapshot(
+            700, 100, 700, "11", self.checkout,
+            ("ai-memory", "run", "--workspace", "eengs-6426", "codex", "--fresh"), {},
+        )
+        row = Workstream("default", "codex", 1, True, self.row.active_run, "eengs-6426")
+        record = self.terminator(procfs, FakeApi()).terminate(row, self.checkout, "w1")
+        self.assertEqual((record.workstream_name, record.ai_memory_workspace),
+                         ("default", "eengs-6426"))
+
     def test_missing_record_refuses_process_outside_current_workspace(self):
         self.registry.remove(self.checkout, "feature")
         procfs = FakeProcfs(self.checkout)
@@ -179,6 +211,13 @@ class LifecycleTests(unittest.TestCase):
         api = FakeApi()
         self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
         self.assertEqual(procfs.signals, [(700, signal.SIGTERM), (700, signal.SIGKILL)])
+        self.assertEqual(len(api.calls), 1)
+
+    def test_agent_exit_allows_wrapper_to_finish_capture_before_escalation(self):
+        procfs = FakeProcfs(self.checkout, exit_on_interrupt=False, finish_after_polls=15)
+        api = FakeApi()
+        self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+        self.assertEqual(procfs.signals, [])
         self.assertEqual(len(api.calls), 1)
 
     def test_cancel_failure_keeps_provenance_and_reports_error(self):

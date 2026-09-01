@@ -90,6 +90,26 @@ class DatabaseTests(unittest.TestCase):
         self.assertTrue(repository.name_exists(scope, "feature"))
         self.assertFalse(repository.name_exists(scope, "different"))
 
+    def test_active_checkout_lookup_crosses_ai_memory_workspaces(self):
+        workspace_id, project_id = b"other-w", b"other-p"
+        identifier = uuid.uuid4().bytes
+        now = 2_000_000
+        self.connection.execute("INSERT INTO workspaces VALUES (?, ?)", (workspace_id, "eengs-6426"))
+        self.connection.execute("INSERT INTO projects VALUES (?, ?, ?)",
+                                (project_id, workspace_id, "project"))
+        self.connection.execute(
+            "INSERT INTO workstreams VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (identifier, workspace_id, project_id, "repo", "tree", "default",
+             str(self.root), 10, 10),
+        )
+        run_id = uuid.uuid4().bytes
+        self.connection.execute("INSERT INTO managed_runs VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                (run_id, identifier, "codex", "host:13", "active", now + 1, 1))
+        self.connection.commit()
+        rows = WorkstreamRepository(self.database_path, clock=lambda: now * 1_000).active_for_checkout(
+            self.root.resolve())
+        self.assertEqual([(row.workspace_name, row.name) for row in rows], [("eengs-6426", "default")])
+
     def test_missing_database_and_incompatible_schema_fail_explicitly(self):
         scope = ProjectScope("default", "project", self.root.resolve())
         with self.assertRaisesRegex(PluginError, "expected existing SQLite file"):

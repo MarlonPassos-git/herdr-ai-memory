@@ -58,6 +58,14 @@ class CommandTests(unittest.TestCase):
         command = build_agent_command("resume", "feature-1", "codex", fresh=True)
         self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --workstream feature-1 --fresh codex")
 
+    def test_fresh_restart_preserves_ai_memory_workspace(self):
+        command = build_agent_command("resume", "default", "codex", fresh=True,
+                                      workspace="eengs-6426")
+        self.assertEqual(
+            command,
+            "env HERDR_AGENT=codex ai-memory run --workspace eengs-6426 --workstream default --fresh codex",
+        )
+
     def test_herdr_client_parses_split_and_builds_argv(self):
         response = subprocess.CompletedProcess([], 0, '{"result":{"pane":{"pane_id":"p2"}}}', "")
         executor = JsonExecutor([response])

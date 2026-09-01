@@ -1,10 +1,11 @@
 from pathlib import Path
 from unittest.mock import Mock, patch
+import socket
 import tempfile
 import unittest
 
 from herdr_ai_memory.errors import PluginError
-from herdr_ai_memory.models import ActiveRunIdentity, ProjectScope, Workstream
+from herdr_ai_memory.models import ActiveRunIdentity, Workstream
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 from herdr_ai_memory.restart_fresh import confirm_restart_fresh
 
@@ -17,6 +18,21 @@ class RecordingHerdrClient:
 
     def run(self, pane_id, command):
         self.runs.append((pane_id, command))
+
+    def process_info(self, pane_id):
+        return {"pane_id": pane_id, "shell_pid": 100,
+                "foreground_process_group_id": 10, "foreground_processes": [{"pid": 11}]}
+
+
+class RecoverableProcfs:
+    def __init__(self, checkout):
+        self.checkout = checkout
+
+    def snapshot(self, pid):
+        return Mock(pid=pid, process_group=10, cwd=self.checkout)
+
+    def descends_from(self, pid, ancestor):
+        return (pid, ancestor) == (10, 100)
 
 
 class RestartFreshFlowTests(unittest.TestCase):
@@ -37,7 +53,8 @@ class RestartFreshFlowTests(unittest.TestCase):
         (config_dir / "config.toml").write_text(f'database_path = "{root / "memory.sqlite"}"\n')
         record = LaunchRecord("feature", "codex", "w1", "p1", str(root))
         LaunchRegistry(config_dir / "launches.json").save(record)
-        identity = ActiveRunIdentity("run", "stream", "codex", "host:10", root, "repo", "tree")
+        owner = f"{socket.gethostname()}:10"
+        identity = ActiveRunIdentity("run", "stream", "codex", owner, root, "repo", "tree")
         return config_dir, Workstream("feature", "codex", 1, True, identity)
 
     def test_finalizes_then_relaunches_fresh_in_same_pane(self):
@@ -46,7 +63,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             config_dir, workstream = self.fixtures(root)
             terminator = Mock()
             patches = self.flow_patches(root, workstream, terminator)
-            with patches[0], patches[1], patches[2], patches[3]:
+            with patches[0], patches[1], patches[2], patches[3], patches[4]:
                 status = confirm_restart_fresh(self.environment(str(config_dir), root), lambda _: "y")
             self.assertEqual(status, 0)
             terminator.terminate.assert_called_once()
@@ -61,7 +78,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             terminator.terminate.side_effect = PluginError("lease failure")
             answers = iter(("y", ""))
             patches = self.flow_patches(root, workstream, terminator)
-            with patches[0], patches[1], patches[2], patches[3]:
+            with patches[0], patches[1], patches[2], patches[3], patches[4]:
                 status = confirm_restart_fresh(
                     self.environment(str(config_dir), root), lambda _: next(answers), Mock())
             self.assertEqual(status, 1)
@@ -74,18 +91,51 @@ class RestartFreshFlowTests(unittest.TestCase):
             finished = Workstream("feature", "codex", 1, False, None)
             terminator = Mock()
             patches = self.flow_patches(root, finished, terminator)
-            with patches[0], patches[1], patches[2], patches[3]:
+            with patches[0], patches[1], patches[2], patches[3], patches[4]:
                 status = confirm_restart_fresh(self.environment(str(config_dir), root), lambda _: "Y")
             self.assertEqual(status, 0)
             terminator.terminate.assert_not_called()
             self.assertIn("--fresh codex", RecordingHerdrClient.runs[0][1])
 
-    def flow_patches(self, root, workstream, terminator):
-        repository = Mock(return_value=Mock(list_for=Mock(return_value=[workstream])))
+    def test_recorded_stale_lease_relaunches_when_wrapper_is_already_gone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir, workstream = self.fixtures(root)
+            terminator = Mock()
+            missing_procfs = Mock(snapshot=Mock(return_value=None))
+            patches = self.flow_patches(root, workstream, terminator, missing_procfs)
+            with patches[0], patches[1], patches[2], patches[3], patches[4]:
+                status = confirm_restart_fresh(self.environment(str(config_dir), root), lambda _: "y")
+            self.assertEqual(status, 0)
+            missing_procfs.snapshot.assert_not_called()
+            self.assertIn("--fresh codex", RecordingHerdrClient.runs[0][1])
+
+    def test_unregistered_workspace_run_is_adopted_and_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir, workstream = self.fixtures(root)
+            LaunchRegistry(config_dir / "launches.json").remove(root, "feature")
+            workstream = Workstream("default", "codex", 1, True,
+                                    workstream.active_run, "eengs-6426")
+            terminator = Mock()
+            patches = self.flow_patches(root, workstream, terminator)
+            with patches[0], patches[1], patches[2], patches[3], patches[4]:
+                status = confirm_restart_fresh(self.environment(str(config_dir), root), lambda _: "y")
+            self.assertEqual(status, 0)
+            terminator.terminate.assert_called_once()
+            self.assertIn("--workspace eengs-6426 --workstream default --fresh codex",
+                          RecordingHerdrClient.runs[0][1])
+
+    def flow_patches(self, root, workstream, terminator, procfs=None):
+        active_runs = [workstream] if workstream.active else []
+        repository = Mock(return_value=Mock(active_for_checkout=Mock(return_value=active_runs)))
+        terminator.terminate.return_value = LaunchRecord(
+            workstream.name, "codex", "w1", "p1", str(root), workstream.workspace_name)
         return (
-            patch("herdr_ai_memory.restart_fresh.resolve_scope",
-                  return_value=ProjectScope("default", "project", root)),
             patch("herdr_ai_memory.restart_fresh.WorkstreamRepository", repository),
             patch("herdr_ai_memory.restart_fresh.RunTerminator", return_value=terminator),
             patch("herdr_ai_memory.restart_fresh.HerdrClient", RecordingHerdrClient),
+            patch("herdr_ai_memory.restart_fresh.ProcfsInspector",
+                  return_value=procfs or RecoverableProcfs(root)),
+            patch("herdr_ai_memory.restart_fresh.AiMemoryRunClient"),
         )
