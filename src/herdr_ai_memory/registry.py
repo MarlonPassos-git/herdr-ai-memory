@@ -19,6 +19,7 @@ class LaunchRecord:
     workspace_id: str
     pane_id: str
     checkout_root: str
+    ai_memory_workspace: str | None = None
 
 
 class LaunchRegistry:

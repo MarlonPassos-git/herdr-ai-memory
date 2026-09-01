@@ -13,9 +13,9 @@ from .config import load_config
 from .database import WorkstreamRepository
 from .errors import PluginError
 from .lifecycle import RunTerminator
-from .processes import ProcfsInspector
+from .models import Workstream
+from .processes import ProcfsInspector, parse_local_lease_pid
 from .registry import LaunchRecord, LaunchRegistry
-from .scope import resolve_scope
 
 
 def open_restart_confirmation(environment: dict[str, str] | None = None) -> int:
@@ -92,8 +92,11 @@ def _restart_confirmed_run(environment: dict[str, str], reporter) -> None:
         raise PluginError("restart_fresh_action.enabled false: expected true")
     registry = LaunchRegistry(config_path.parent / "launches.json")
     record = _current_pane_record(registry, workspace_id, pane_id, checkout)
-    _finalize_current_run(record, checkout, config.database_path, registry,
-                          _herdr_executable(environment), reporter)
+    repository = WorkstreamRepository(config.database_path)
+    herdr = _herdr_executable(environment)
+    record = _finalize_restart_target(record, repository.active_for_checkout(checkout),
+                                      checkout, config.database_path, workspace_id, pane_id,
+                                      registry, herdr, reporter)
     _launch_fresh(record, registry, _herdr_executable(environment))
 
 
@@ -109,33 +112,84 @@ def _confirmation_context(environment: dict[str, str]) -> tuple[str, str, str, P
 
 
 def _current_pane_record(registry: LaunchRegistry, workspace_id: str, pane_id: str,
-                         checkout: Path) -> LaunchRecord:
+                         checkout: Path) -> LaunchRecord | None:
     records = [record for record in registry.for_workspace(workspace_id)
                if record.pane_id == pane_id and Path(record.checkout_root) == checkout]
-    if len(records) != 1:
-        raise PluginError(f"current pane launches {len(records)}: expected exactly one managed run")
-    return records[0]
+    if len(records) > 1:
+        raise PluginError(f"current pane launches {len(records)}: expected at most one managed run")
+    return records[0] if records else None
 
 
-def _finalize_current_run(record: LaunchRecord, checkout: Path, database_path: Path,
-                          registry: LaunchRegistry, herdr: str, reporter) -> None:
-    scope = resolve_scope(checkout)
-    rows = WorkstreamRepository(database_path).list_for(scope)
-    workstream = next((row for row in rows if row.name == record.workstream_name), None)
-    if workstream is None or not workstream.active or workstream.active_run is None:
+def _finalize_restart_target(record: LaunchRecord | None, active_runs: list[Workstream],
+                             checkout: Path, database_path: Path, workspace_id: str,
+                             pane_id: str, registry: LaunchRegistry, herdr: str,
+                             reporter) -> LaunchRecord:
+    if not active_runs and record is not None:
         registry.remove(checkout, record.workstream_name)
         reporter("Execução já encerrada; iniciando sessão Fresh…")
-        return
-    terminator = RunTerminator(HerdrClient(herdr), ProcfsInspector(),
-                               AiMemoryRunClient(database_path=database_path), registry,
-                               reporter=reporter)
-    terminator.terminate(workstream, checkout, record.workspace_id)
+        return record
+    candidates = _record_candidates(record, active_runs)
+    client, procfs = HerdrClient(herdr), ProcfsInspector()
+    workstream = (_recorded_workstream(record, candidates) if record is not None
+                  else _active_pane_workstream(candidates, pane_id, checkout, client, procfs))
+    terminator = _run_terminator(client, procfs, database_path, registry, reporter)
+    recovered = terminator.terminate(workstream, checkout, workspace_id)
+    if recovered is None:
+        raise PluginError(f"pane {pane_id!r}: expected recoverable managed launch")
+    return recovered
+
+
+def _recorded_workstream(record: LaunchRecord, candidates: list[Workstream]) -> Workstream:
+    if len(candidates) != 1:
+        names = [(run.workspace_name, run.name) for run in candidates]
+        raise PluginError(f"recorded managed runs {names!r}: expected exactly one active identity")
+    return candidates[0]
+
+
+def _record_candidates(record: LaunchRecord | None,
+                       active_runs: list[Workstream]) -> list[Workstream]:
+    if record is None:
+        return active_runs
+    return [run for run in active_runs if run.name == record.workstream_name and (
+        record.ai_memory_workspace is None or run.workspace_name == record.ai_memory_workspace)]
+
+
+def _active_pane_workstream(candidates: list[Workstream], pane_id: str, checkout: Path,
+                            herdr: HerdrClient, procfs: ProcfsInspector) -> Workstream:
+    info = herdr.process_info(pane_id)
+    matches = [run for run in candidates if _run_owns_pane(run, checkout, info, procfs)]
+    if len(matches) != 1:
+        names = [(run.workspace_name, run.name) for run in matches]
+        raise PluginError(f"pane managed runs {names!r}: expected exactly one certified run")
+    return matches[0]
+
+
+def _run_owns_pane(workstream: Workstream, checkout: Path, info: dict,
+                   procfs: ProcfsInspector) -> bool:
+    if workstream.active_run is None:
+        return False
+    try:
+        wrapper = procfs.snapshot(parse_local_lease_pid(workstream.active_run.lease_owner))
+    except PluginError:
+        return False
+    shell_pid = info.get("shell_pid")
+    expected_group = info.get("foreground_process_group_id")
+    return (wrapper is not None and isinstance(shell_pid, int) and wrapper.cwd == checkout
+            and wrapper.process_group == expected_group and procfs.descends_from(wrapper.pid, shell_pid))
+
+
+def _run_terminator(client: HerdrClient, procfs: ProcfsInspector,
+                    database_path: Path, registry: LaunchRegistry,
+                    reporter) -> RunTerminator:
+    api = AiMemoryRunClient(database_path=database_path)
+    return RunTerminator(client, procfs, api, registry, reporter=reporter)
 
 
 def _launch_fresh(record: LaunchRecord, registry: LaunchRegistry, herdr: str) -> None:
     if record.agent != "codex":
         raise PluginError(f"managed agent {record.agent!r}: expected 'codex'")
-    command = build_agent_command("resume", record.workstream_name, "codex", True)
+    command = build_agent_command("resume", record.workstream_name, "codex", True,
+                                  record.ai_memory_workspace)
     HerdrClient(herdr).run(record.pane_id, command)
     registry.save(record)
 

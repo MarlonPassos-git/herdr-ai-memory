@@ -174,13 +174,17 @@ class LayoutBuilder:
                 continue
 
 
-def build_agent_command(action: str, name: str, agent: str, fresh: bool = False) -> str:
+def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
+                        workspace: str | None = None) -> str:
     """Build shell-safe AI Memory launch with HERDR_AGENT identity.
 
     Usage example: ``build_agent_command("resume", "feature", "codex")``.
     """
     flag = "--new" if action == "new" else "--workstream"
-    argv = ["env", f"HERDR_AGENT={agent}", "ai-memory", "run", flag, name]
+    argv = ["env", f"HERDR_AGENT={agent}", "ai-memory", "run"]
+    if workspace is not None:
+        argv.extend(["--workspace", workspace])
+    argv.extend([flag, name])
     if fresh and action == "resume":
         argv.append("--fresh")
     argv.append(agent)

@@ -12,6 +12,9 @@ from .processes import (
 )
 from .registry import LaunchRecord, LaunchRegistry
 
+GRACEFUL_EXIT_ATTEMPTS = 150
+ESCALATED_EXIT_ATTEMPTS = 20
+
 
 class RunTerminator:
     """Terminate one verified run and release it through AI Memory.
@@ -71,7 +74,7 @@ class RunTerminator:
                         identity: ActiveRunIdentity, wrapper: ProcessSnapshot) -> LaunchRecord:
         pane = self._recovery_pane(workspace_id, wrapper)
         record = LaunchRecord(workstream.name, identity.agent, workspace_id,
-                              pane["pane_id"], str(checkout))
+                              pane["pane_id"], str(checkout), workstream.workspace_name)
         self._certify(identity, record, wrapper)
         self.registry.save(record)
         return record
@@ -109,28 +112,34 @@ class RunTerminator:
         certificate = self._certify(identity, record, initial)
         self.reporter("Enviando interrupção graciosa…")
         self.herdr.interrupt(record.pane_id)
-        if self._wait_for_exit(initial.pid, initial.start_ticks):
+        if self._wait_for_exit(initial.pid, initial.start_ticks, GRACEFUL_EXIT_ATTEMPTS):
             return certificate
         self._escalate(identity, record, initial, GRACEFUL_SIGNAL, "SIGTERM")
-        if self._wait_for_exit(initial.pid, initial.start_ticks):
+        if self._wait_for_exit(initial.pid, initial.start_ticks, ESCALATED_EXIT_ATTEMPTS):
             return certificate
         self._escalate(identity, record, initial, FORCED_SIGNAL, "SIGKILL")
-        if not self._wait_for_exit(initial.pid, initial.start_ticks):
+        if not self._wait_for_exit(initial.pid, initial.start_ticks, ESCALATED_EXIT_ATTEMPTS):
             raise PluginError(f"process {initial.pid}: expected exit after SIGKILL")
         return certificate
 
     def _certify(self, identity: ActiveRunIdentity, record: LaunchRecord,
                  wrapper: ProcessSnapshot) -> tuple[str | None, str | None]:
+        info = self._certify_wrapper_pane(identity, record, wrapper)
+        child = _verified_foreground_child(info, wrapper, identity, self.procfs)
+        return child.environment.get("AI_MEMORY_HOOK_URL"), wrapper.environment.get("AI_MEMORY_AUTH_TOKEN")
+
+    def _certify_wrapper_pane(self, identity: ActiveRunIdentity, record: LaunchRecord,
+                              wrapper: ProcessSnapshot) -> dict:
         _verify_wrapper(wrapper, identity, record)
         panes = self.herdr.list_panes(record.workspace_id)
         if not any(pane.get("pane_id") == record.pane_id for pane in panes):
             raise PluginError(f"pane {record.pane_id!r}: expected inside workspace {record.workspace_id!r}")
         info = self.herdr.process_info(record.pane_id)
-        child = _verified_foreground_child(info, wrapper, identity, self.procfs)
-        return child.environment.get("AI_MEMORY_HOOK_URL"), wrapper.environment.get("AI_MEMORY_AUTH_TOKEN")
+        _verify_foreground_wrapper(info, wrapper, self.procfs)
+        return info
 
-    def _wait_for_exit(self, pid: int, start_ticks: str) -> bool:
-        for _ in range(10):
+    def _wait_for_exit(self, pid: int, start_ticks: str, attempts: int) -> bool:
+        for _ in range(attempts):
             current = self.procfs.snapshot(pid)
             if current is None or current.start_ticks != start_ticks:
                 return True
@@ -142,7 +151,7 @@ class RunTerminator:
         current = self.procfs.snapshot(initial.pid)
         if current is None or current.start_ticks != initial.start_ticks:
             return
-        self._certify(identity, record, current)
+        self._certify_wrapper_pane(identity, record, current)
         self.reporter(f"Processo persistiu; enviando {label}…")
         self.procfs.signal_group(current.process_group, signal_number)
 
@@ -166,6 +175,8 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
         ("run", "--workstream", record.workstream_name, identity.agent),
         ("run", "--workstream", record.workstream_name, "--fresh", identity.agent),
     }
+    if record.ai_memory_workspace is not None:
+        expected_commands.update(_workspace_run_commands(record, identity.agent))
     if tuple(command) not in expected_commands:
         raise PluginError(
             f"process {wrapper.pid} argv {wrapper.argv!r}: "
@@ -177,19 +188,35 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
         raise PluginError(f"process group {wrapper.process_group}: expected wrapper PID {wrapper.pid}")
 
 
+def _workspace_run_commands(record: LaunchRecord, agent: str) -> set[tuple[str, ...]]:
+    workspace = record.ai_memory_workspace or ""
+    selected = ("run", "--workspace", workspace, "--workstream", record.workstream_name)
+    current = ("run", "--workspace", workspace)
+    return {
+        (*selected, agent), (*selected, "--fresh", agent),
+        (*current, agent), (*current, agent, "--fresh"),
+    }
+
+
 def _verified_foreground_child(info: dict, wrapper: ProcessSnapshot, identity: ActiveRunIdentity,
                                procfs: ProcfsInspector) -> ProcessSnapshot:
+    _verify_foreground_wrapper(info, wrapper, procfs)
+    candidates = [_matching_child(value, wrapper, identity, procfs)
+                  for value in info.get("foreground_processes", [])]
+    matches = [value for value in candidates if value is not None]
+    if len(matches) != 1:
+        raise PluginError(f"foreground run matches {len(matches)}: expected exactly one verified agent")
+    return matches[0]
+
+
+def _verify_foreground_wrapper(info: dict, wrapper: ProcessSnapshot,
+                               procfs: ProcfsInspector) -> None:
     if info.get("foreground_process_group_id") != wrapper.process_group:
         found_group = info.get("foreground_process_group_id")
         raise PluginError(f"foreground process group {found_group!r}: expected {wrapper.process_group}")
     shell_pid = info.get("shell_pid")
     if not isinstance(shell_pid, int) or not procfs.descends_from(wrapper.pid, shell_pid):
         raise PluginError(f"wrapper process {wrapper.pid}: expected descendant of pane shell {shell_pid!r}")
-    candidates = [_matching_child(value, wrapper, identity, procfs) for value in info.get("foreground_processes", [])]
-    matches = [value for value in candidates if value is not None]
-    if len(matches) != 1:
-        raise PluginError(f"foreground run matches {len(matches)}: expected exactly one verified agent")
-    return matches[0]
 
 
 def _matching_child(value: dict, wrapper: ProcessSnapshot, identity: ActiveRunIdentity,

@@ -55,6 +55,7 @@ class Workstream:
     last_activity: int
     active: bool
     active_run: ActiveRunIdentity | None = None
+    workspace_name: str = "default"
 
 
 @dataclass(frozen=True)

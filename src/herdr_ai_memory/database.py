@@ -40,13 +40,14 @@ class WorkstreamRepository:
 
         Usage example: ``repository.list_for(scope)``.
         """
-        try:
-            with self._connect() as connection:
-                self._validate_schema(connection)
-                rows = connection.execute(_WORKSTREAM_QUERY, (scope.workspace, scope.project)).fetchall()
-        except sqlite3.Error as error:
-            raise PluginError(f"database {self.database_path}: expected readable AI Memory SQLite: {error}") from error
+        rows = self._query(_WORKSTREAM_QUERY, (scope.workspace, scope.project))
         return self._map_current_checkout(rows, scope.checkout_root)
+
+    def active_for_checkout(self, checkout_root: Path) -> list[Workstream]:
+        """Return active runs across workspaces; example: ``repository.active_for_checkout(root)``."""
+        rows = self._query(_ACTIVE_CHECKOUT_QUERY, ())
+        matches = self._map_current_checkout(rows, checkout_root)
+        return [workstream for workstream in matches if workstream.active]
 
     def name_exists(self, scope: ProjectScope, name: str) -> bool:
         """Check duplicate name inside current checkout scope.
@@ -65,6 +66,15 @@ class WorkstreamRepository:
             raise PluginError(f"database {self.database_path}: expected PRAGMA query_only = 1")
         return connection
 
+    def _query(self, query: str, parameters: tuple) -> list[tuple]:
+        try:
+            with self._connect() as connection:
+                self._validate_schema(connection)
+                return connection.execute(query, parameters).fetchall()
+        except sqlite3.Error as error:
+            message = f"database {self.database_path}: expected readable AI Memory SQLite: {error}"
+            raise PluginError(message) from error
+
     def _validate_schema(self, connection: sqlite3.Connection) -> None:
         for table, expected in EXPECTED_COLUMNS.items():
             actual = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
@@ -76,17 +86,19 @@ class WorkstreamRepository:
         matches: list[Workstream] = []
         now_micros = self.clock() // 1_000
         for row in rows:
-            name, cwd, selected_at, updated_at, native_agent, *run_values = row
+            name, workspace_name, cwd, selected_at, updated_at, native_agent, *run_values = row
             if _saved_checkout_root(Path(cwd)) != root:
                 continue
             if not isinstance(name, str) or not NAME_PATTERN.fullmatch(name):
                 raise PluginError(f"invalid workstream name {name!r}: expected ^[a-z0-9][a-z0-9._-]{{0,63}}$")
             _validate_persisted_label("workstream name", name)
+            _validate_persisted_label("workspace name", workspace_name)
             active_run = _map_active_run(run_values, Path(cwd), now_micros)
             agent = active_run.agent if active_run else native_agent
             if agent is not None:
                 _validate_persisted_label("agent kind", agent)
-            matches.append(Workstream(name, agent, max(selected_at, updated_at), active_run is not None, active_run))
+            matches.append(Workstream(name, agent, max(selected_at, updated_at),
+                                      active_run is not None, active_run, workspace_name))
         return matches
 
 
@@ -126,8 +138,8 @@ def _validate_persisted_label(field: str, value: object) -> None:
         raise PluginError(f"invalid {field} {value!r}: expected non-empty text without control characters")
 
 
-_WORKSTREAM_QUERY = """
-SELECT ws.name, ws.cwd, ws.selected_at, ws.updated_at,
+_WORKSTREAM_SELECT = """
+SELECT ws.name, w.name, ws.cwd, ws.selected_at, ws.updated_at,
        (SELECT ns.agent_kind FROM workstream_native_sessions ns
         WHERE ns.workstream_id = ws.id AND ns.is_current = 1
         ORDER BY ns.updated_at DESC LIMIT 1) AS latest_agent,
@@ -141,6 +153,14 @@ LEFT JOIN managed_runs mr ON mr.id = (
     WHERE candidate.workstream_id = ws.id AND candidate.state = 'active'
     ORDER BY candidate.started_at DESC LIMIT 1
 )
+"""
+
+_WORKSTREAM_QUERY = _WORKSTREAM_SELECT + """
 WHERE w.name = ? AND p.name = ?
+ORDER BY ws.selected_at DESC
+"""
+
+_ACTIVE_CHECKOUT_QUERY = _WORKSTREAM_SELECT + """
+WHERE mr.id IS NOT NULL
 ORDER BY ws.selected_at DESC
 """
