@@ -1,8 +1,29 @@
-# Herdr AI Memory
+<div align="center">
+  <img src="https://placehold.co/96x96?text=ICON" alt="Herdr AI Memory icon" width="96" height="96" />
 
-Plugin Linux para selecionar workstreams do [AI Memory](https://github.com/akitaonrails/ai-memory) dentro do checkout atual e abrir layout de trabalho no [Herdr](https://herdr.dev/).
+  <h1>Herdr AI Memory</h1>
 
-## Requisitos
+  <p>Seleciona workstreams do AI Memory no checkout atual e abre o layout de trabalho no Herdr.</p>
+
+  <p>
+    <img alt="Version" src="https://img.shields.io/badge/version-0.2.7-2088FF" />
+    <img alt="License" src="https://img.shields.io/badge/license-MIT-111111" />
+  </p>
+</div>
+
+## Features
+
+- Filtra workstreams do [AI Memory](https://github.com/akitaonrails/ai-memory) pelo checkout atual.
+- Abre seletor modal no [Herdr](https://herdr.dev/) com busca, navegação por teclado e criação de workstreams.
+- Retoma sessões existentes ou inicia sessões Fresh para Codex, Claude e outros harnesses.
+- Reproduz layout `hdl` com editor, agente e terminal, mantendo foco no editor.
+- Encerra runs de forma fail-closed, validando processo, pane, workspace e lease antes de cada ação.
+- Mantém banco SQLite em modo somente leitura e usa API oficial do AI Memory para mutações de lifecycle.
+- Executa com Python e biblioteca padrão, sem dependências Python de terceiros.
+
+## Installation
+
+### Requisitos
 
 - Linux
 - Herdr 0.8.0+
@@ -12,19 +33,13 @@ Plugin Linux para selecionar workstreams do [AI Memory](https://github.com/akita
 - Neovim
 - harness escolhido no `PATH` (`codex` por padrão)
 
-Runtime Python usa somente biblioteca padrão.
-
-## Instalação local
+### Instalação local
 
 ```bash
 git clone https://github.com/MarlonPassos-git/herdr-ai-memory.git
 cd herdr-ai-memory
 python3 scripts/install-local
 ```
-
-Para capturar sessão ao fechar workspace, associe atalho de fechamento do Herdr
-a `herdr-ai-memory-close-workspace`. Comando encerra execução verificada antes de
-fechar; workspace sem launch do plugin fecha normalmente.
 
 Instalador:
 
@@ -43,7 +58,11 @@ database_path = "/home/marlonpassos/.local/share/ai-memory/db/memory.sqlite"
 
 Para outra conta Linux, ajuste caminho no config após instalação.
 
-## Uso
+Para capturar sessão ao fechar workspace, associe atalho de fechamento do Herdr
+a `herdr-ai-memory-close-workspace`. Comando encerra execução verificada antes de
+fechar; workspace sem launch do plugin fecha normalmente.
+
+## Usage
 
 Execute dentro de painel Herdr:
 
@@ -52,9 +71,10 @@ herdr-ai-memory
 herdr-ai-memory --agent claude
 ```
 
-Launcher abre popup modal 80% × 70%. Workstreams pertencentes a outros worktrees/checkouts ficam ocultos.
+Launcher abre popup modal 80% × 70%. Workstreams pertencentes a outros
+worktrees/checkouts ficam ocultos.
 
-Modo normal:
+### Controles
 
 - `j`/`k`: navegar
 - `l`/`Enter`: abrir
@@ -87,9 +107,11 @@ Retomada executa `ai-memory run --workstream <nome> [--fresh] <agente>`.
 Criação executa `ai-memory run --new <nome> <agente>`. Plugin não encaminha
 argumentos nativos nem `--yolo`.
 
-Layout reproduz `hdl`: topo 85%, terminal inferior 15%, editor 70% do topo e agente 30%. Painel original inicia `nvim .`; painel direito recebe `HERDR_AGENT=<agente>`; foco permanece no editor.
+Layout reproduz `hdl`: topo 85%, terminal inferior 15%, editor 70% do topo e
+agente 30%. Painel original inicia `nvim .`; painel direito recebe
+`HERDR_AGENT=<agente>`; foco permanece no editor.
 
-## Ciclo de vida
+### Ciclo de vida
 
 Plugin registra launches feitos por ele, vinculando workstream, checkout,
 workspace, pane e agente. Registro ausente de versão anterior só é reconstruído
@@ -124,17 +146,20 @@ prazo adicional ao wrapper. Encerramento realmente gracioso fica disponível no
 sumiu e libera lease; se processo persistir, falha fechado em vez de sinalizar
 alvo não verificável.
 
-## Integração Codex opcional
+### Integração Codex opcional
 
-AI Memory funciona sem integração Herdr↔Codex. `HERDR_AGENT` identifica painel; integração oficial apenas melhora estados e notificações `idle`, `working` e `blocked`:
+AI Memory funciona sem integração Herdr↔Codex. `HERDR_AGENT` identifica painel;
+integração oficial apenas melhora estados e notificações `idle`, `working` e
+`blocked`:
 
 ```bash
 herdr integration install codex
 ```
 
-Consulte [AI Memory dentro do Herdr](https://github.com/akitaonrails/ai-memory/blob/main/docs/managed-workstreams.md#running-inside-herdr). Plugin não instala integração automaticamente.
+Consulte [AI Memory dentro do Herdr](https://github.com/akitaonrails/ai-memory/blob/main/docs/managed-workstreams.md#running-inside-herdr).
+Plugin não instala integração automaticamente.
 
-## Segurança e compatibilidade
+### Segurança e compatibilidade
 
 - SQLite abre com URI `mode=ro` e `PRAGMA query_only`.
 - Schema esperado é validado antes da consulta; mudança incompatível falha explicitamente.
@@ -152,19 +177,27 @@ SQLite de workstreams continua interface interna somente para leitura e seleçã
 AI Memory 1.32.2 ainda não oferece listagem equivalente completa por CLI/API; a
 mutação de lifecycle já usa endpoint oficial.
 
-## Desenvolvimento
-
-```bash
-python3 scripts/run_tests.py
-python3 -m compileall -q src bin scripts
-```
-
-Testes usam `unittest`, SQLite temporário e processos simulados. Nunca escrevem no banco real nem iniciam agente.
-
-Auditoria da exceção única usada na instalação local de AI Memory 1.32.2 está em [`docs/dependency-audit-ai-memory-1.32.2.json`](docs/dependency-audit-ai-memory-1.32.2.json).
-
-## Limites
+### Limites
 
 Sem seletor visual de agente, hotkey própria ou argumentos nativos. Runs abertas
 antes da versão 0.2.0 não possuem registro de provenance e são recusadas pelo
-encerramento manual até terminarem ou expirarem normalmente. Licença MIT.
+encerramento manual até terminarem ou expirarem normalmente.
+
+## Contributing
+
+Valide mudanças com comando único do projeto:
+
+```bash
+python3 scripts/run_tests.py
+```
+
+Para verificar bytecode dos módulos e entrypoints:
+
+```bash
+python3 -m compileall -q src bin scripts
+```
+
+Testes usam `unittest`, SQLite temporário e processos simulados. Nunca escrevem
+no banco real nem iniciam agente.
+
+Projeto distribuído sob [licença MIT](LICENSE).
