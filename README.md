@@ -28,7 +28,7 @@
 - Linux
 - Herdr 0.8.0+
 - Python 3.11+
-- AI Memory 1.32.2
+- AI Memory 2.0.1+
 - fzf 0.74+
 - Neovim
 - harness escolhido no `PATH` (`codex` por padrão)
@@ -169,13 +169,30 @@ Plugin não instala integração automaticamente.
 - Toda liberação usa endpoint HTTP oficial do AI Memory; não existe `UPDATE` ou
   `DELETE` no código do plugin.
 - URL e bearer usam primeiro ambiente `AI_MEMORY_*`, depois `config.toml` ao lado
-  do data dir correspondente ao SQLite configurado.
+  do data dir correspondente ao SQLite configurado. Na v2, bearer também pode
+  vir de `<data-dir>/auth-token`, com precedência menor e sem aparecer no argv.
 - Preflight valida todos os executáveis, config e banco antes de mudar layout.
 - Falha pré-processo fecha apenas panes criados pelo plugin, em ordem reversa.
 
 SQLite de workstreams continua interface interna somente para leitura e seleção.
-AI Memory 1.32.2 ainda não oferece listagem equivalente completa por CLI/API; a
-mutação de lifecycle já usa endpoint oficial.
+AI Memory 2.0 oferece listagem oficial, mas ela não inclui estado/identidade da
+run ativa exigidos pelo encerramento fail-closed; mutação de lifecycle continua
+usando endpoint oficial.
+
+### Upgrade para AI Memory 2
+
+AI Memory migra wiki 1.x automaticamente no primeiro `serve` da v2, depois de
+criar e verificar backup completo. Plugin não escreve wiki e não participa dessa
+migração. Após upgrade, atualize hooks dos agentes usados pelo Herdr; isso também
+move bearer de hooks para arquivos privados da v2:
+
+```bash
+ai-memory install-hooks --agent codex --apply
+ai-memory install-hooks --agent claude-code --apply
+```
+
+Confira `ai-memory status` antes de abrir seletor. Banco v2 mantém colunas de
+managed workstreams consumidas em modo somente leitura pelo plugin.
 
 ### Limites
 
