@@ -6,8 +6,8 @@ from unittest.mock import Mock, patch
 
 from herdr_ai_memory.app import _picker_harnesses, launch_popup, run_picker
 from herdr_ai_memory.errors import PluginError
-from herdr_ai_memory.models import PluginConfig, ProjectScope, Selection, Workstream
-from herdr_ai_memory.registry import LaunchRecord
+from herdr_ai_memory.models import PluginConfig, ProjectScope, Selection, Workstream, WorktreeTarget
+from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 
 
 class FakeRepository:
@@ -73,6 +73,25 @@ class RecordingWorkspaceClient:
         self.runs.append((pane_id, command))
 
 
+class RecordingWorktreeClient:
+    created = []
+    focused = []
+    target = None
+
+    def __init__(self, executable):
+        """Accept same Herdr boundary used by production flow."""
+        self.executable = executable
+
+    def create_worktree(self, workspace_id, branch):
+        """Record requested source and return scenario target."""
+        self.created.append((workspace_id, branch))
+        return self.target
+
+    def focus_workspace(self, workspace_id):
+        """Record focus after successful layout launch."""
+        self.focused.append(workspace_id)
+
+
 class FakeLayout:
     calls = []
 
@@ -87,6 +106,16 @@ class FakeLayout:
         self.calls.append((pane, tab, cwd, command))
         after_agent_start("workspace-1:agent")
         return "workspace-1:agent"
+
+
+class FailingWorktreeLayout:
+    def __init__(self, client):
+        """Accept production layout construction boundary."""
+        self.client = client
+
+    def apply(self, pane, tab, cwd, command, after_agent_start=lambda pane_id: None):
+        """Model layout failure after worktree creation."""
+        raise PluginError(f"worktree layout {cwd}: expected successful launch")
 
 
 class AppFlowTests(unittest.TestCase):
@@ -166,6 +195,65 @@ class AppFlowTests(unittest.TestCase):
         status, calls = self.run_selection(Selection("resume", "feature", True))
         self.assertEqual(status, 0)
         self.assertIn("--workstream feature --fresh codex", calls[0][3])
+
+    def test_new_workstream_creates_worktree_launches_there_and_focuses_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = root / "fix-login"
+            checkout.mkdir()
+            database = root / "memory.sqlite"
+            database.touch()
+            FakeSelector.selection = Selection(
+                "new", "fix-login", agent="codex", worktree_branch="fix/login",
+            )
+            FakeLayout.calls = []
+            RecordingWorktreeClient.created = []
+            RecordingWorktreeClient.focused = []
+            RecordingWorktreeClient.target = WorktreeTarget(
+                "workspace-2", "workspace-2:tab", "workspace-2:root", checkout,
+            )
+            with patch.multiple(
+                "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
+                require_executables=Mock(), require_database=Mock(),
+                resolve_picker_harnesses=Mock(return_value=("codex",)),
+                resolve_scope=Mock(return_value=ProjectScope("default", "project", root)),
+                WorkstreamRepository=FakeRepository, WorkstreamSelector=FakeSelector,
+                HerdrClient=RecordingWorktreeClient, LayoutBuilder=FakeLayout,
+            ):
+                status = run_picker(self.picker_environment(directory))
+            record = LaunchRegistry(root / "launches.json").find(checkout, "fix-login")
+        self.assertEqual(status, 0)
+        self.assertEqual(RecordingWorktreeClient.created, [("workspace-1", "fix/login")])
+        self.assertEqual(RecordingWorktreeClient.focused, ["workspace-2"])
+        self.assertEqual(FakeLayout.calls[0][:3],
+                         ("workspace-2:root", "workspace-2:tab", checkout))
+        self.assertIn("--workspace default --project project --new fix-login codex",
+                      FakeLayout.calls[0][3])
+        self.assertEqual((record.workspace_id, record.ai_memory_project),
+                         ("workspace-2", "project"))
+
+    def test_worktree_layout_failure_preserves_workspace_without_focusing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = root / "failed"
+            checkout.mkdir()
+            database = root / "memory.sqlite"
+            database.touch()
+            FakeSelector.selection = Selection("new", "failed", worktree_branch="failed")
+            RecordingWorktreeClient.created = []
+            RecordingWorktreeClient.focused = []
+            RecordingWorktreeClient.target = WorktreeTarget("w2", "w2:t1", "w2:p1", checkout)
+            with patch.multiple(
+                "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
+                require_executables=Mock(), require_database=Mock(),
+                resolve_picker_harnesses=Mock(return_value=("codex",)),
+                resolve_scope=Mock(return_value=ProjectScope("default", "project", root)),
+                WorkstreamRepository=FakeRepository, WorkstreamSelector=FakeSelector,
+                HerdrClient=RecordingWorktreeClient, LayoutBuilder=FailingWorktreeLayout,
+            ):
+                status = run_picker(self.picker_environment(directory))
+        self.assertEqual((status, RecordingWorktreeClient.focused), (1, []))
+        self.assertEqual(RecordingWorktreeClient.created, [("workspace-1", "failed")])
 
     def test_fresh_restart_terminates_before_launching_new_session(self):
         with tempfile.TemporaryDirectory() as directory:

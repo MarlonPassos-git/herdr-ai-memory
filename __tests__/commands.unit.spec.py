@@ -1,5 +1,7 @@
 from pathlib import Path
+import json
 import subprocess
+import tempfile
 import unittest
 
 from herdr_ai_memory.commands import HerdrClient, LayoutBuilder, build_agent_command
@@ -58,12 +60,13 @@ class CommandTests(unittest.TestCase):
         command = build_agent_command("resume", "feature-1", "codex", fresh=True)
         self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --workstream feature-1 --fresh codex")
 
-    def test_fresh_restart_preserves_ai_memory_workspace(self):
+    def test_fresh_restart_preserves_ai_memory_scope(self):
         command = build_agent_command("resume", "default", "codex", fresh=True,
-                                      workspace="eengs-6426")
+                                      workspace="eengs-6426", project="herdr-ai-memory")
         self.assertEqual(
             command,
-            "env HERDR_AGENT=codex ai-memory run --workspace eengs-6426 --workstream default --fresh codex",
+            "env HERDR_AGENT=codex ai-memory run --workspace eengs-6426 "
+            "--project herdr-ai-memory --workstream default --fresh codex",
         )
 
     def test_herdr_client_parses_split_and_builds_argv(self):
@@ -84,6 +87,32 @@ class CommandTests(unittest.TestCase):
         executor = JsonExecutor([response])
         HerdrClient("herdr", executor).close_workspace("w1")
         self.assertEqual(executor.commands[0], ["herdr", "workspace", "close", "w1"])
+
+    def test_worktree_creation_returns_launch_topology_without_focusing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = {"result": {
+                "workspace": {"workspace_id": "w2"}, "tab": {"tab_id": "w2:t1"},
+                "root_pane": {"pane_id": "w2:p1"}, "worktree": {"path": directory},
+            }}
+            response = subprocess.CompletedProcess([], 0, json.dumps(payload), "")
+            executor = JsonExecutor([response])
+            target = HerdrClient("herdr", executor).create_worktree("w1", "fix/login")
+        self.assertEqual((target.workspace_id, target.root_pane_id), ("w2", "w2:p1"))
+        self.assertEqual(executor.commands[0], [
+            "herdr", "worktree", "create", "--workspace", "w1",
+            "--branch", "fix/login", "--no-focus",
+        ])
+
+    def test_workspace_focus_targets_created_worktree(self):
+        response = subprocess.CompletedProcess([], 0, '{"result":{}}', "")
+        executor = JsonExecutor([response])
+        HerdrClient("herdr", executor).focus_workspace("w2")
+        self.assertEqual(executor.commands[0], ["herdr", "workspace", "focus", "w2"])
+
+    def test_worktree_creation_rejects_incomplete_response(self):
+        response = subprocess.CompletedProcess([], 0, '{"result":{"workspace":{}}}', "")
+        with self.assertRaisesRegex(PluginError, "root_pane.pane_id"):
+            HerdrClient("herdr", JsonExecutor([response])).create_worktree("w1", "fix")
 
     def test_global_pane_list_uses_official_unscoped_command(self):
         response = subprocess.CompletedProcess([], 0, '{"result":{"panes":[{"pane_id":"w2:p2"}]}}', "")

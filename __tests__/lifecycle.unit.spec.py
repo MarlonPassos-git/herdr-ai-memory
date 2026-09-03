@@ -149,6 +149,21 @@ class LifecycleTests(unittest.TestCase):
         self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
         self.assertEqual((procfs.alive, len(api.calls)), (False, 1))
 
+    def test_scoped_new_worktree_process_is_verified_and_terminated(self):
+        self.registry.save(LaunchRecord(
+            "feature", "codex", "w1", "w1:p2", str(self.checkout),
+            "default", "sdsla-biome-config",
+        ))
+        procfs = FakeProcfs(self.checkout)
+        procfs.wrapper = ProcessSnapshot(
+            700, 100, 700, "11", self.checkout,
+            ("ai-memory", "run", "--workspace", "default", "--project",
+             "sdsla-biome-config", "--new", "feature", "codex"), {},
+        )
+        api = FakeApi()
+        self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+        self.assertEqual((procfs.alive, len(api.calls)), (False, 1))
+
     def test_missing_process_uses_official_cancel_for_recorded_stale_lease(self):
         procfs = FakeProcfs(self.checkout)
         procfs.alive = False
