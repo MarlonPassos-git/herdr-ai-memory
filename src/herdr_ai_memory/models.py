@@ -59,6 +59,7 @@ class Workstream:
     active: bool
     active_run: ActiveRunIdentity | None = None
     workspace_name: str = "default"
+    checkout_root: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -86,3 +87,4 @@ class Selection:
     fresh: bool = False
     agent: str | None = None
     worktree_branch: str | None = None
+    checkout_root: Path | None = None

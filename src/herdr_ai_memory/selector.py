@@ -75,12 +75,13 @@ class WorkstreamSelector:
             return None
         if worktree:
             return None
-        selected = next(item for item in workstreams if item.name == row_id)
+        selected = _selected_workstream(row_id, workstreams)
         if key == "x":
             return self._termination_selection(selected)
         if selected.active:
             return self._fresh_restart_selection(key, selected, fresh, agent)
-        return Selection("resume", selected.name, fresh, agent)
+        return Selection("resume", selected.name, fresh, agent,
+                         checkout_root=selected.checkout_root)
 
     def _new_selection(self, duplicate_check: Callable[[str], bool], agent: str,
                        worktree: bool) -> Selection:
@@ -99,7 +100,8 @@ class WorkstreamSelector:
                   f"{target} Fresh? [y/N]: ")
         if self.input_reader(prompt).strip().lower() not in {"y", "yes", "s", "sim"}:
             return None
-        return Selection("restart_fresh", selected.name, True, target_agent)
+        return Selection("restart_fresh", selected.name, True, target_agent,
+                         checkout_root=selected.checkout_root)
 
     def _termination_selection(self, selected: Workstream) -> Selection | None:
         if not selected.active:
@@ -108,7 +110,7 @@ class WorkstreamSelector:
         prompt = f"Encerrar execução '{selected.name}' ({agent})? [y/N]: "
         if self.input_reader(prompt).strip().lower() not in {"y", "yes", "s", "sim"}:
             return None
-        return Selection("terminate", selected.name)
+        return Selection("terminate", selected.name, checkout_root=selected.checkout_root)
 
     def _run_fzf(self, workstreams: list[Workstream], fresh: bool, worktree: bool,
                  selected_id: str | None, agent: str) -> tuple[str, str | None]:
@@ -179,12 +181,24 @@ def render_rows(workstreams: list[Workstream]) -> list[str]:
     if not workstreams:
         rows.append("__empty__\t\x1b[2mNenhum workstream neste checkout\x1b[0m")
         return rows
-    for item in workstreams:
+    duplicate_names = [item.name for item in workstreams]
+    for index, item in enumerate(workstreams):
         agent = _agent_display_name(item.latest_agent)
         activity = datetime.fromtimestamp(item.last_activity / 1_000_000).strftime("%Y-%m-%d %H:%M")
-        label = f"{item.name:<24} {agent:<14} {activity}"
-        rows.append(f"{item.name}\t\x1b[2m{label}  [em uso]\x1b[0m" if item.active else f"{item.name}\t{label}")
+        checkout = f" [{item.checkout_root.name}]" if item.checkout_root else ""
+        label = f"{item.name:<24} {agent:<14} {activity}{checkout}"
+        row_id = item.name if duplicate_names.count(item.name) == 1 else f"{item.name}@@{index}"
+        rows.append(f"{row_id}\t\x1b[2m{label}  [em uso]\x1b[0m" if item.active else f"{row_id}\t{label}")
     return rows
+
+
+def _selected_workstream(row_id: str, workstreams: list[Workstream]) -> Workstream:
+    duplicate_names = [item.name for item in workstreams]
+    for index, item in enumerate(workstreams):
+        expected = item.name if duplicate_names.count(item.name) == 1 else f"{item.name}@@{index}"
+        if row_id == expected:
+            return item
+    raise PluginError(f"selected row {row_id!r}: expected rendered workstream id")
 
 
 def _row_position(lines: list[str], selected_id: str | None) -> int | None:

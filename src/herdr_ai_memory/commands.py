@@ -96,6 +96,14 @@ class HerdrClient:
         ])
         return _worktree_target(response)
 
+    def open_worktree(self, source_workspace_id: str, checkout_root: Path) -> WorktreeTarget:
+        """Open existing worktree unfocused; example: ``client.open_worktree("w1", root)``."""
+        response = self.invoke_json([
+            "worktree", "open", "--workspace", source_workspace_id,
+            "--path", str(checkout_root), "--no-focus",
+        ])
+        return _worktree_target(response)
+
     def focus_workspace(self, workspace_id: str) -> None:
         """Focus one explicit workspace; example: ``client.focus_workspace("w2")``."""
         self.invoke_json(["workspace", "focus", workspace_id])

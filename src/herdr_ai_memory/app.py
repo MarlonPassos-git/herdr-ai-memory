@@ -20,7 +20,7 @@ from .preflight import require_database, require_executables, require_runtime_co
 from .registry import LaunchRecord, LaunchRegistry
 from .scope import resolve_scope
 from .selector import WorkstreamSelector
-from .worktrees import validate_worktree_branch
+from .worktrees import linked_worktree_roots, validate_worktree_branch
 
 def launch_popup(arguments: list[str] | None = None, environment: dict[str, str] | None = None) -> int:
     """Validate pane context and open 80% by 70% picker popup.
@@ -100,19 +100,27 @@ def _picker_loop(repository, selector, scope, registry, pane_id: str, tab_id: st
 def _run_picker_action(repository, selector, scope, registry, pane_id: str, tab_id: str,
                        workspace_id: str, cwd: Path, agent: str, herdr: str,
                        database_path: Path) -> bool:
-    workstreams = repository.list_for(scope)
+    checkout_roots = linked_worktree_roots(cwd)
+    workstreams = repository.list_for_roots(scope, checkout_roots)
     selection = selector.choose(workstreams, lambda name: repository.name_exists(scope, name))
+    target_cwd = selection.checkout_root or cwd
+    record = registry.find(target_cwd, selection.workstream_name or "")
+    target_workspace = record.workspace_id if record is not None else workspace_id
     if selection.action == "cancel":
         return True
     if selection.action == "restart_fresh":
         return _restart_fresh(selection, workstreams, registry, pane_id, tab_id,
-                              workspace_id, cwd, agent, herdr, database_path)
+                              target_workspace, target_cwd, agent, herdr, database_path)
     if selection.action == "terminate":
-        _attempt_termination(selection.workstream_name or "", workstreams, cwd,
-                             workspace_id, herdr, registry, database_path)
+        _attempt_termination(selection.workstream_name or "", workstreams, target_cwd,
+                             target_workspace, herdr, registry, database_path)
         return False
     if selection.worktree_branch is not None:
         _launch_worktree_selection(selection, registry, workspace_id, scope, agent, herdr)
+        return True
+    if target_cwd != scope.checkout_root:
+        _launch_existing_worktree_selection(selection, registry, workspace_id,
+                                            target_cwd, scope, agent, herdr)
         return True
     _launch_selection(selection, registry, pane_id, tab_id, workspace_id, cwd,
                       scope, agent, herdr)
@@ -173,6 +181,16 @@ def _launch_worktree_selection(selection: Selection, registry: LaunchRegistry, w
     client.focus_workspace(target.workspace_id)
 
 
+def _launch_existing_worktree_selection(selection: Selection, registry: LaunchRegistry,
+                                         workspace_id: str, checkout_root: Path,
+                                         scope: ProjectScope, agent: str, herdr: str) -> None:
+    client = HerdrClient(herdr)
+    target = client.open_worktree(workspace_id, checkout_root)
+    _launch_at_target(selection, registry, target.root_pane_id, target.tab_id,
+                      target.workspace_id, checkout_root, scope, agent, client)
+    client.focus_workspace(target.workspace_id)
+
+
 def _launch_at_target(selection: Selection, registry: LaunchRegistry, pane_id: str, tab_id: str,
                       workspace_id: str, cwd: Path, scope: ProjectScope, agent: str,
                       client: HerdrClient) -> None:
@@ -207,9 +225,12 @@ def _restart_agent_pane(selection: Selection, record: LaunchRecord,
 def _terminate_selection(name: str, workstreams, cwd: Path, workspace_id: str,
                          herdr: str, registry: LaunchRegistry,
                          database_path: Path) -> LaunchRecord | None:
-    selected = next((item for item in workstreams if item.name == name), None)
+    named = [item for item in workstreams if item.name == name]
+    selected = next((item for item in named if item.checkout_root == cwd), None)
+    if selected is None and len(named) == 1:
+        selected = named[0]
     if selected is None:
-        raise PluginError(f"workstream {name!r}: expected selected row in refreshed list")
+        raise PluginError(f"workstream {(name, str(cwd))!r}: expected selected checkout row")
     terminator = RunTerminator(HerdrClient(herdr), ProcfsInspector(),
                                AiMemoryRunClient(database_path=database_path), registry)
     return terminator.terminate(selected, cwd, workspace_id)

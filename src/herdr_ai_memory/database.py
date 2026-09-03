@@ -43,6 +43,13 @@ class WorkstreamRepository:
         rows = self._query(_WORKSTREAM_QUERY, (scope.workspace, scope.project))
         return self._map_current_checkout(rows, scope.checkout_root)
 
+    def list_for_roots(self, scope: ProjectScope, checkout_roots: tuple[Path, ...]) -> list[Workstream]:
+        """Return project rows from linked checkouts; example: ``repository.list_for_roots(scope, roots)``."""
+        rows = self._query(_WORKSTREAM_QUERY, (scope.workspace, scope.project))
+        workstreams = [self._map_current_checkout(rows, root) for root in checkout_roots]
+        return sorted((item for group in workstreams for item in group),
+                      key=lambda item: item.last_activity, reverse=True)
+
     def active_for_checkout(self, checkout_root: Path) -> list[Workstream]:
         """Return active runs across workspaces; example: ``repository.active_for_checkout(root)``."""
         rows = self._query(_ACTIVE_CHECKOUT_QUERY, ())
@@ -100,7 +107,7 @@ class WorkstreamRepository:
             if agent is not None:
                 _validate_persisted_label("agent kind", agent)
             matches.append(Workstream(name, agent, max(selected_at, updated_at),
-                                      active_run is not None, active_run, workspace_name))
+                                      active_run is not None, active_run, workspace_name, root))
         return matches
 
 
