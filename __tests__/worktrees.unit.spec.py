@@ -1,8 +1,9 @@
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 
-from herdr_ai_memory.worktrees import validate_worktree_branch
+from herdr_ai_memory.worktrees import linked_worktree_roots, validate_worktree_branch
 
 
 class RecordingGitExecutor:
@@ -27,3 +28,13 @@ class WorktreeBranchTests(unittest.TestCase):
         error = validate_worktree_branch(Path("/repo"), "bad branch", RecordingGitExecutor(1))
         self.assertIn("'bad branch'", error)
         self.assertIn("git check-ref-format --branch", error)
+
+    def test_linked_roots_are_parsed_from_git_porcelain(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            linked = root / "aaa"
+            linked.mkdir()
+            output = f"worktree {root}\nHEAD 123\n\nworktree {linked}\nHEAD 456\n"
+            executor = lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, output, "")
+            self.assertEqual(linked_worktree_roots(root, executor),
+                             (root.resolve(), linked.resolve()))

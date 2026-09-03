@@ -1,3 +1,4 @@
+from pathlib import Path
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -34,6 +35,15 @@ class SelectorTests(unittest.TestCase):
         active = Workstream("feature", "codex", 1_000_000, True)
         self.assertIn("[em uso]", render_rows([active])[1])
         self.assertIn("Nenhum workstream", render_rows([])[1])
+
+    def test_linked_workstream_selection_preserves_checkout_destination(self):
+        checkout = Path("/repo-worktrees/aaa")
+        row = Workstream("aaa", "codex", 1_000_000, False, checkout_root=checkout)
+        selected = WorkstreamSelector(QueueExecutor(["enter\naaa\tAAA\n"])).choose(
+            [row], lambda _: False,
+        )
+        self.assertEqual(selected.checkout_root, checkout)
+        self.assertIn("[aaa]", render_rows([row])[1])
 
     def test_resume_cancel_and_new_retry_flows(self):
         row = Workstream("feature", "codex", 1_000_000, False)

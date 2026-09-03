@@ -21,6 +21,11 @@ class FakeRepository:
 
         return [Workstream("feature", "codex", 1, False)]
 
+    def list_for_roots(self, scope, checkout_roots):
+        """Return fixture rows through linked-checkout query boundary."""
+
+        return self.list_for(scope)
+
     def name_exists(self, scope, name):
         """Model duplicate check for existing fixture."""
 
@@ -75,6 +80,7 @@ class RecordingWorkspaceClient:
 
 class RecordingWorktreeClient:
     created = []
+    opened = []
     focused = []
     target = None
 
@@ -85,6 +91,11 @@ class RecordingWorktreeClient:
     def create_worktree(self, workspace_id, branch):
         """Record requested source and return scenario target."""
         self.created.append((workspace_id, branch))
+        return self.target
+
+    def open_worktree(self, workspace_id, checkout_root):
+        """Record reopening an existing linked checkout."""
+        self.opened.append((workspace_id, checkout_root))
         return self.target
 
     def focus_workspace(self, workspace_id):
@@ -254,6 +265,31 @@ class AppFlowTests(unittest.TestCase):
                 status = run_picker(self.picker_environment(directory))
         self.assertEqual((status, RecordingWorktreeClient.focused), (1, []))
         self.assertEqual(RecordingWorktreeClient.created, [("workspace-1", "failed")])
+
+    def test_inactive_linked_workstream_reopens_original_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            linked = root / "aaa"
+            linked.mkdir()
+            database = root / "memory.sqlite"
+            database.touch()
+            FakeSelector.selection = Selection("resume", "aaa", checkout_root=linked)
+            FakeLayout.calls = []
+            RecordingWorktreeClient.opened = []
+            RecordingWorktreeClient.focused = []
+            RecordingWorktreeClient.target = WorktreeTarget("w2", "w2:t1", "w2:p1", linked)
+            with patch.multiple(
+                "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
+                require_executables=Mock(), require_database=Mock(),
+                resolve_picker_harnesses=Mock(return_value=("codex",)),
+                resolve_scope=Mock(return_value=ProjectScope("default", "project", root)),
+                linked_worktree_roots=Mock(return_value=(root, linked)),
+                WorkstreamRepository=FakeRepository, WorkstreamSelector=FakeSelector,
+                HerdrClient=RecordingWorktreeClient, LayoutBuilder=FakeLayout,
+            ):
+                status = run_picker(self.picker_environment(directory))
+        self.assertEqual((status, RecordingWorktreeClient.opened), (0, [("workspace-1", linked)]))
+        self.assertEqual((FakeLayout.calls[0][2], RecordingWorktreeClient.focused), (linked, ["w2"]))
 
     def test_fresh_restart_terminates_before_launching_new_session(self):
         with tempfile.TemporaryDirectory() as directory:

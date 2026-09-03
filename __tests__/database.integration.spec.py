@@ -90,6 +90,16 @@ class DatabaseTests(unittest.TestCase):
         self.assertTrue(repository.name_exists(scope, "feature"))
         self.assertFalse(repository.name_exists(scope, "different"))
 
+    def test_linked_checkout_rows_remain_visible_from_project_scope(self):
+        linked = self.root / "aaa"
+        linked.mkdir()
+        self.insert_workstream(b"1", "aaa", linked, 10)
+        scope = ProjectScope("default", "project", self.root.resolve())
+        rows = WorkstreamRepository(self.database_path).list_for_roots(
+            scope, (self.root.resolve(), linked.resolve()),
+        )
+        self.assertEqual((rows[0].name, rows[0].checkout_root), ("aaa", linked.resolve()))
+
     def test_active_checkout_lookup_crosses_ai_memory_workspaces(self):
         workspace_id, project_id = b"other-w", b"other-p"
         identifier = uuid.uuid4().bytes

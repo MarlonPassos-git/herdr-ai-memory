@@ -109,6 +109,19 @@ class CommandTests(unittest.TestCase):
         HerdrClient("herdr", executor).focus_workspace("w2")
         self.assertEqual(executor.commands[0], ["herdr", "workspace", "focus", "w2"])
 
+    def test_existing_worktree_open_returns_launch_topology(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = {"result": {
+                "workspace": {"workspace_id": "w2"}, "tab": {"tab_id": "w2:t1"},
+                "root_pane": {"pane_id": "w2:p1"}, "worktree": {"path": directory},
+            }}
+            executor = JsonExecutor([subprocess.CompletedProcess([], 0, json.dumps(payload), "")])
+            HerdrClient("herdr", executor).open_worktree("w1", Path(directory))
+        self.assertEqual(executor.commands[0], [
+            "herdr", "worktree", "open", "--workspace", "w1",
+            "--path", directory, "--no-focus",
+        ])
+
     def test_worktree_creation_rejects_incomplete_response(self):
         response = subprocess.CompletedProcess([], 0, '{"result":{"workspace":{}}}', "")
         with self.assertRaisesRegex(PluginError, "root_pane.pane_id"):
