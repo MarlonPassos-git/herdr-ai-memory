@@ -7,14 +7,14 @@ import shutil
 import subprocess
 import sys
 
-from .agents import canonical_harness
+from .agents import HARNESS_EXECUTABLES, canonical_harness, resolve_picker_harnesses
 from .commands import HerdrClient, LayoutBuilder, build_agent_command
 from .config import PLUGIN_ID, ensure_config, load_config, plugin_config_dir
 from .database import WorkstreamRepository
 from .errors import PluginError
 from .ai_memory_api import AiMemoryRunClient
 from .lifecycle import RunTerminator
-from .models import Selection
+from .models import PluginConfig, Selection
 from .processes import ProcfsInspector
 from .preflight import require_database, require_executables, require_runtime_context
 from .registry import LaunchRecord, LaunchRegistry
@@ -27,7 +27,8 @@ def launch_popup(arguments: list[str] | None = None, environment: dict[str, str]
     Usage example: ``launch_popup(["--agent", "codex"], dict(os.environ))``.
     """
     try:
-        agent = canonical_harness(_argument_parser().parse_args(arguments).agent)
+        raw_agent = _argument_parser().parse_args(arguments).agent
+        agent = canonical_harness(raw_agent) if raw_agent is not None else None
         env = dict(os.environ) if environment is None else dict(environment)
         pane_id, tab_id, workspace_id = _launcher_context(env)
         cwd = Path.cwd().resolve(strict=True)
@@ -53,19 +54,34 @@ def run_picker(environment: dict[str, str] | None = None) -> int:
 
 
 def _execute_picker(environment: dict[str, str]) -> int:
-    agent = canonical_harness(environment.get("HERDR_AI_MEMORY_AGENT", "codex"))
     pane_id, tab_id, workspace_id, cwd = require_runtime_context(environment)
     config_path = Path(environment["HERDR_PLUGIN_CONFIG_DIR"]) / "config.toml"
     config = load_config(config_path)
+    agents, initial_agent = _picker_harnesses(environment, config)
     herdr = environment.get("HERDR_BIN_PATH", "herdr")
-    require_executables(agent, herdr)
+    require_executables(initial_agent, herdr)
     require_database(config)
     scope = resolve_scope(cwd)
     repository = WorkstreamRepository(config.database_path)
-    selector = WorkstreamSelector()
+    selector = WorkstreamSelector(agents=agents, initial_agent=initial_agent)
     registry = LaunchRegistry(config_path.parent / "launches.json")
     return _picker_loop(repository, selector, scope, registry, pane_id, tab_id,
-                        workspace_id, cwd, agent, herdr, config.database_path)
+                        workspace_id, cwd, initial_agent, herdr, config.database_path)
+
+
+def _picker_harnesses(environment: dict[str, str], config: PluginConfig) -> tuple[tuple[str, ...], str]:
+    raw_preferred = environment.get("HERDR_AI_MEMORY_AGENT")
+    preferred = canonical_harness(raw_preferred) if raw_preferred else config.default_agent
+    explicit = preferred if raw_preferred else None
+    agents = resolve_picker_harnesses(
+        config.configured_agents, config.default_agent, explicit, config.auto_detect_agents,
+    )
+    if preferred in agents:
+        return agents, preferred
+    if raw_preferred:
+        executable = HARNESS_EXECUTABLES[preferred]
+        raise PluginError(f"requested agent {preferred!r}: expected executable {executable!r} on PATH")
+    return agents, agents[0]
 
 
 def _picker_loop(repository, selector, scope, registry, pane_id: str, tab_id: str,
@@ -103,11 +119,12 @@ def _restart_fresh(selection: Selection, workstreams, registry: LaunchRegistry,
                                              herdr, registry, database_path)
     if not terminated:
         return False
-    fresh_selection = Selection("resume", name, True)
+    target_agent = selection.agent or agent
+    fresh_selection = Selection("resume", name, True, target_agent)
     if record is not None:
-        return _restart_agent_pane(fresh_selection, record, registry, agent, herdr)
+        return _restart_agent_pane(fresh_selection, record, registry, target_agent, herdr)
     _launch_selection(fresh_selection, registry, pane_id, tab_id,
-                      workspace_id, cwd, agent, herdr)
+                      workspace_id, cwd, target_agent, herdr)
     return True
 
 
@@ -132,6 +149,7 @@ def _termination_result(name: str, workstreams, cwd: Path, workspace_id: str,
 
 def _launch_selection(selection, registry: LaunchRegistry, pane_id: str, tab_id: str,
                       workspace_id: str, cwd: Path, agent: str, herdr: str) -> None:
+    agent = selection.agent or agent
     command = build_agent_command(selection.action, selection.workstream_name or "",
                                   agent, selection.fresh)
     def record_launch(agent_pane: str) -> None:
@@ -142,9 +160,10 @@ def _launch_selection(selection, registry: LaunchRegistry, pane_id: str, tab_id:
 
 def _restart_agent_pane(selection: Selection, record: LaunchRecord,
                         registry: LaunchRegistry, agent: str, herdr: str) -> bool:
-    command = build_agent_command("resume", selection.workstream_name or "", agent, True)
+    command = build_agent_command("resume", selection.workstream_name or "", agent, True,
+                                  record.ai_memory_workspace)
     replacement = LaunchRecord(selection.workstream_name or "", agent, record.workspace_id,
-                               record.pane_id, record.checkout_root)
+                               record.pane_id, record.checkout_root, record.ai_memory_workspace)
     try:
         HerdrClient(herdr).run(record.pane_id, command)
         registry.save(replacement)
@@ -168,7 +187,7 @@ def _terminate_selection(name: str, workstreams, cwd: Path, workspace_id: str,
 
 def _argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="herdr-ai-memory")
-    parser.add_argument("--agent", default="codex", metavar="HARNESS")
+    parser.add_argument("--agent", metavar="HARNESS")
     return parser
 
 
@@ -184,12 +203,15 @@ def _launcher_context(environment: dict[str, str]) -> tuple[str, str, str]:
     return pane_id, tab_id, workspace_id
 
 
-def _open_popup(herdr: str, pane_id: str, tab_id: str, workspace_id: str, cwd: Path, agent: str) -> int:
+def _open_popup(herdr: str, pane_id: str, tab_id: str, workspace_id: str, cwd: Path,
+                agent: str | None) -> int:
     env_values = [
         f"HERDR_AI_MEMORY_SOURCE_PANE={pane_id}", f"HERDR_AI_MEMORY_SOURCE_TAB={tab_id}",
         f"HERDR_AI_MEMORY_SOURCE_WORKSPACE={workspace_id}",
-        f"HERDR_AI_MEMORY_SOURCE_CWD={cwd}", f"HERDR_AI_MEMORY_AGENT={agent}",
+        f"HERDR_AI_MEMORY_SOURCE_CWD={cwd}",
     ]
+    if agent is not None:
+        env_values.append(f"HERDR_AI_MEMORY_AGENT={agent}")
     command = [herdr, "plugin", "pane", "open", "--plugin", PLUGIN_ID, "--entrypoint", "picker",
                "--cwd", str(cwd)]
     for value in env_values:

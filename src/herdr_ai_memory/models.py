@@ -8,11 +8,14 @@ from pathlib import Path
 class PluginConfig:
     """Hold validated plugin configuration.
 
-    Usage example: ``PluginConfig(Path("memory.sqlite"), True)``.
+    Usage example: ``PluginConfig(Path("memory.sqlite"), True, "codex")``.
     """
 
     database_path: Path
     restart_fresh_action_enabled: bool = True
+    default_agent: str = "codex"
+    configured_agents: tuple[str, ...] = ()
+    auto_detect_agents: bool = True
 
 
 @dataclass(frozen=True)
@@ -68,3 +71,4 @@ class Selection:
     action: str
     workstream_name: str | None = None
     fresh: bool = False
+    agent: str | None = None

@@ -1,5 +1,8 @@
 """Canonical AI Memory managed-harness allowlist."""
 
+from collections.abc import Callable
+import shutil
+
 from .errors import PluginError
 
 HARNESS_ALIASES = {
@@ -18,6 +21,13 @@ HARNESS_EXECUTABLES = {
     "kiro": "kiro-cli", "grok": "grok", "antigravity": "agy",
 }
 
+HARNESS_LABELS = {
+    "claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode",
+    "pi": "Pi", "crush": "Crush", "omp": "Oh My Pi", "kimi": "Kimi Code",
+    "command-code": "Command Code", "kiro": "Kiro CLI", "grok": "Grok Build",
+    "antigravity": "Antigravity",
+}
+
 
 def canonical_harness(value: str) -> str:
     """Return official canonical harness or reject unknown input.
@@ -30,3 +40,27 @@ def canonical_harness(value: str) -> str:
         raise PluginError(f"invalid agent {value!r}: expected one of {expected}")
     return canonical
 
+
+def resolve_picker_harnesses(
+    configured: tuple[str, ...], default: str, preferred: str | None = None,
+    auto_detect: bool = True, finder: Callable[[str], str | None] = shutil.which,
+) -> tuple[str, ...]:
+    """Return launchable picker harnesses; example: ``resolve_picker_harnesses((), "codex")``."""
+    candidates = configured or (tuple(HARNESS_EXECUTABLES) if auto_detect else (default,))
+    if preferred is not None and configured and preferred not in candidates:
+        raise PluginError(f"preferred agent {preferred!r}: expected member of configured agents {configured!r}")
+    if preferred is not None and not configured and preferred not in candidates:
+        candidates = (preferred, *candidates)
+    available = tuple(agent for agent in candidates if finder(HARNESS_EXECUTABLES[agent]))
+    if available:
+        return available
+    executables = [HARNESS_EXECUTABLES[agent] for agent in candidates]
+    raise PluginError(f"agent executables {executables!r}: expected at least one command on PATH")
+
+
+def harness_label(agent: str) -> str:
+    """Return stable picker label; example: ``harness_label("codex") == "Codex"``."""
+    try:
+        return HARNESS_LABELS[agent]
+    except KeyError as error:
+        raise PluginError(f"invalid agent {agent!r}: expected supported picker harness") from error

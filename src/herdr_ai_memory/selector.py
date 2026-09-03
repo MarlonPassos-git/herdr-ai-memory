@@ -5,6 +5,7 @@ from datetime import datetime
 import re
 import subprocess
 
+from .agents import canonical_harness, harness_label
 from .errors import PluginError
 from .models import Selection, Workstream
 
@@ -18,77 +19,103 @@ class WorkstreamSelector:
     Usage example: ``WorkstreamSelector().choose(rows, duplicate_check)``.
     """
 
-    def __init__(self, executor: FzfExecutor = subprocess.run, input_reader=input):
+    def __init__(self, executor: FzfExecutor = subprocess.run, input_reader=input,
+                 agents: tuple[str, ...] = ("codex",), initial_agent: str = "codex"):
         """Inject fzf process and interactive name reader.
 
         Usage example: ``WorkstreamSelector(subprocess.run, input)``.
         """
+        if not agents or initial_agent not in agents:
+            raise PluginError(f"picker agents {(agents, initial_agent)!r}: expected initial agent in non-empty list")
         self.executor = executor
         self.input_reader = input_reader
+        self.agents = agents
+        self.selected_agent = initial_agent
 
     def choose(self, workstreams: list[Workstream], duplicate_check: Callable[[str], bool]) -> Selection:
         """Run picker until actionable; example: ``selector.choose([], lambda _: False)``."""
         fresh, selected_id = True, None
         while True:
-            key, row_id = self._run_fzf(workstreams, fresh, selected_id)
+            key, row_id = self._run_fzf(workstreams, fresh, selected_id, self.selected_agent)
             if key in {"h", "q"} or row_id is None:
                 return Selection("cancel")
             if key == "f":
                 fresh, selected_id = not fresh, row_id
                 continue
-            selection = self._selection_for_row(key, row_id, workstreams, fresh, duplicate_check)
+            if key == "a":
+                self.selected_agent, selected_id = self._choose_agent(), row_id
+                continue
+            selection = self._selection_for_row(
+                key, row_id, workstreams, fresh, duplicate_check, self.selected_agent,
+            )
             if selection is not None:
                 return selection
+            selected_id = row_id
 
     def _selection_for_row(self, key: str, row_id: str, workstreams: list[Workstream], fresh: bool,
-                           duplicate_check: Callable[[str], bool]) -> Selection | None:
+                           duplicate_check: Callable[[str], bool], agent: str) -> Selection | None:
         if key == "n" or row_id == "__new__":
-            return Selection("new", self._read_new_name(duplicate_check))
+            return Selection("new", self._read_new_name(duplicate_check), agent=agent)
         if row_id == "__empty__":
             return None
         selected = next(item for item in workstreams if item.name == row_id)
         if key == "x":
             return self._termination_selection(selected)
         if selected.active:
-            return self._fresh_restart_selection(key, selected, fresh)
-        return Selection("resume", selected.name, fresh)
+            return self._fresh_restart_selection(key, selected, fresh, agent)
+        return Selection("resume", selected.name, fresh, agent)
 
     def _fresh_restart_selection(self, key: str, selected: Workstream,
-                                 fresh: bool) -> Selection | None:
+                                 fresh: bool, target_agent: str) -> Selection | None:
         if not fresh or key not in {"enter", "l"}:
             return None
-        agent = selected.latest_agent or "sem agente"
-        prompt = (f"Encerrar e sincronizar '{selected.name}' ({agent}) antes de iniciar "
-                  "sessão Fresh? [y/N]: ")
+        source = _agent_display_name(selected.latest_agent)
+        target = harness_label(target_agent)
+        prompt = (f"Encerrar e sincronizar '{selected.name}' ({source}) antes de iniciar "
+                  f"{target} Fresh? [y/N]: ")
         if self.input_reader(prompt).strip().lower() not in {"y", "yes", "s", "sim"}:
             return None
-        return Selection("restart_fresh", selected.name, True)
+        return Selection("restart_fresh", selected.name, True, target_agent)
 
     def _termination_selection(self, selected: Workstream) -> Selection | None:
         if not selected.active:
             return None
-        agent = selected.latest_agent or "sem agente"
+        agent = _agent_display_name(selected.latest_agent)
         prompt = f"Encerrar execução '{selected.name}' ({agent})? [y/N]: "
         if self.input_reader(prompt).strip().lower() not in {"y", "yes", "s", "sim"}:
             return None
         return Selection("terminate", selected.name)
 
-    def _run_fzf(self, workstreams: list[Workstream], fresh: bool,
-                 selected_id: str | None) -> tuple[str, str | None]:
+    def _run_fzf(self, workstreams: list[Workstream], fresh: bool, selected_id: str | None,
+                 agent: str) -> tuple[str, str | None]:
         lines = render_rows(workstreams)
-        arguments = fzf_arguments(fresh, _row_position(lines, selected_id))
+        arguments = fzf_arguments(fresh, _row_position(lines, selected_id), agent)
+        output = self._invoke_fzf(arguments, lines)
+        if not output:
+            return "q", None
+        key = output[0] or "enter"
+        row_id = output[1].split("\t", 1)[0] if len(output) > 1 else None
+        return key, row_id
+
+    def _choose_agent(self) -> str:
+        lines = [f"{agent}\t{harness_label(agent)}" for agent in self.agents]
+        position = self.agents.index(self.selected_agent) + 1
+        output = self._invoke_fzf(agent_fzf_arguments(position), lines)
+        if not output:
+            return self.selected_agent
+        selected = output[0].split("\t", 1)[0]
+        if selected not in self.agents:
+            raise PluginError(f"selected agent {selected!r}: expected one of {self.agents!r}")
+        return selected
+
+    def _invoke_fzf(self, arguments: list[str], lines: list[str]) -> list[str]:
         result = self.executor(
             arguments, input="\n".join(lines) + "\n", check=False,
             capture_output=True, text=True,
         )
         if result.returncode not in {0, 1, 130}:
             raise PluginError(f"fzf exit {result.returncode}: expected selection or cancel")
-        output = result.stdout.rstrip("\n").splitlines()
-        if not output:
-            return "q", None
-        key = output[0] or "enter"
-        row_id = output[1].split("\t", 1)[0] if len(output) > 1 else None
-        return key, row_id
+        return result.stdout.rstrip("\n").splitlines()
 
     def _read_new_name(self, duplicate_check: Callable[[str], bool]) -> str:
         while True:
@@ -121,7 +148,7 @@ def render_rows(workstreams: list[Workstream]) -> list[str]:
         rows.append("__empty__\t\x1b[2mNenhum workstream neste checkout\x1b[0m")
         return rows
     for item in workstreams:
-        agent = item.latest_agent or "sem agente"
+        agent = _agent_display_name(item.latest_agent)
         activity = datetime.fromtimestamp(item.last_activity / 1_000_000).strftime("%Y-%m-%d %H:%M")
         label = f"{item.name:<24} {agent:<14} {activity}"
         rows.append(f"{item.name}\t\x1b[2m{label}  [em uso]\x1b[0m" if item.active else f"{item.name}\t{label}")
@@ -135,22 +162,40 @@ def _row_position(lines: list[str], selected_id: str | None) -> int | None:
                  if line.startswith(f"{selected_id}\t")), None)
 
 
-def fzf_arguments(fresh: bool = True, row_position: int | None = None) -> list[str]:
-    """Return fzf argv implementing normal/search mode keyboard contract.
-
-    Usage example: ``fzf_arguments()[0] == "fzf"``.
-    """
+def fzf_arguments(fresh: bool = True, row_position: int | None = None,
+                  agent: str = "codex") -> list[str]:
+    """Return picker keyboard contract; example: ``fzf_arguments()[0] == "fzf"``."""
     fresh_state = "ON — nova sessão" if fresh else "OFF — continuar sessão"
     navigation = "j/k navegam · l/Enter abre/reinicia Fresh · x encerra [em uso]"
-    normal_footer = f"Fresh: {fresh_state} · f alterna · {navigation} · h/q cancela · n novo · / busca"
+    agent_state = harness_label(agent)
+    normal_footer = (f"Agente: {agent_state} · a escolhe · Fresh: {fresh_state} · f alterna · "
+                     f"{navigation} · h/q cancela · n novo · / busca")
     search_footer = "Busca: digite para filtrar · Esc volta ao modo normal"
-    enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,f,x,h,q,n,/)+rebind(esc)"
+    enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,f,x,a,h,q,n,/)+rebind(esc)"
     leave_search = (f"esc:disable-search+clear-query+change-header({normal_footer})"
-                    "+rebind(j,k,l,f,x,h,q,n,/)+unbind(esc)")
+                    "+rebind(j,k,l,f,x,a,h,q,n,/)+unbind(esc)")
     start_action = "start:unbind(esc)" if row_position is None else f"start:pos({row_position})+unbind(esc)"
     return [
         "fzf", "--ansi", "--disabled", "--delimiter=\t", "--with-nth=2..",
-        "--prompt=Workstreams> ", f"--header={normal_footer}", "--expect=enter,l,f,x,n,h,q",
+        "--prompt=Workstreams> ", f"--header={normal_footer}", "--expect=enter,l,f,x,a,n,h,q",
         "--bind=j:down,k:up", f"--bind={enter_search}",
         f"--bind={leave_search}", f"--bind={start_action}",
     ]
+
+
+def agent_fzf_arguments(row_position: int) -> list[str]:
+    """Return fzf argv for explicit agent choice; example: ``agent_fzf_arguments(1)``."""
+    return [
+        "fzf", "--ansi", "--disabled", "--delimiter=\t", "--with-nth=2..",
+        "--prompt=Agente> ", "--header=Escolha agente · j/k navegam · Enter confirma · q cancela",
+        "--bind=j:down,k:up,q:abort", f"--bind=start:pos({row_position})",
+    ]
+
+
+def _agent_display_name(agent: str | None) -> str:
+    if agent is None:
+        return "sem agente"
+    try:
+        return harness_label(canonical_harness(agent))
+    except PluginError:
+        return agent
