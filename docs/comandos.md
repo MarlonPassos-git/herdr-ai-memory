@@ -68,6 +68,8 @@ allowlist configurada e estar disponível.
 Branch sugerida usa nome do workstream. Enter aceita; valor digitado pode conter
 segmentos como `fix/login`, desde que `git check-ref-format --branch` aceite.
 Base é `HEAD` do checkout atual. Recurso não move workstreams existentes.
+Picker também lista workstreams salvos nas worktrees vinculadas. Checkout aparece
+entre colchetes; abrir linha remota reutiliza worktree pelo caminho existente.
 
 Hooks de cada agente devem usar `repo-root` para linked worktrees compartilharem
 mesmo projeto AI Memory:

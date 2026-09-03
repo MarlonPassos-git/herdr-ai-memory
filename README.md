@@ -104,7 +104,9 @@ workstream, seletor sugere mesmo nome para branch; Enter aceita sugestão ou tex
 digitado escolhe outra branch válida. Herdr cria checkout a partir de `HEAD` em
 seu `worktrees.directory`, abre workspace sem roubar foco, plugin monta layout e
 só então foca novo workspace. Workstream e branch podem ter nomes diferentes.
-Workstreams existentes continuam abrindo no checkout atual e não são movidos.
+Workstreams existentes não são movidos. Picker reúne checkouts retornados por
+`git worktree list`; cada linha mostra checkout entre colchetes. Selecionar linha
+de outra worktree reabre workspace Herdr naquele checkout antes de lançar agente.
 
 Worktrees compartilham memória do projeto, mas mantêm workstreams e sessões
 separados pelo fingerprint do checkout. Para hooks não fragmentarem projeto por
