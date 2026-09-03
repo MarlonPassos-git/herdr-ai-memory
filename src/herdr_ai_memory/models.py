@@ -62,6 +62,19 @@ class Workstream:
 
 
 @dataclass(frozen=True)
+class WorktreeTarget:
+    """Describe Herdr topology created for one Git worktree.
+
+    Usage example: ``WorktreeTarget("w2", "w2:t1", "w2:p1", Path("/repo-fix"))``.
+    """
+
+    workspace_id: str
+    tab_id: str
+    root_pane_id: str
+    checkout_root: Path
+
+
+@dataclass(frozen=True)
 class Selection:
     """Describe picker result without leaking fzf formatting.
 
@@ -72,3 +85,4 @@ class Selection:
     workstream_name: str | None = None
     fresh: bool = False
     agent: str | None = None
+    worktree_branch: str | None = None

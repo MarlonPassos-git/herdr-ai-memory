@@ -14,12 +14,13 @@ from .database import WorkstreamRepository
 from .errors import PluginError
 from .ai_memory_api import AiMemoryRunClient
 from .lifecycle import RunTerminator
-from .models import PluginConfig, Selection
+from .models import PluginConfig, ProjectScope, Selection
 from .processes import ProcfsInspector
 from .preflight import require_database, require_executables, require_runtime_context
 from .registry import LaunchRecord, LaunchRegistry
 from .scope import resolve_scope
 from .selector import WorkstreamSelector
+from .worktrees import validate_worktree_branch
 
 def launch_popup(arguments: list[str] | None = None, environment: dict[str, str] | None = None) -> int:
     """Validate pane context and open 80% by 70% picker popup.
@@ -63,7 +64,10 @@ def _execute_picker(environment: dict[str, str]) -> int:
     require_database(config)
     scope = resolve_scope(cwd)
     repository = WorkstreamRepository(config.database_path)
-    selector = WorkstreamSelector(agents=agents, initial_agent=initial_agent)
+    selector = WorkstreamSelector(
+        agents=agents, initial_agent=initial_agent,
+        branch_validator=lambda branch: validate_worktree_branch(cwd, branch),
+    )
     registry = LaunchRegistry(config_path.parent / "launches.json")
     return _picker_loop(repository, selector, scope, registry, pane_id, tab_id,
                         workspace_id, cwd, initial_agent, herdr, config.database_path)
@@ -107,7 +111,11 @@ def _run_picker_action(repository, selector, scope, registry, pane_id: str, tab_
         _attempt_termination(selection.workstream_name or "", workstreams, cwd,
                              workspace_id, herdr, registry, database_path)
         return False
-    _launch_selection(selection, registry, pane_id, tab_id, workspace_id, cwd, agent, herdr)
+    if selection.worktree_branch is not None:
+        _launch_worktree_selection(selection, registry, workspace_id, scope, agent, herdr)
+        return True
+    _launch_selection(selection, registry, pane_id, tab_id, workspace_id, cwd,
+                      scope, agent, herdr)
     return True
 
 
@@ -123,8 +131,9 @@ def _restart_fresh(selection: Selection, workstreams, registry: LaunchRegistry,
     fresh_selection = Selection("resume", name, True, target_agent)
     if record is not None:
         return _restart_agent_pane(fresh_selection, record, registry, target_agent, herdr)
+    scope = resolve_scope(cwd)
     _launch_selection(fresh_selection, registry, pane_id, tab_id,
-                      workspace_id, cwd, target_agent, herdr)
+                      workspace_id, cwd, scope, target_agent, herdr)
     return True
 
 
@@ -147,23 +156,44 @@ def _termination_result(name: str, workstreams, cwd: Path, workspace_id: str,
         return False, None
 
 
-def _launch_selection(selection, registry: LaunchRegistry, pane_id: str, tab_id: str,
-                      workspace_id: str, cwd: Path, agent: str, herdr: str) -> None:
+def _launch_selection(selection: Selection, registry: LaunchRegistry, pane_id: str, tab_id: str,
+                      workspace_id: str, cwd: Path, scope: ProjectScope,
+                      agent: str, herdr: str) -> None:
+    client = HerdrClient(herdr)
+    _launch_at_target(selection, registry, pane_id, tab_id, workspace_id,
+                      cwd, scope, agent, client)
+
+
+def _launch_worktree_selection(selection: Selection, registry: LaunchRegistry, workspace_id: str,
+                               scope: ProjectScope, agent: str, herdr: str) -> None:
+    client = HerdrClient(herdr)
+    target = client.create_worktree(workspace_id, selection.worktree_branch or "")
+    _launch_at_target(selection, registry, target.root_pane_id, target.tab_id,
+                      target.workspace_id, target.checkout_root, scope, agent, client)
+    client.focus_workspace(target.workspace_id)
+
+
+def _launch_at_target(selection: Selection, registry: LaunchRegistry, pane_id: str, tab_id: str,
+                      workspace_id: str, cwd: Path, scope: ProjectScope, agent: str,
+                      client: HerdrClient) -> None:
     agent = selection.agent or agent
     command = build_agent_command(selection.action, selection.workstream_name or "",
-                                  agent, selection.fresh)
+                                  agent, selection.fresh, scope.workspace, scope.project)
+
     def record_launch(agent_pane: str) -> None:
         registry.save(LaunchRecord(selection.workstream_name or "", agent,
-                                   workspace_id, agent_pane, str(cwd)))
-    LayoutBuilder(HerdrClient(herdr)).apply(pane_id, tab_id, cwd, command, record_launch)
+                                   workspace_id, agent_pane, str(cwd),
+                                   scope.workspace, scope.project))
+    LayoutBuilder(client).apply(pane_id, tab_id, cwd, command, record_launch)
 
 
 def _restart_agent_pane(selection: Selection, record: LaunchRecord,
                         registry: LaunchRegistry, agent: str, herdr: str) -> bool:
     command = build_agent_command("resume", selection.workstream_name or "", agent, True,
-                                  record.ai_memory_workspace)
+                                  record.ai_memory_workspace, record.ai_memory_project)
     replacement = LaunchRecord(selection.workstream_name or "", agent, record.workspace_id,
-                               record.pane_id, record.checkout_root, record.ai_memory_workspace)
+                               record.pane_id, record.checkout_root, record.ai_memory_workspace,
+                               record.ai_memory_project)
     try:
         HerdrClient(herdr).run(record.pane_id, command)
         registry.save(replacement)

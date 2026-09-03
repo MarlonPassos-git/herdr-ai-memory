@@ -190,11 +190,15 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
 
 def _workspace_run_commands(record: LaunchRecord, agent: str) -> set[tuple[str, ...]]:
     workspace = record.ai_memory_workspace or ""
-    selected = ("run", "--workspace", workspace, "--workstream", record.workstream_name)
-    current = ("run", "--workspace", workspace)
+    scope = ("run", "--workspace", workspace)
+    if record.ai_memory_project is not None:
+        scope = (*scope, "--project", record.ai_memory_project)
+    created = (*scope, "--new", record.workstream_name)
+    selected = (*scope, "--workstream", record.workstream_name)
     return {
+        (*created, agent),
         (*selected, agent), (*selected, "--fresh", agent),
-        (*current, agent), (*current, agent, "--fresh"),
+        (*scope, agent), (*scope, agent, "--fresh"),
     }
 
 

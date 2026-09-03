@@ -189,7 +189,7 @@ def _launch_fresh(record: LaunchRecord, registry: LaunchRegistry, herdr: str) ->
     if record.agent != "codex":
         raise PluginError(f"managed agent {record.agent!r}: expected 'codex'")
     command = build_agent_command("resume", record.workstream_name, "codex", True,
-                                  record.ai_memory_workspace)
+                                  record.ai_memory_workspace, record.ai_memory_project)
     HerdrClient(herdr).run(record.pane_id, command)
     registry.save(record)
 

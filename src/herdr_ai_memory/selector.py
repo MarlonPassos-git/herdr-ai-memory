@@ -11,6 +11,13 @@ from .models import Selection, Workstream
 
 NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 FzfExecutor = Callable[..., subprocess.CompletedProcess[str]]
+BranchValidator = Callable[[str], str | None]
+
+
+def _accept_branch(_branch: str) -> str | None:
+    """Accept branches when no repository validator was injected."""
+
+    return None
 
 
 class WorkstreamSelector:
@@ -20,7 +27,8 @@ class WorkstreamSelector:
     """
 
     def __init__(self, executor: FzfExecutor = subprocess.run, input_reader=input,
-                 agents: tuple[str, ...] = ("codex",), initial_agent: str = "codex"):
+                 agents: tuple[str, ...] = ("codex",), initial_agent: str = "codex",
+                 branch_validator: BranchValidator = _accept_branch):
         """Inject fzf process and interactive name reader.
 
         Usage example: ``WorkstreamSelector(subprocess.run, input)``.
@@ -31,12 +39,15 @@ class WorkstreamSelector:
         self.input_reader = input_reader
         self.agents = agents
         self.selected_agent = initial_agent
+        self.branch_validator = branch_validator
 
     def choose(self, workstreams: list[Workstream], duplicate_check: Callable[[str], bool]) -> Selection:
         """Run picker until actionable; example: ``selector.choose([], lambda _: False)``."""
-        fresh, selected_id = True, None
+        fresh, worktree, selected_id = True, False, None
         while True:
-            key, row_id = self._run_fzf(workstreams, fresh, selected_id, self.selected_agent)
+            key, row_id = self._run_fzf(
+                workstreams, fresh, worktree, selected_id, self.selected_agent,
+            )
             if key in {"h", "q"} or row_id is None:
                 return Selection("cancel")
             if key == "f":
@@ -45,18 +56,24 @@ class WorkstreamSelector:
             if key == "a":
                 self.selected_agent, selected_id = self._choose_agent(), row_id
                 continue
+            if key == "w":
+                worktree, selected_id = not worktree, row_id
+                continue
             selection = self._selection_for_row(
-                key, row_id, workstreams, fresh, duplicate_check, self.selected_agent,
+                key, row_id, workstreams, fresh, worktree, duplicate_check, self.selected_agent,
             )
             if selection is not None:
                 return selection
             selected_id = row_id
 
     def _selection_for_row(self, key: str, row_id: str, workstreams: list[Workstream], fresh: bool,
-                           duplicate_check: Callable[[str], bool], agent: str) -> Selection | None:
+                           worktree: bool, duplicate_check: Callable[[str], bool],
+                           agent: str) -> Selection | None:
         if key == "n" or row_id == "__new__":
-            return Selection("new", self._read_new_name(duplicate_check), agent=agent)
+            return self._new_selection(duplicate_check, agent, worktree)
         if row_id == "__empty__":
+            return None
+        if worktree:
             return None
         selected = next(item for item in workstreams if item.name == row_id)
         if key == "x":
@@ -64,6 +81,13 @@ class WorkstreamSelector:
         if selected.active:
             return self._fresh_restart_selection(key, selected, fresh, agent)
         return Selection("resume", selected.name, fresh, agent)
+
+    def _new_selection(self, duplicate_check: Callable[[str], bool], agent: str,
+                       worktree: bool) -> Selection:
+        effective_duplicate_check = (lambda _name: False) if worktree else duplicate_check
+        name = self._read_new_name(effective_duplicate_check)
+        branch = self._read_worktree_branch(name) if worktree else None
+        return Selection("new", name, agent=agent, worktree_branch=branch)
 
     def _fresh_restart_selection(self, key: str, selected: Workstream,
                                  fresh: bool, target_agent: str) -> Selection | None:
@@ -86,10 +110,10 @@ class WorkstreamSelector:
             return None
         return Selection("terminate", selected.name)
 
-    def _run_fzf(self, workstreams: list[Workstream], fresh: bool, selected_id: str | None,
-                 agent: str) -> tuple[str, str | None]:
+    def _run_fzf(self, workstreams: list[Workstream], fresh: bool, worktree: bool,
+                 selected_id: str | None, agent: str) -> tuple[str, str | None]:
         lines = render_rows(workstreams)
-        arguments = fzf_arguments(fresh, _row_position(lines, selected_id), agent)
+        arguments = fzf_arguments(fresh, _row_position(lines, selected_id), agent, worktree)
         output = self._invoke_fzf(arguments, lines)
         if not output:
             return "q", None
@@ -123,6 +147,14 @@ class WorkstreamSelector:
             error = validate_new_name(candidate, duplicate_check)
             if error is None:
                 return candidate
+            print(error)
+
+    def _read_worktree_branch(self, suggested: str) -> str:
+        while True:
+            branch = self.input_reader(f"Branch da worktree [{suggested}]: ").strip() or suggested
+            error = self.branch_validator(branch)
+            if error is None:
+                return branch
             print(error)
 
 
@@ -163,21 +195,23 @@ def _row_position(lines: list[str], selected_id: str | None) -> int | None:
 
 
 def fzf_arguments(fresh: bool = True, row_position: int | None = None,
-                  agent: str = "codex") -> list[str]:
+                  agent: str = "codex", worktree: bool = False) -> list[str]:
     """Return picker keyboard contract; example: ``fzf_arguments()[0] == "fzf"``."""
     fresh_state = "ON — nova sessão" if fresh else "OFF — continuar sessão"
     navigation = "j/k navegam · l/Enter abre/reinicia Fresh · x encerra [em uso]"
     agent_state = harness_label(agent)
+    worktree_state = "ON — só novo" if worktree else "OFF"
     normal_footer = (f"Agente: {agent_state} · a escolhe · Fresh: {fresh_state} · f alterna · "
-                     f"{navigation} · h/q cancela · n novo · / busca")
+                     f"Worktree: {worktree_state} · w alterna · {navigation} · "
+                     "h/q cancela · n novo · / busca")
     search_footer = "Busca: digite para filtrar · Esc volta ao modo normal"
-    enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,f,x,a,h,q,n,/)+rebind(esc)"
+    enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,f,w,x,a,h,q,n,/)+rebind(esc)"
     leave_search = (f"esc:disable-search+clear-query+change-header({normal_footer})"
-                    "+rebind(j,k,l,f,x,a,h,q,n,/)+unbind(esc)")
+                    "+rebind(j,k,l,f,w,x,a,h,q,n,/)+unbind(esc)")
     start_action = "start:unbind(esc)" if row_position is None else f"start:pos({row_position})+unbind(esc)"
     return [
         "fzf", "--ansi", "--disabled", "--delimiter=\t", "--with-nth=2..",
-        "--prompt=Workstreams> ", f"--header={normal_footer}", "--expect=enter,l,f,x,a,n,h,q",
+        "--prompt=Workstreams> ", f"--header={normal_footer}", "--expect=enter,l,f,w,x,a,n,h,q",
         "--bind=j:down,k:up", f"--bind={enter_search}",
         f"--bind={leave_search}", f"--bind={start_action}",
     ]

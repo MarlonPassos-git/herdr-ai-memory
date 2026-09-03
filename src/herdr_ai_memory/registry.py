@@ -20,6 +20,7 @@ class LaunchRecord:
     pane_id: str
     checkout_root: str
     ai_memory_workspace: str | None = None
+    ai_memory_project: str | None = None
 
 
 class LaunchRegistry:

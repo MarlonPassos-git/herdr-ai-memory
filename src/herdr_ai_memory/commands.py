@@ -7,6 +7,7 @@ import shlex
 import subprocess
 
 from .errors import PluginError
+from .models import WorktreeTarget
 
 CommandExecutor = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -87,6 +88,18 @@ class HerdrClient:
         """Close one explicit workspace; example: ``client.close_workspace("w1")``."""
         self.invoke_json(["workspace", "close", workspace_id])
 
+    def create_worktree(self, source_workspace_id: str, branch: str) -> WorktreeTarget:
+        """Create an unfocused worktree workspace; example: ``client.create_worktree("w1", "fix")``."""
+        response = self.invoke_json([
+            "worktree", "create", "--workspace", source_workspace_id,
+            "--branch", branch, "--no-focus",
+        ])
+        return _worktree_target(response)
+
+    def focus_workspace(self, workspace_id: str) -> None:
+        """Focus one explicit workspace; example: ``client.focus_workspace("w2")``."""
+        self.invoke_json(["workspace", "focus", workspace_id])
+
     def rename_tab(self, tab_id: str, label: str) -> None:
         """Name current tab after checkout directory.
 
@@ -132,6 +145,18 @@ def _pane_list(response: dict) -> list[dict]:
         raise PluginError(f"herdr pane list output {response!r}: expected result.panes") from error
 
 
+def _worktree_target(response: dict) -> WorktreeTarget:
+    try:
+        result = response["result"]
+        return WorktreeTarget(
+            str(result["workspace"]["workspace_id"]), str(result["tab"]["tab_id"]),
+            str(result["root_pane"]["pane_id"]), Path(result["worktree"]["path"]).resolve(strict=True),
+        )
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        expected = "result.workspace.workspace_id, tab.tab_id, root_pane.pane_id, worktree.path"
+        raise PluginError(f"herdr worktree output {response!r}: expected {expected}") from error
+
+
 class LayoutBuilder:
     """Reproduce hdl layout while limiting rollback ownership.
 
@@ -175,7 +200,7 @@ class LayoutBuilder:
 
 
 def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
-                        workspace: str | None = None) -> str:
+                        workspace: str | None = None, project: str | None = None) -> str:
     """Build shell-safe AI Memory launch with HERDR_AGENT identity.
 
     Usage example: ``build_agent_command("resume", "feature", "codex")``.
@@ -184,6 +209,8 @@ def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
     argv = ["env", f"HERDR_AGENT={agent}", "ai-memory", "run"]
     if workspace is not None:
         argv.extend(["--workspace", workspace])
+    if project is not None:
+        argv.extend(["--project", project])
     argv.extend([flag, name])
     if fresh and action == "resume":
         argv.append("--fresh")
