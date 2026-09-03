@@ -6,7 +6,7 @@
   <p>Seleciona workstreams do AI Memory no checkout atual e abre o layout de trabalho no Herdr.</p>
 
   <p>
-    <img alt="Version" src="https://img.shields.io/badge/version-0.4.0-2088FF" />
+    <img alt="Version" src="https://img.shields.io/badge/version-0.5.0-2088FF" />
     <img alt="License" src="https://img.shields.io/badge/license-MIT-111111" />
   </p>
 </div>
@@ -16,6 +16,7 @@
 - Filtra workstreams do [AI Memory](https://github.com/akitaonrails/ai-memory) pelo checkout atual.
 - Abre seletor modal no [Herdr](https://herdr.dev/) com busca, navegação por teclado e criação de workstreams.
 - Retoma sessões existentes ou inicia sessões Fresh para Codex, Claude e outros harnesses.
+- Cria worktree, branch e workspace Herdr para executar novos workstreams em paralelo.
 - Reproduz layout `hdl` com editor, agente e terminal, mantendo foco no editor.
 - Encerra runs de forma fail-closed, validando processo, pane, workspace e lease antes de cada ação.
 - Mantém banco SQLite em modo somente leitura e usa API oficial do AI Memory para mutações de lifecycle.
@@ -88,6 +89,7 @@ worktrees/checkouts ficam ocultos.
 - `l`/`Enter`: abrir
 - `a`: escolher agente disponível
 - `f`: alternar `Fresh: OFF/ON`
+- `w`: alternar criação no checkout atual ou em nova worktree
 - `x`: encerrar execução da linha `[em uso]`
 - `h`/`q`: cancelar
 - `n`: novo workstream
@@ -96,6 +98,27 @@ worktrees/checkouts ficam ocultos.
 Cabeçalho mostra agente atual. `a` abre segunda lista sem perder linha ou estado
 Fresh; cancelar mantém agente anterior. Na busca, caracteres filtram normalmente
 e `Esc` retorna ao modo normal.
+
+`Worktree: ON` vale somente para `Novo workstream`. Após informar nome do
+workstream, seletor sugere mesmo nome para branch; Enter aceita sugestão ou texto
+digitado escolhe outra branch válida. Herdr cria checkout a partir de `HEAD` em
+seu `worktrees.directory`, abre workspace sem roubar foco, plugin monta layout e
+só então foca novo workspace. Workstream e branch podem ter nomes diferentes.
+Workstreams existentes continuam abrindo no checkout atual e não são movidos.
+
+Worktrees compartilham memória do projeto, mas mantêm workstreams e sessões
+separados pelo fingerprint do checkout. Para hooks não fragmentarem projeto por
+nome da pasta, instale estratégia `repo-root` para cada agente usado:
+
+```bash
+ai-memory install-hooks --agent codex --apply --project-strategy repo-root
+ai-memory install-hooks --agent claude-code --apply --project-strategy repo-root
+```
+
+Falha após Herdr criar worktree preserva checkout/workspace para inspeção; plugin
+não remove branch nem executa remoção forçada automaticamente. Alterações não
+commitadas do checkout de origem não entram na worktree, cuja base padrão é o
+`HEAD` atual.
 
 Picker inicia com `Fresh: ON`. Nesse modo, workstream disponível executa
 `--fresh`: mantém mesmo workstream e memória, mas inicia sessão nova do
@@ -114,8 +137,9 @@ nunca foi sincronizado antes da expiração.
 sucesso. Falha mantém workspace aberto com erro. Cancelar confirmação de `x` não
 altera processo, pane, banco ou layout.
 
-Retomada executa `ai-memory run --workstream <nome> [--fresh] <agente>`.
-Criação executa `ai-memory run --new <nome> <agente>`. Agente escolhido vale para
+Retomada executa `ai-memory run --workspace <workspace> --project <project>
+--workstream <nome> [--fresh] <agente>`. Criação usa mesmos argumentos de escopo
+com `--new <nome>`. Agente escolhido vale para
 novo, retomada e Fresh, inclusive troca após encerramento confirmado de run ativa.
 `--agent` define seleção inicial; sem argumento, configuração decide. Plugin não
 encaminha argumentos nativos nem `--yolo`.

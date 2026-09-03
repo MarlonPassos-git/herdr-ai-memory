@@ -57,6 +57,25 @@ Aliases aceitos são normalizados para nomes oficiais do AI Memory. Agentes sem
 executável correspondente no `PATH` não aparecem. `--agent` precisa pertencer à
 allowlist configurada e estar disponível.
 
+## Criação em worktree
+
+| Tecla | Ação |
+|---|---|
+| `w` | Alterna `Worktree: OFF/ON` sem perder linha, agente ou estado Fresh |
+| `n` com Worktree OFF | Cria workstream no checkout atual |
+| `n` com Worktree ON | Solicita workstream e branch, cria checkout/workspace e inicia agente nele |
+
+Branch sugerida usa nome do workstream. Enter aceita; valor digitado pode conter
+segmentos como `fix/login`, desde que `git check-ref-format --branch` aceite.
+Base é `HEAD` do checkout atual. Recurso não move workstreams existentes.
+
+Hooks de cada agente devem usar `repo-root` para linked worktrees compartilharem
+mesmo projeto AI Memory:
+
+```bash
+ai-memory install-hooks --agent codex --apply --project-strategy repo-root
+```
+
 ## Entrypoints internos
 
 | Comando | Uso pelo Herdr |
