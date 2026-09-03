@@ -15,8 +15,8 @@
 
 | Comando | Finalidade |
 |---|---|
-| `herdr-ai-memory` | Abre seletor de workstreams para Codex |
-| `herdr-ai-memory --agent claude` | Abre seletor usando outro agente compatível |
+| `herdr-ai-memory` | Abre seletor com agente padrão configurado |
+| `herdr-ai-memory --agent claude` | Abre seletor com agente inicial explícito |
 | `herdr-ai-memory-close-workspace` | Finaliza run gerenciada e fecha workspace após sucesso |
 | `python3 scripts/install-local` | Instala plugin local, entrypoints e binding gerenciado |
 | `python3 scripts/install-local refresh` | Reaplica instalação e configuração sem duplicar artefatos |
@@ -34,6 +34,28 @@ enabled = true
 Com `false`, instalador remove binding gerenciado e Action recusa execução. Herdr
 plugin v1 mantém Actions declaradas no manifesto visíveis mesmo quando recurso
 está desativado.
+
+## Seletor de agente
+
+| Tecla | Ação |
+|---|---|
+| `a` | Abre lista de agentes disponíveis no `PATH` |
+| `j`/`k` | Navega na lista |
+| `Enter` | Confirma agente |
+| `q`/`Esc` | Cancela e mantém agente atual |
+
+Configuração padrão:
+
+```toml
+[agent_selector]
+default = "codex"
+auto_detect = true
+```
+
+`agents = ["codex", "claude", "opencode"]` define allowlist e ordem manual.
+Aliases aceitos são normalizados para nomes oficiais do AI Memory. Agentes sem
+executável correspondente no `PATH` não aparecem. `--agent` precisa pertencer à
+allowlist configurada e estar disponível.
 
 ## Entrypoints internos
 

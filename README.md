@@ -54,9 +54,17 @@ Config padrão:
 
 ```toml
 database_path = "/home/marlonpassos/.local/share/ai-memory/db/memory.sqlite"
+
+[agent_selector]
+default = "codex"
+auto_detect = true
 ```
 
-Para outra conta Linux, ajuste caminho no config após instalação.
+Para outra conta Linux, ajuste caminho no config após instalação. Com
+`auto_detect = true`, seletor oferece somente agentes suportados cujo executável
+está no `PATH`. Para limitar lista e ordem manualmente, adicione, por exemplo,
+`agents = ["codex", "claude", "opencode"]`; lista configurada funciona como
+allowlist e também exige executáveis instalados.
 
 Para capturar sessão ao fechar workspace, associe atalho de fechamento do Herdr
 a `herdr-ai-memory-close-workspace`. Comando encerra execução verificada antes de
@@ -78,13 +86,16 @@ worktrees/checkouts ficam ocultos.
 
 - `j`/`k`: navegar
 - `l`/`Enter`: abrir
+- `a`: escolher agente disponível
 - `f`: alternar `Fresh: OFF/ON`
 - `x`: encerrar execução da linha `[em uso]`
 - `h`/`q`: cancelar
 - `n`: novo workstream
 - `/`: busca
 
-Na busca, caracteres filtram normalmente e `Esc` retorna ao modo normal.
+Cabeçalho mostra agente atual. `a` abre segunda lista sem perder linha ou estado
+Fresh; cancelar mantém agente anterior. Na busca, caracteres filtram normalmente
+e `Esc` retorna ao modo normal.
 
 Picker inicia com `Fresh: ON`. Nesse modo, workstream disponível executa
 `--fresh`: mantém mesmo workstream e memória, mas inicia sessão nova do
@@ -104,8 +115,10 @@ sucesso. Falha mantém workspace aberto com erro. Cancelar confirmação de `x` 
 altera processo, pane, banco ou layout.
 
 Retomada executa `ai-memory run --workstream <nome> [--fresh] <agente>`.
-Criação executa `ai-memory run --new <nome> <agente>`. Plugin não encaminha
-argumentos nativos nem `--yolo`.
+Criação executa `ai-memory run --new <nome> <agente>`. Agente escolhido vale para
+novo, retomada e Fresh, inclusive troca após encerramento confirmado de run ativa.
+`--agent` define seleção inicial; sem argumento, configuração decide. Plugin não
+encaminha argumentos nativos nem `--yolo`.
 
 Layout reproduz `hdl`: topo 85%, terminal inferior 15%, editor 70% do topo e
 agente 30%. Painel original inicia `nvim .`; painel direito recebe
@@ -196,9 +209,10 @@ managed workstreams consumidas em modo somente leitura pelo plugin.
 
 ### Limites
 
-Sem seletor visual de agente, hotkey própria ou argumentos nativos. Runs abertas
-antes da versão 0.2.0 não possuem registro de provenance e são recusadas pelo
-encerramento manual até terminarem ou expirarem normalmente.
+Action independente `Restart Codex Fresh` continua específica para Codex. Plugin
+não encaminha argumentos nativos. Runs abertas antes da versão 0.2.0 não possuem
+registro de provenance e são recusadas pelo encerramento manual até terminarem ou
+expirarem normalmente.
 
 ## Contributing
 
