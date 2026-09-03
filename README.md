@@ -6,7 +6,7 @@
   <p>Seleciona workstreams do AI Memory no checkout atual e abre o layout de trabalho no Herdr.</p>
 
   <p>
-    <img alt="Version" src="https://img.shields.io/badge/version-0.2.7-2088FF" />
+    <img alt="Version" src="https://img.shields.io/badge/version-0.4.0-2088FF" />
     <img alt="License" src="https://img.shields.io/badge/license-MIT-111111" />
   </p>
 </div>
