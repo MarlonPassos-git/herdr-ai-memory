@@ -60,8 +60,10 @@ def _verify_remote_identity(status: dict, identity: ActiveRunIdentity) -> bool:
 
 def _merge_ai_memory_config(environment: dict[str, str], database_path: Path) -> dict[str, str]:
     merged = dict(environment)
-    config_path = database_path.parent.parent / "config.toml"
+    data_dir = database_path.parent.parent
+    config_path = data_dir / "config.toml"
     if not config_path.is_file():
+        _set_config_value(merged, "AI_MEMORY_AUTH_TOKEN", _read_stored_hook_token(data_dir))
         return merged
     try:
         values = tomllib.loads(config_path.read_text(encoding="utf-8"))
@@ -71,7 +73,20 @@ def _merge_ai_memory_config(environment: dict[str, str], database_path: Path) ->
     auth = values.get("auth", {})
     if isinstance(auth, dict):
         _set_config_value(merged, "AI_MEMORY_AUTH_TOKEN", auth.get("bearer_token"))
+    _set_config_value(merged, "AI_MEMORY_AUTH_TOKEN", _read_stored_hook_token(data_dir))
     return merged
+
+
+def _read_stored_hook_token(data_dir: Path) -> str | None:
+    """Read AI Memory v2's private hook credential; example: ``read(data_dir)``."""
+    token_path = data_dir / "auth-token"
+    try:
+        token = token_path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise PluginError(f"AI Memory auth token {token_path}: expected readable text: {error}") from error
+    return token or None
 
 
 def _set_config_value(environment: dict[str, str], key: str, value: object) -> None:

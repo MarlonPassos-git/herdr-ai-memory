@@ -22,7 +22,7 @@ EXPECTED_COLUMNS = {
 
 
 class WorkstreamRepository:
-    """Query known AI Memory 1.32.2 schema read-only.
+    """Query the managed-workstream schema shared by AI Memory 1.32.2 and 2.x.
 
     Usage example: ``WorkstreamRepository(Path("memory.sqlite")).list_for(scope)``.
     """
@@ -80,7 +80,9 @@ class WorkstreamRepository:
             actual = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
             if not expected.issubset(actual):
                 missing = sorted(expected - actual)
-                raise PluginError(f"schema {table} missing {missing!r}: expected AI Memory 1.32.2 columns")
+                raise PluginError(
+                    f"schema {table} missing {missing!r}: expected compatible AI Memory managed-workstream columns",
+                )
 
     def _map_current_checkout(self, rows: list[tuple], root: Path) -> list[Workstream]:
         matches: list[Workstream] = []
