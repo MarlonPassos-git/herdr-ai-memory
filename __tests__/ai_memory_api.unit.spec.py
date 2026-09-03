@@ -56,3 +56,32 @@ class ApiTests(unittest.TestCase):
             AiMemoryRunClient({}, opener, database).cancel(self.identity())
             self.assertTrue(requests[0].full_url.startswith("http://configured/"))
             self.assertEqual(requests[0].get_header("Authorization"), "Bearer secret")
+
+    def test_v2_stored_hook_token_supplies_bearer_without_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "db/memory.sqlite"
+            database.parent.mkdir()
+            database.touch()
+            (root / "auth-token").write_text("stored-secret\n")
+            requests = []
+            status = b'{"run_id":"r1","workstream_id":"w1","agent":"codex","state":"active"}'
+            payloads = iter([status, b""])
+            opener = lambda request, timeout: requests.append(request) or FakeResponse(next(payloads))
+            AiMemoryRunClient({}, opener, database).cancel(self.identity())
+            self.assertEqual(requests[0].get_header("Authorization"), "Bearer stored-secret")
+
+    def test_environment_bearer_precedes_v2_stored_hook_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "db/memory.sqlite"
+            database.parent.mkdir()
+            database.touch()
+            (root / "auth-token").write_text("stored-secret\n")
+            requests = []
+            status = b'{"run_id":"r1","workstream_id":"w1","agent":"codex","state":"active"}'
+            payloads = iter([status, b""])
+            opener = lambda request, timeout: requests.append(request) or FakeResponse(next(payloads))
+            client = AiMemoryRunClient({"AI_MEMORY_AUTH_TOKEN": "environment-secret"}, opener, database)
+            client.cancel(self.identity())
+            self.assertEqual(requests[0].get_header("Authorization"), "Bearer environment-secret")

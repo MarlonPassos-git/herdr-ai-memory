@@ -49,7 +49,7 @@ class RecordingClient:
 
 class CommandTests(unittest.TestCase):
     def test_agent_command_is_shell_safe_and_has_no_native_arguments(self):
-        """Generated launch command preserves strict V1 argv."""
+        """Generated launch command preserves official managed-run argv."""
         command = build_agent_command("new", "feature-1", "codex")
         self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --new feature-1 codex")
 

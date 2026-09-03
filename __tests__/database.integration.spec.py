@@ -116,7 +116,7 @@ class DatabaseTests(unittest.TestCase):
             WorkstreamRepository(self.root / "missing.sqlite").list_for(scope)
         broken = self.root / "broken.sqlite"
         sqlite3.connect(broken).close()
-        with self.assertRaisesRegex(PluginError, "expected AI Memory 1.32.2 columns"):
+        with self.assertRaisesRegex(PluginError, "expected compatible AI Memory managed-workstream columns"):
             WorkstreamRepository(broken).list_for(scope)
 
     def test_corrupt_sqlite_and_control_characters_fail_closed(self):
