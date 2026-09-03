@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from herdr_ai_memory.app import launch_popup, run_picker
+from herdr_ai_memory.app import _picker_harnesses, launch_popup, run_picker
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.models import PluginConfig, ProjectScope, Selection, Workstream
 from herdr_ai_memory.registry import LaunchRecord
@@ -29,6 +29,11 @@ class FakeRepository:
 
 class FakeSelector:
     selection = Selection("cancel")
+    settings = None
+
+    def __init__(self, **settings):
+        """Record picker agent configuration."""
+        self.__class__.settings = settings
 
     def choose(self, workstreams, duplicate_check):
         """Return scenario-controlled selection."""
@@ -36,7 +41,7 @@ class FakeSelector:
         return self.selection
 
 
-class TerminateThenCancelSelector:
+class TerminateThenCancelSelector(FakeSelector):
     calls = 0
 
     def choose(self, workstreams, duplicate_check):
@@ -45,7 +50,7 @@ class TerminateThenCancelSelector:
         return Selection("terminate", "feature") if self.calls == 1 else Selection("cancel")
 
 
-class RestartThenCancelSelector:
+class RestartThenCancelSelector(FakeSelector):
     calls = 0
 
     def choose(self, workstreams, duplicate_check):
@@ -105,6 +110,7 @@ class AppFlowTests(unittest.TestCase):
             with patch.multiple(
                 "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
                 require_executables=Mock(), require_database=Mock(),
+                resolve_picker_harnesses=Mock(return_value=("codex", "claude")),
                 resolve_scope=Mock(return_value=ProjectScope("default", "project", Path(directory))),
                 WorkstreamRepository=FakeRepository, WorkstreamSelector=FakeSelector,
                 LayoutBuilder=FakeLayout,
@@ -128,13 +134,33 @@ class AppFlowTests(unittest.TestCase):
             self.assertIn("HERDR_AI_MEMORY_SOURCE_WORKSPACE=w1", command)
             self.assertNotIn("--placement", command)
 
+    def test_popup_launcher_omits_agent_override_by_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment = {"HERDR_ENV": "1", "HERDR_PANE_ID": "p1",
+                           "HERDR_TAB_ID": "t1", "HERDR_WORKSPACE_ID": "w1"}
+            with patch("herdr_ai_memory.app.Path.cwd", return_value=Path(directory)), \
+                 patch("herdr_ai_memory.app.shutil.which", return_value="herdr"), \
+                 patch("herdr_ai_memory.app.plugin_config_dir", return_value=Path(directory)), \
+                 patch("herdr_ai_memory.app.subprocess.run",
+                       return_value=subprocess.CompletedProcess([], 0)) as runner:
+                self.assertEqual(launch_popup([], environment), 0)
+            command = runner.call_args.args[0]
+            self.assertFalse(any("HERDR_AI_MEMORY_AGENT=" in value for value in command))
+
+    def test_explicit_unavailable_agent_is_rejected(self):
+        config = PluginConfig(Path("/memory.sqlite"))
+        with patch("herdr_ai_memory.app.resolve_picker_harnesses", return_value=("codex",)):
+            with self.assertRaisesRegex(PluginError, "requested agent 'claude'.*'claude'"):
+                _picker_harnesses({"HERDR_AI_MEMORY_AGENT": "claude"}, config)
+
     def test_create_and_resume_build_only_supported_commands(self):
-        status, create_calls = self.run_selection(Selection("new", "fresh"))
+        status, create_calls = self.run_selection(Selection("new", "fresh", agent="claude"))
         self.assertEqual(status, 0)
-        self.assertIn("--new fresh codex", create_calls[0][3])
+        self.assertIn("--new fresh claude", create_calls[0][3])
         status, resume_calls = self.run_selection(Selection("resume", "feature"))
         self.assertEqual(status, 0)
         self.assertIn("--workstream feature codex", resume_calls[0][3])
+        self.assertEqual(FakeSelector.settings["agents"], ("codex", "claude"))
 
     def test_fresh_selection_reaches_agent_launch_command(self):
         status, calls = self.run_selection(Selection("resume", "feature", True))
@@ -145,15 +171,16 @@ class AppFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "memory.sqlite"
             database.touch()
-            FakeSelector.selection = Selection("restart_fresh", "feature", True)
+            FakeSelector.selection = Selection("restart_fresh", "feature", True, "claude")
             FakeLayout.calls = []
             RecordingWorkspaceClient.runs = []
             record = LaunchRecord("feature", "codex", "workspace-1",
-                                  "workspace-1:agent", directory)
+                                  "workspace-1:agent", directory, "eengs-6426")
             terminate = Mock(return_value=record)
             with patch.multiple(
                 "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
                 require_executables=Mock(), require_database=Mock(),
+                resolve_picker_harnesses=Mock(return_value=("codex", "claude")),
                 resolve_scope=Mock(return_value=ProjectScope("default", "project", Path(directory))),
                 WorkstreamRepository=FakeRepository, WorkstreamSelector=FakeSelector,
                 _terminate_selection=terminate, HerdrClient=RecordingWorkspaceClient,
@@ -163,7 +190,8 @@ class AppFlowTests(unittest.TestCase):
             terminate.assert_called_once()
             self.assertEqual((status, FakeLayout.calls), (0, []))
             self.assertEqual(RecordingWorkspaceClient.runs[0][0], "workspace-1:agent")
-            self.assertIn("--workstream feature --fresh codex", RecordingWorkspaceClient.runs[0][1])
+            command = RecordingWorkspaceClient.runs[0][1]
+            self.assertIn("--workspace eengs-6426 --workstream feature --fresh claude", command)
 
     def test_fresh_restart_failure_never_launches_duplicate_session(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -174,6 +202,7 @@ class AppFlowTests(unittest.TestCase):
             with patch.multiple(
                 "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
                 require_executables=Mock(), require_database=Mock(),
+                resolve_picker_harnesses=Mock(return_value=("codex", "claude")),
                 resolve_scope=Mock(return_value=ProjectScope("default", "project", Path(directory))),
                 WorkstreamRepository=FakeRepository, WorkstreamSelector=RestartThenCancelSelector,
                 _terminate_selection=Mock(side_effect=PluginError("unsafe target")),
@@ -197,6 +226,7 @@ class AppFlowTests(unittest.TestCase):
             with patch.multiple(
                 "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
                 require_executables=Mock(), require_database=Mock(),
+                resolve_picker_harnesses=Mock(return_value=("codex", "claude")),
                 resolve_scope=Mock(return_value=ProjectScope("default", "project", Path(directory))),
                 WorkstreamRepository=FakeRepository, WorkstreamSelector=TerminateThenCancelSelector,
                 _terminate_selection=terminate, LayoutBuilder=FakeLayout,
@@ -213,6 +243,7 @@ class AppFlowTests(unittest.TestCase):
             with patch.multiple(
                 "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
                 require_executables=Mock(), require_database=Mock(),
+                resolve_picker_harnesses=Mock(return_value=("codex", "claude")),
                 resolve_scope=Mock(return_value=ProjectScope("default", "project", Path(directory))),
                 WorkstreamRepository=FakeRepository, WorkstreamSelector=TerminateThenCancelSelector,
                 _terminate_selection=Mock(side_effect=PluginError("unsafe target")),

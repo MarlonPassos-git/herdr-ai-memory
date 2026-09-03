@@ -15,10 +15,38 @@ class ConfigTests(unittest.TestCase):
             path = Path(directory) / "nested/config.toml"
             ensure_config(path)
             self.assertIn(str(DEFAULT_DATABASE_PATH), path.read_text())
-            self.assertTrue(load_config(path).restart_fresh_action_enabled)
+            config = load_config(path)
+            self.assertTrue(config.restart_fresh_action_enabled)
+            self.assertEqual((config.default_agent, config.configured_agents,
+                              config.auto_detect_agents), ("codex", (), True))
             path.write_text('database_path = "/custom.sqlite"\n')
             ensure_config(path)
             self.assertEqual(load_config(path).database_path, Path("/custom.sqlite"))
+
+    def test_agent_selector_normalizes_configured_aliases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.toml"
+            path.write_text(
+                'database_path = "/memory.sqlite"\n[agent_selector]\n'
+                'default = "claude-code"\nagents = ["claude-code", "codex"]\nauto_detect = false\n',
+            )
+            config = load_config(path)
+            self.assertEqual(config.default_agent, "claude")
+            self.assertEqual(config.configured_agents, ("claude", "codex"))
+            self.assertFalse(config.auto_detect_agents)
+
+    def test_agent_selector_rejects_invalid_shapes(self):
+        invalid_tables = [
+            'default = "claude"\nagents = ["codex"]',
+            'default = "codex"\nagents = ["codex", "codex"]',
+            'default = "codex"\nauto_detect = "yes"',
+        ]
+        for table in invalid_tables:
+            with self.subTest(table=table), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "config.toml"
+                path.write_text(f'database_path = "/memory.sqlite"\n[agent_selector]\n{table}\n')
+                with self.assertRaisesRegex(PluginError, "expected"):
+                    load_config(path)
 
     def test_restart_fresh_action_can_be_disabled(self):
         with tempfile.TemporaryDirectory() as directory:

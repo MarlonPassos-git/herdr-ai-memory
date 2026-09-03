@@ -1,6 +1,6 @@
 import unittest
 
-from herdr_ai_memory.agents import canonical_harness
+from herdr_ai_memory.agents import canonical_harness, harness_label, resolve_picker_harnesses
 from herdr_ai_memory.errors import PluginError
 
 
@@ -14,3 +14,26 @@ class AgentValidationTests(unittest.TestCase):
         """Unknown agent errors identify offending value."""
         with self.assertRaisesRegex(PluginError, "unknown-agent"):
             canonical_harness("unknown-agent")
+
+    def test_picker_harnesses_include_only_detected_executables(self):
+        installed = {"claude", "codex"}
+        found = resolve_picker_harnesses(
+            (), "codex", finder=lambda executable: executable if executable in installed else None,
+        )
+        self.assertEqual(found, ("claude", "codex"))
+
+    def test_configured_allowlist_rejects_other_preferred_harness(self):
+        with self.assertRaisesRegex(PluginError, "configured agents"):
+            resolve_picker_harnesses(
+                ("codex",), "codex", "claude",
+                finder=lambda executable: f"/bin/{executable}",
+            )
+
+    def test_missing_picker_harnesses_report_expected_executables(self):
+        with self.assertRaisesRegex(PluginError, "codex"):
+            resolve_picker_harnesses((), "codex", auto_detect=False, finder=lambda _: None)
+
+    def test_harness_label_rejects_unknown_agent(self):
+        self.assertEqual(harness_label("codex"), "Codex")
+        with self.assertRaisesRegex(PluginError, "unknown"):
+            harness_label("unknown")

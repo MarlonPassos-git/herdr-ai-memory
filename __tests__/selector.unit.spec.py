@@ -2,7 +2,9 @@ import subprocess
 import unittest
 
 from herdr_ai_memory.models import Workstream
-from herdr_ai_memory.selector import WorkstreamSelector, fzf_arguments, render_rows, validate_new_name
+from herdr_ai_memory.selector import (
+    WorkstreamSelector, agent_fzf_arguments, fzf_arguments, render_rows, validate_new_name,
+)
 
 
 class QueueExecutor:
@@ -10,11 +12,15 @@ class QueueExecutor:
         """Seed deterministic fzf responses."""
 
         self.outputs = iter(outputs)
+        self.calls = []
 
     def __call__(self, *args, **kwargs):
         """Return next simulated subprocess response."""
 
-        return subprocess.CompletedProcess(args[0], 0, next(self.outputs), "")
+        self.calls.append((args, kwargs))
+        response = next(self.outputs)
+        returncode, output = response if isinstance(response, tuple) else (0, response)
+        return subprocess.CompletedProcess(args[0], returncode, output, "")
 
 
 class SelectorTests(unittest.TestCase):
@@ -46,6 +52,26 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual((selected.action, selected.workstream_name, selected.fresh),
                          ("resume", "feature", False))
 
+    def test_agent_key_selects_harness_for_resume(self):
+        row = Workstream("feature", "codex", 1_000_000, False)
+        executor = QueueExecutor([
+            "a\nfeature\tFeature\n", "claude\tClaude Code\n", "enter\nfeature\tFeature\n",
+        ])
+        selector = WorkstreamSelector(executor, agents=("codex", "claude"))
+        selected = selector.choose([row], lambda _: False)
+        self.assertEqual((selected.action, selected.agent), ("resume", "claude"))
+
+    def test_cancelled_agent_picker_preserves_fresh_and_row(self):
+        row = Workstream("feature", "codex", 1_000_000, False)
+        executor = QueueExecutor([
+            "f\nfeature\tFeature\n", "a\nfeature\tFeature\n", (130, ""),
+            "enter\nfeature\tFeature\n",
+        ])
+        selector = WorkstreamSelector(executor, agents=("codex", "claude"))
+        selected = selector.choose([row], lambda _: False)
+        self.assertEqual((selected.fresh, selected.agent), (False, "codex"))
+        self.assertIn("start:pos(2)", " ".join(executor.calls[-1][0][0]))
+
     def test_fresh_toggle_is_ignored_for_new_workstream(self):
         executor = QueueExecutor(["f\n__new__\t+ Novo\n", "n\n__new__\t+ Novo\n"])
         selected = WorkstreamSelector(executor, lambda _: "new-one").choose([], lambda _: False)
@@ -71,6 +97,21 @@ class SelectorTests(unittest.TestCase):
                          ("restart_fresh", "busy", True))
         self.assertIn("sincronizar", prompts[0])
 
+    def test_active_fresh_can_switch_to_another_agent(self):
+        active = Workstream("busy", "codex", 1_000_000, True)
+        executor = QueueExecutor([
+            "a\nbusy\tBusy\n", "claude\tClaude Code\n", "enter\nbusy\tBusy\n",
+        ])
+        prompts = []
+        selector = WorkstreamSelector(
+            executor, lambda prompt: prompts.append(prompt) or "sim",
+            agents=("codex", "claude"),
+        )
+        selected = selector.choose([active], lambda _: False)
+        self.assertEqual((selected.action, selected.agent), ("restart_fresh", "claude"))
+        self.assertIn("Codex", prompts[0])
+        self.assertIn("Claude Code Fresh", prompts[0])
+
     def test_active_row_requires_confirmation_before_termination(self):
         active = Workstream("busy", "codex", 1_000_000, True)
         prompts = []
@@ -81,7 +122,7 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(selected, type(selected)("terminate", "busy"))
         self.assertEqual(len(prompts), 2)
         self.assertIn("busy", prompts[0])
-        self.assertIn("codex", prompts[0])
+        self.assertIn("Codex", prompts[0])
 
     def test_lifecycle_keys_do_not_open_inactive_row(self):
         inactive = Workstream("ready", "codex", 1_000_000, False)
@@ -94,9 +135,13 @@ class SelectorTests(unittest.TestCase):
         self.assertIn("--disabled", arguments)
         self.assertIn("enable-search", arguments)
         self.assertIn("disable-search", arguments)
-        self.assertIn("--expect=enter,l,f,x,n,h,q", arguments)
+        self.assertIn("--expect=enter,l,f,x,a,n,h,q", arguments)
+        self.assertIn("Agente: Codex", arguments)
+        self.assertIn("unbind(j,k,l,f,x,a,h,q,n,/)", arguments)
         self.assertIn("x encerra", arguments)
         self.assertNotIn("e encerra+fecha", arguments)
         self.assertIn("Fresh: OFF", arguments)
         self.assertIn("Fresh: ON", " ".join(fzf_arguments()))
         self.assertIn("start:pos(2)", " ".join(fzf_arguments(True, 2)))
+        self.assertIn("--prompt=Agente>", " ".join(agent_fzf_arguments(2)))
+        self.assertIn("start:pos(2)", " ".join(agent_fzf_arguments(2)))
