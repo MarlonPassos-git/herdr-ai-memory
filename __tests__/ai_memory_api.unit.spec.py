@@ -1,6 +1,8 @@
 import io
+import subprocess
 import unittest
 import tempfile
+from unittest.mock import Mock
 
 from herdr_ai_memory.ai_memory_api import AiMemoryRunClient
 from herdr_ai_memory.errors import PluginError
@@ -85,3 +87,27 @@ class ApiTests(unittest.TestCase):
             client = AiMemoryRunClient({"AI_MEMORY_AUTH_TOKEN": "environment-secret"}, opener, database)
             client.cancel(self.identity())
             self.assertEqual(requests[0].get_header("Authorization"), "Bearer environment-secret")
+
+    def test_exact_native_session_is_finalized_in_explicit_scope(self):
+        commands = []
+        runner = lambda command, **options: (
+            commands.append((command, options)) or subprocess.CompletedProcess(command, 0, "{}", "")
+        )
+        identity = ActiveRunIdentity(
+            "r1", "w1", "codex", "host:1", Path("/repo"), "repo", "tree", "session-1",
+        )
+        finalized = AiMemoryRunClient({}, runner=runner).finalize_session(
+            identity, "default", "project",
+        )
+        self.assertTrue(finalized)
+        self.assertEqual(commands[0][0], [
+            "ai-memory", "finalize-session", "--agent", "codex", "--workspace", "default",
+            "--project", "project", "--session-id", "session-1", "--json",
+        ])
+
+    def test_missing_native_session_skips_finalization(self):
+        runner = Mock()
+        self.assertFalse(AiMemoryRunClient({}, runner=runner).finalize_session(
+            self.identity(), "default", "project",
+        ))
+        runner.assert_not_called()

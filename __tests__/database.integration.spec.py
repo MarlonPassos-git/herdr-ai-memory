@@ -83,6 +83,19 @@ class DatabaseTests(unittest.TestCase):
         with self.assertRaisesRegex(PluginError, "expected UUID"):
             repository.list_for(scope)
 
+    def test_v2_native_session_identity_is_available_for_orphan_finalization(self):
+        identifier = uuid.uuid4().bytes
+        now = 2_000_000
+        self.insert_workstream(identifier, "feature", self.root, 10,
+                               run=("codex", "host:7", "active", now + 1, 1))
+        self.connection.execute("ALTER TABLE managed_runs ADD COLUMN native_session_id TEXT")
+        native_session = str(uuid.uuid4())
+        self.connection.execute("UPDATE managed_runs SET native_session_id = ?", (native_session,))
+        self.connection.commit()
+        scope = ProjectScope("default", "project", self.root.resolve())
+        rows = WorkstreamRepository(self.database_path, clock=lambda: now * 1_000).list_for(scope)
+        self.assertEqual(rows[0].active_run.native_session_id, native_session)
+
     def test_duplicate_check_is_limited_to_current_checkout(self):
         self.insert_workstream(b"1", "feature", self.root, 10)
         scope = ProjectScope("default", "project", self.root.resolve())

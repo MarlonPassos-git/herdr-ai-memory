@@ -104,6 +104,7 @@ class FakeApi:
     def __init__(self, failure=None):
         """Record official cancellation requests."""
         self.calls = []
+        self.finalized = []
         self.failure = failure
 
     def cancel(self, identity, endpoint=None, token=None):
@@ -112,16 +113,23 @@ class FakeApi:
         if self.failure:
             raise PluginError(self.failure)
 
+    def finalize_session(self, identity, workspace, project):
+        """Record exact session finalization before orphan termination."""
+        self.finalized.append((identity.native_session_id, workspace, project))
+        return identity.native_session_id is not None
+
 
 class LifecycleTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.checkout = Path(self.temporary.name).resolve()
         self.registry = LaunchRegistry(self.checkout / "launches.json")
-        self.registry.save(LaunchRecord("feature", "codex", "w1", "w1:p2", str(self.checkout)))
+        self.registry.save(LaunchRecord(
+            "feature", "codex", "w1", "w1:p2", str(self.checkout), "default", "project",
+        ))
         identity = ActiveRunIdentity(
             "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002",
-            "codex", f"{socket.gethostname()}:700", self.checkout, "repo", "tree",
+            "codex", f"{socket.gethostname()}:700", self.checkout, "repo", "tree", "session-1",
         )
         self.row = Workstream("feature", "codex", 1, True, identity)
 
@@ -247,6 +255,7 @@ class LifecycleTests(unittest.TestCase):
         terminator = self.terminator(procfs, api)
         terminator.terminate(self.row, self.checkout, "w1")
         self.assertEqual(terminator.herdr.interrupts, [])
+        self.assertEqual(api.finalized, [("session-1", "default", "project")])
         self.assertEqual(procfs.signals, [(700, signal.SIGTERM)])
         self.assertEqual(len(api.calls), 1)
 
