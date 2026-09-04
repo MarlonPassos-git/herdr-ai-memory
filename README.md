@@ -175,9 +175,9 @@ mesmo quando registro local antigo não existe.
 
 Se `Ctrl-C` encerrar o agente mas deixar o wrapper e lease ativos, launch ainda
 registrado permite recuperar estado: plugin valida argv, checkout, pane,
-ancestralidade e PID antes de sinalizar somente grupo órfão. Processo foreground
-atual do shell não recebe interrupção. Sem registro, recuperação continua
-fail-closed.
+ancestralidade e PID, finaliza sessão nativa exata pelo ID e só então sinaliza
+grupo órfão. Processo foreground atual do shell não recebe interrupção. Sem
+registro, recuperação continua fail-closed.
 
 Herdr 0.8 expõe hook oficial pós-evento `workspace.closed`. Plugin usa hook
 somente como recuperação de lease depois do teardown feito pelo próprio Herdr.
