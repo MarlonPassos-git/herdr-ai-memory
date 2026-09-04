@@ -20,6 +20,7 @@ class FakeProcfs:
         self.finish_after_polls = finish_after_polls
         self.remaining_polls = None
         self.signals = []
+        self.foreground_group = 700
         self.wrapper = ProcessSnapshot(
             700, 100, 700, "11", checkout,
             ("ai-memory", "run", "--workstream", "feature", "codex"), {},
@@ -48,9 +49,11 @@ class FakeProcfs:
         return (pid, ancestor) in {(700, 100), (701, 700)} or pid == ancestor
 
     def signal_group(self, process_group, signal_number):
-        """Record escalation and exit only after SIGKILL."""
+        """Record escalation and model configured signal exits."""
         self.signals.append((process_group, signal_number))
-        if signal_number == signal.SIGKILL:
+        if signal_number == signal.SIGKILL or (
+            signal_number == signal.SIGTERM and self.exit_on_interrupt
+        ):
             self.alive = False
 
     def interrupt(self):
@@ -87,7 +90,8 @@ class FakeHerdr:
             return {"pane_id": pane_id, "shell_pid": 900, "foreground_process_group_id": 900,
                     "foreground_processes": []}
         processes = [{"pid": 701}] if self.procfs.agent_alive else []
-        return {"pane_id": pane_id, "shell_pid": 100, "foreground_process_group_id": 700,
+        return {"pane_id": pane_id, "shell_pid": 100,
+                "foreground_process_group_id": self.procfs.foreground_group,
                 "foreground_processes": processes}
 
     def interrupt(self, pane_id):
@@ -234,6 +238,27 @@ class LifecycleTests(unittest.TestCase):
         self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
         self.assertEqual(procfs.signals, [])
         self.assertEqual(len(api.calls), 1)
+
+    def test_ctrl_c_agent_exit_terminates_recorded_orphan_without_interrupting_shell(self):
+        procfs = FakeProcfs(self.checkout)
+        procfs.agent_alive = False
+        procfs.foreground_group = 100
+        api = FakeApi()
+        terminator = self.terminator(procfs, api)
+        terminator.terminate(self.row, self.checkout, "w1")
+        self.assertEqual(terminator.herdr.interrupts, [])
+        self.assertEqual(procfs.signals, [(700, signal.SIGTERM)])
+        self.assertEqual(len(api.calls), 1)
+
+    def test_unregistered_orphaned_wrapper_remains_fail_closed(self):
+        self.registry.remove(self.checkout, "feature")
+        procfs = FakeProcfs(self.checkout)
+        procfs.agent_alive = False
+        procfs.foreground_group = 100
+        api = FakeApi()
+        with self.assertRaisesRegex(PluginError, "expected exactly one verified pane"):
+            self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+        self.assertEqual((procfs.signals, api.calls), ([], []))
 
     def test_cancel_failure_keeps_provenance_and_reports_error(self):
         procfs = FakeProcfs(self.checkout)
