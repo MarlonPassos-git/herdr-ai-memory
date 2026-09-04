@@ -173,6 +173,12 @@ outro workspace, erro informa ID e comando para focá-lo. Processo ausente é
 tratado como lease obsoleto pela identidade oficial da run e checkout atual,
 mesmo quando registro local antigo não existe.
 
+Se `Ctrl-C` encerrar o agente mas deixar o wrapper e lease ativos, launch ainda
+registrado permite recuperar estado: plugin valida argv, checkout, pane,
+ancestralidade e PID antes de sinalizar somente grupo órfão. Processo foreground
+atual do shell não recebe interrupção. Sem registro, recuperação continua
+fail-closed.
+
 Herdr 0.8 expõe hook oficial pós-evento `workspace.closed`. Plugin usa hook
 somente como recuperação de lease depois do teardown feito pelo próprio Herdr.
 Hook não é encerramento gracioso e não importa transcript. Fechar/desanexar
