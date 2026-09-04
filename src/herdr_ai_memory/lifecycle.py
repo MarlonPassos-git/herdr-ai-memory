@@ -132,6 +132,8 @@ class RunTerminator:
     def _terminate_orphaned_wrapper(self, identity: ActiveRunIdentity, record: LaunchRecord,
                                     initial: ProcessSnapshot) -> tuple[str | None, str | None]:
         self.reporter("Agente já saiu; encerrando wrapper órfão…")
+        self.api.finalize_session(identity, record.ai_memory_workspace,
+                                  record.ai_memory_project)
         self._signal_verified_wrapper(identity, record, initial, GRACEFUL_SIGNAL, "SIGTERM")
         if not self._wait_for_exit(initial.pid, initial.start_ticks, GRACEFUL_EXIT_ATTEMPTS):
             self._signal_verified_wrapper(identity, record, initial, FORCED_SIGNAL, "SIGKILL")

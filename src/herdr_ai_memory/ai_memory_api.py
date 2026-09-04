@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import tomllib
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -18,11 +19,14 @@ class AiMemoryRunClient:
     """
 
     def __init__(self, environment: dict[str, str] | None = None, opener=urlopen,
-                 database_path: Path | None = None):
+                 database_path: Path | None = None, runner=subprocess.run,
+                 executable: str = "ai-memory"):
         self.environment = dict(os.environ) if environment is None else dict(environment)
         if database_path is not None:
             self.environment = _merge_ai_memory_config(self.environment, database_path)
         self.opener = opener
+        self.runner = runner
+        self.executable = executable
 
     def cancel(self, identity: ActiveRunIdentity, endpoint: str | None = None, token: str | None = None) -> None:
         """Verify run identity, then invoke its idempotent cancel endpoint.
@@ -35,6 +39,28 @@ class AiMemoryRunClient:
         if not _verify_remote_identity(status, identity):
             return
         self._request("POST", f"{base}/workstream/runs/{identity.run_id}/cancel", bearer)
+
+    def finalize_session(self, identity: ActiveRunIdentity, workspace: str | None,
+                         project: str | None) -> bool:
+        """Finalize exact orphan session; example: ``client.finalize_session(run, "w", "p")``."""
+        if identity.native_session_id is None:
+            return False
+        if not workspace or not project:
+            found = (workspace, project)
+            raise PluginError(f"AI Memory session scope {found!r}: expected workspace and project")
+        arguments = [
+            self.executable, "finalize-session", "--agent", identity.agent,
+            "--workspace", workspace, "--project", project,
+            "--session-id", identity.native_session_id, "--json",
+        ]
+        result = self.runner(arguments, cwd=identity.cwd, check=False,
+                             capture_output=True, text=True)
+        if result.returncode != 0:
+            raise PluginError(
+                f"AI Memory session {identity.native_session_id!r}: "
+                f"expected successful finalize-session: {result.stderr.strip()}",
+            )
+        return True
 
     def _request(self, method: str, url: str, token: str | None) -> dict:
         headers = {"Authorization": f"Bearer {token}"} if token else {}

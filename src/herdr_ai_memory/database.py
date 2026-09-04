@@ -77,14 +77,19 @@ class WorkstreamRepository:
         try:
             with self._connect() as connection:
                 self._validate_schema(connection)
-                return connection.execute(query, parameters).fetchall()
+                run_columns = _table_columns(connection, "managed_runs")
+                native_session = ("mr.native_session_id" if "native_session_id" in run_columns
+                                  else "NULL")
+                return connection.execute(
+                    query.format(native_session=native_session), parameters,
+                ).fetchall()
         except sqlite3.Error as error:
             message = f"database {self.database_path}: expected readable AI Memory SQLite: {error}"
             raise PluginError(message) from error
 
     def _validate_schema(self, connection: sqlite3.Connection) -> None:
         for table, expected in EXPECTED_COLUMNS.items():
-            actual = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+            actual = _table_columns(connection, table)
             if not expected.issubset(actual):
                 missing = sorted(expected - actual)
                 raise PluginError(
@@ -112,17 +117,24 @@ class WorkstreamRepository:
 
 
 def _map_active_run(values: list[object], cwd: Path, now_micros: int) -> ActiveRunIdentity | None:
-    run_id, workstream_id, agent, owner, state, lease, repo, worktree = values
+    run_id, workstream_id, agent, owner, state, lease, native_session, repo, worktree = values
     if state != "active" or not isinstance(lease, int) or lease <= now_micros:
         return None
     labels = (("run agent", agent), ("lease owner", owner),
               ("repository fingerprint", repo), ("worktree fingerprint", worktree))
     for field, value in labels:
         _validate_persisted_label(field, value)
+    if native_session is not None:
+        _validate_persisted_label("native session id", native_session)
     return ActiveRunIdentity(
         _uuid_text(run_id, "managed run id"), _uuid_text(workstream_id, "workstream id"),
         str(agent), str(owner), cwd, str(repo), str(worktree),
+        str(native_session) if native_session is not None else None,
     )
+
+
+def _table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
+    return {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
 
 
 def _uuid_text(value: object, field: str) -> str:
@@ -153,7 +165,7 @@ SELECT ws.name, w.name, ws.cwd, ws.selected_at, ws.updated_at,
         WHERE ns.workstream_id = ws.id AND ns.is_current = 1
         ORDER BY ns.updated_at DESC LIMIT 1) AS latest_agent,
        mr.id, mr.workstream_id, mr.agent_kind, mr.lease_owner, mr.state,
-       mr.lease_expires_at, ws.repo_fingerprint, ws.worktree_fingerprint
+       mr.lease_expires_at, {native_session}, ws.repo_fingerprint, ws.worktree_fingerprint
 FROM workstreams ws
 JOIN workspaces w ON w.id = ws.workspace_id
 JOIN projects p ON p.id = ws.project_id

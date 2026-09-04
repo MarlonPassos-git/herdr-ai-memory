@@ -44,6 +44,7 @@ class ActiveRunIdentity:
     cwd: Path
     repo_fingerprint: str
     worktree_fingerprint: str
+    native_session_id: str | None = None
 
 
 @dataclass(frozen=True)
