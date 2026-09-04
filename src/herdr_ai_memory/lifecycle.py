@@ -109,18 +109,36 @@ class RunTerminator:
 
     def _terminate_process(self, identity: ActiveRunIdentity, record: LaunchRecord,
                            initial: ProcessSnapshot) -> tuple[str | None, str | None]:
+        info = self._certify_wrapper_pane(identity, record, initial)
+        if info.get("foreground_process_group_id") != initial.process_group:
+            return self._terminate_orphaned_wrapper(identity, record, initial)
         certificate = self._certify(identity, record, initial)
         self.reporter("Enviando interrupção graciosa…")
         self.herdr.interrupt(record.pane_id)
         if self._wait_for_exit(initial.pid, initial.start_ticks, GRACEFUL_EXIT_ATTEMPTS):
             return certificate
-        self._escalate(identity, record, initial, GRACEFUL_SIGNAL, "SIGTERM")
+        self._signal_verified_wrapper(
+            identity, record, initial, GRACEFUL_SIGNAL, "SIGTERM", require_foreground=True,
+        )
         if self._wait_for_exit(initial.pid, initial.start_ticks, ESCALATED_EXIT_ATTEMPTS):
             return certificate
-        self._escalate(identity, record, initial, FORCED_SIGNAL, "SIGKILL")
+        self._signal_verified_wrapper(
+            identity, record, initial, FORCED_SIGNAL, "SIGKILL", require_foreground=True,
+        )
         if not self._wait_for_exit(initial.pid, initial.start_ticks, ESCALATED_EXIT_ATTEMPTS):
             raise PluginError(f"process {initial.pid}: expected exit after SIGKILL")
         return certificate
+
+    def _terminate_orphaned_wrapper(self, identity: ActiveRunIdentity, record: LaunchRecord,
+                                    initial: ProcessSnapshot) -> tuple[str | None, str | None]:
+        self.reporter("Agente já saiu; encerrando wrapper órfão…")
+        self._signal_verified_wrapper(identity, record, initial, GRACEFUL_SIGNAL, "SIGTERM")
+        if not self._wait_for_exit(initial.pid, initial.start_ticks, GRACEFUL_EXIT_ATTEMPTS):
+            self._signal_verified_wrapper(identity, record, initial, FORCED_SIGNAL, "SIGKILL")
+        if not self._wait_for_exit(initial.pid, initial.start_ticks, ESCALATED_EXIT_ATTEMPTS):
+            raise PluginError(f"orphaned process {initial.pid}: expected exit after SIGKILL")
+        endpoint = initial.environment.get("AI_MEMORY_SERVER_URL")
+        return endpoint, initial.environment.get("AI_MEMORY_AUTH_TOKEN")
 
     def _certify(self, identity: ActiveRunIdentity, record: LaunchRecord,
                  wrapper: ProcessSnapshot) -> tuple[str | None, str | None]:
@@ -135,7 +153,7 @@ class RunTerminator:
         if not any(pane.get("pane_id") == record.pane_id for pane in panes):
             raise PluginError(f"pane {record.pane_id!r}: expected inside workspace {record.workspace_id!r}")
         info = self.herdr.process_info(record.pane_id)
-        _verify_foreground_wrapper(info, wrapper, self.procfs)
+        _verify_wrapper_ancestry(info, wrapper, self.procfs)
         return info
 
     def _wait_for_exit(self, pid: int, start_ticks: str, attempts: int) -> bool:
@@ -146,13 +164,16 @@ class RunTerminator:
             self.sleeper(0.1)
         return False
 
-    def _escalate(self, identity: ActiveRunIdentity, record: LaunchRecord,
-                  initial: ProcessSnapshot, signal_number: int, label: str) -> None:
+    def _signal_verified_wrapper(self, identity: ActiveRunIdentity, record: LaunchRecord,
+                                 initial: ProcessSnapshot, signal_number: int, label: str,
+                                 require_foreground: bool = False) -> None:
         current = self.procfs.snapshot(initial.pid)
         if current is None or current.start_ticks != initial.start_ticks:
             return
-        self._certify_wrapper_pane(identity, record, current)
-        self.reporter(f"Processo persistiu; enviando {label}…")
+        info = self._certify_wrapper_pane(identity, record, current)
+        if require_foreground:
+            _verify_foreground_wrapper(info, current, self.procfs)
+        self.reporter(f"Wrapper persistiu; enviando {label}…")
         self.procfs.signal_group(current.process_group, signal_number)
 
 
@@ -218,6 +239,11 @@ def _verify_foreground_wrapper(info: dict, wrapper: ProcessSnapshot,
     if info.get("foreground_process_group_id") != wrapper.process_group:
         found_group = info.get("foreground_process_group_id")
         raise PluginError(f"foreground process group {found_group!r}: expected {wrapper.process_group}")
+    _verify_wrapper_ancestry(info, wrapper, procfs)
+
+
+def _verify_wrapper_ancestry(info: dict, wrapper: ProcessSnapshot,
+                             procfs: ProcfsInspector) -> None:
     shell_pid = info.get("shell_pid")
     if not isinstance(shell_pid, int) or not procfs.descends_from(wrapper.pid, shell_pid):
         raise PluginError(f"wrapper process {wrapper.pid}: expected descendant of pane shell {shell_pid!r}")
