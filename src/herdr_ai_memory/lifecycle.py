@@ -160,8 +160,7 @@ class RunTerminator:
 
     def _wait_for_exit(self, pid: int, start_ticks: str, attempts: int) -> bool:
         for _ in range(attempts):
-            current = self.procfs.snapshot(pid)
-            if current is None or current.start_ticks != start_ticks:
+            if not self.procfs.is_running(pid, start_ticks):
                 return True
             self.sleeper(0.1)
         return False

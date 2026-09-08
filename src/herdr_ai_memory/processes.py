@@ -77,6 +77,14 @@ class ProcfsInspector:
             current = snapshot.parent_pid
         return current == ancestor
 
+    def is_running(self, pid: int, start_ticks: str) -> bool:
+        """Poll a certified identity without reading protected process metadata.
+
+        Unknown stat data counts as running; this must not authorize signals.
+        Usage example: ``inspector.is_running(snapshot.pid, snapshot.start_ticks)``.
+        """
+        return _same_live_identity(self.proc_root / str(pid), start_ticks)
+
     def signal_group(self, process_group: int, signal_number: int) -> None:
         """Signal one previously certified process group.
 
