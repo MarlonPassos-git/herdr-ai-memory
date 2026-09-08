@@ -3,6 +3,7 @@ import signal
 import socket
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.lifecycle import RunTerminator
@@ -47,6 +48,10 @@ class FakeProcfs:
     def descends_from(self, pid, ancestor):
         """Model exact shell, wrapper, and child ancestry."""
         return (pid, ancestor) in {(700, 100), (701, 700)} or pid == ancestor
+
+    def is_running(self, pid, start_ticks):
+        current = self.snapshot(pid)
+        return current is not None and current.start_ticks == start_ticks
 
     def signal_group(self, process_group, signal_number):
         """Record escalation and model configured signal exits."""
@@ -239,6 +244,28 @@ class LifecycleTests(unittest.TestCase):
         self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
         self.assertEqual(procfs.signals, [(700, signal.SIGTERM), (700, signal.SIGKILL)])
         self.assertEqual(len(api.calls), 1)
+
+    def test_sigterm_exit_with_unreadable_environment_releases_run(self):
+        procfs = FakeProcfs(self.checkout, exit_on_interrupt=False)
+        api = FakeApi()
+        snapshot = procfs.snapshot
+        polls = iter((True, False))
+
+        def readable_before_signal(pid):
+            if procfs.signals:
+                raise PluginError("expected readable Linux /proc identity: Permission denied")
+            return snapshot(pid)
+
+        def running_until_exit(pid, start_ticks):
+            return next(polls) if procfs.signals else True
+
+        with patch.object(procfs, "snapshot", side_effect=readable_before_signal), patch.object(
+            procfs, "is_running", side_effect=running_until_exit,
+        ):
+            self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+        self.assertEqual(procfs.signals, [(700, signal.SIGTERM)])
+        self.assertEqual(len(api.calls), 1)
+        self.assertIsNone(self.registry.find(self.checkout, "feature"))
 
     def test_agent_exit_allows_wrapper_to_finish_capture_before_escalation(self):
         procfs = FakeProcfs(self.checkout, exit_on_interrupt=False, finish_after_polls=15)
