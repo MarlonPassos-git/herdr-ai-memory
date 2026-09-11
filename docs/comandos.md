@@ -7,7 +7,7 @@
 
 | Atalho | Origem | Ação |
 |---|---|---|
-| `prefix+f` | Instalado pelo plugin quando `restart_fresh_action.enabled = true` | Confirma, adota/finaliza run certificada e inicia Codex Fresh no mesmo pane |
+| `prefix+f` | Instalado pelo plugin quando `restart_fresh_action.enabled = true` | Confirma, adota/finaliza a run certificada do workspace e reinicia seu agente Fresh no pane original |
 | `prefix+c` | Configuração manual sugerida | Abre launcher `herdr-ai-memory` |
 | `prefix+Backspace` | Configuração manual sugerida | Executa `herdr-ai-memory-close-workspace` |
 

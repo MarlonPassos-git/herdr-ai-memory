@@ -241,10 +241,10 @@ managed workstreams consumidas em modo somente leitura pelo plugin.
 
 ### Limites
 
-Action independente `Restart Codex Fresh` continua específica para Codex. Plugin
-não encaminha argumentos nativos. Runs abertas antes da versão 0.2.0 não possuem
-registro de provenance e são recusadas pelo encerramento manual até terminarem ou
-expirarem normalmente.
+Action independente `Restart AI Agent Fresh` reutiliza o agente associado à run
+gerenciada e não encaminha argumentos nativos. Runs abertas antes da versão 0.2.0
+não possuem registro de provenance e são recusadas pelo encerramento manual até
+terminarem ou expirarem normalmente.
 
 ## Contributing
 
