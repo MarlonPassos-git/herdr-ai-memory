@@ -18,7 +18,9 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual((manifest["panes"][0]["width"], manifest["panes"][0]["height"]), ("80%", "70%"))
         self.assertEqual(manifest["panes"][1]["id"], "restart-fresh-confirm")
         self.assertEqual(manifest["panes"][1]["placement"], "popup")
+        self.assertEqual(manifest["panes"][1]["title"], "Restart AI Agent Fresh")
         self.assertEqual(manifest["actions"][0]["id"], "restart-codex-fresh")
+        self.assertEqual(manifest["actions"][0]["title"], "Restart AI Agent Fresh")
         self.assertEqual(manifest["actions"][0]["contexts"], ["pane"])
         self.assertEqual(manifest["events"], [{"on": "workspace.closed", "command": ["herdr-ai-memory-workspace-closed"]}])
 

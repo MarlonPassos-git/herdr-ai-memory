@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from herdr_ai_memory.errors import PluginError
+from herdr_ai_memory.agents import HARNESS_EXECUTABLES
 from herdr_ai_memory.models import ActiveRunIdentity, Workstream
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 from herdr_ai_memory.restart_fresh import confirm_restart_fresh
@@ -22,6 +23,9 @@ class RecordingHerdrClient:
     def process_info(self, pane_id):
         return {"pane_id": pane_id, "shell_pid": 100,
                 "foreground_process_group_id": 10, "foreground_processes": [{"pid": 11}]}
+
+    def list_panes(self, workspace_id):
+        return [{"pane_id": "p1", "workspace_id": workspace_id}]
 
 
 class RecoverableProcfs:
@@ -126,11 +130,58 @@ class RestartFreshFlowTests(unittest.TestCase):
             self.assertIn("--workspace eengs-6426 --workstream default --fresh codex",
                           RecordingHerdrClient.runs[0][1])
 
-    def flow_patches(self, root, workstream, terminator, procfs=None):
+    def test_supported_agents_restart_in_original_pane_when_focus_is_elsewhere(self):
+        for agent in HARNESS_EXECUTABLES:
+            with self.subTest(agent=agent), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                config_dir, workstream = self.fixtures(root)
+                registry = LaunchRegistry(config_dir / "launches.json")
+                registry.remove(root, "feature")
+                registry.save(LaunchRecord("feature", agent, "w1", "agent-pane", str(root)))
+                identity = ActiveRunIdentity(
+                    workstream.active_run.run_id, workstream.active_run.workstream_id,
+                    agent, workstream.active_run.lease_owner, root, "repo", "tree",
+                )
+                workstream = Workstream("feature", agent, 1, True, identity)
+                terminator = Mock()
+                patches = self.flow_patches(root, workstream, terminator, target_pane="agent-pane")
+                with patches[0], patches[1], patches[2], patches[3], patches[4]:
+                    status = confirm_restart_fresh(
+                        self.environment(str(config_dir), root), lambda _: "y",
+                    )
+                self.assertEqual(status, 0)
+                pane_id, command = RecordingHerdrClient.runs[-1]
+                self.assertEqual(pane_id, "agent-pane")
+                self.assertIn(f"--workstream feature --fresh {agent}", command)
+
+    def test_focus_outside_agent_pane_refuses_ambiguous_workspace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir, workstream = self.fixtures(root)
+            registry = LaunchRegistry(config_dir / "launches.json")
+            registry.remove(root, "feature")
+            registry.save(LaunchRecord("feature", "codex", "w1", "agent-pane", str(root)))
+            registry.save(LaunchRecord("other", "claude", "w1", "other-pane", str(root)))
+            terminator = Mock()
+            reporter = Mock()
+            answers = iter(("y", ""))
+            patches = self.flow_patches(root, workstream, terminator)
+            with patches[0], patches[1], patches[2], patches[3], patches[4]:
+                status = confirm_restart_fresh(
+                    self.environment(str(config_dir), root), lambda _: next(answers), reporter,
+                )
+            self.assertEqual(status, 1)
+            terminator.terminate.assert_not_called()
+            self.assertEqual(RecordingHerdrClient.runs, [])
+            self.assertIn("expected exactly one run for checkout", reporter.call_args.args[0])
+
+    def flow_patches(self, root, workstream, terminator, procfs=None, target_pane="p1"):
         active_runs = [workstream] if workstream.active else []
         repository = Mock(return_value=Mock(active_for_checkout=Mock(return_value=active_runs)))
         terminator.terminate.return_value = LaunchRecord(
-            workstream.name, "codex", "w1", "p1", str(root), workstream.workspace_name)
+            workstream.name, workstream.latest_agent or "codex", "w1", target_pane,
+            str(root), workstream.workspace_name,
+        )
         return (
             patch("herdr_ai_memory.restart_fresh.WorkstreamRepository", repository),
             patch("herdr_ai_memory.restart_fresh.RunTerminator", return_value=terminator),

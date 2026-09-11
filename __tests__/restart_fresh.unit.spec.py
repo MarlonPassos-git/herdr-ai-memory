@@ -46,3 +46,9 @@ class RestartFreshActionTests(unittest.TestCase):
                     "herdr_ai_memory.restart_fresh._restart_confirmed_run") as restart:
                 self.assertEqual(confirm_restart_fresh({}, lambda _: answer), 0)
                 restart.assert_called_once()
+
+    def test_confirmation_names_generic_ai_agent(self):
+        prompts = []
+        with patch("herdr_ai_memory.restart_fresh._restart_confirmed_run"):
+            self.assertEqual(confirm_restart_fresh({}, lambda prompt: prompts.append(prompt) or "n"), 0)
+        self.assertEqual(prompts, ["Restart AI Agent Fresh? [y/N] "])
