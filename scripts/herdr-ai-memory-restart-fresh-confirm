@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Confirm and execute Restart Codex Fresh in the source pane."""
+"""Confirm and execute Restart AI Agent Fresh in its managed pane."""
 
 from pathlib import Path
 import sys

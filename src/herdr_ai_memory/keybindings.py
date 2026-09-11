@@ -13,7 +13,7 @@ RESTART_FRESH_BINDING = """# BEGIN herdr-ai-memory: restart-fresh-action
 key = "prefix+f"
 type = "plugin_action"
 command = "marlonpassos.herdr-ai-memory.restart-codex-fresh"
-description = "Restart Codex Fresh"
+description = "Restart AI Agent Fresh"
 # END herdr-ai-memory: restart-fresh-action
 """
 
@@ -61,7 +61,7 @@ def _require_available_shortcut(content: str) -> None:
         raise PluginError(f"Herdr config content: expected valid TOML: {error}") from error
     commands = values.get("keys", {}).get("command", [])
     if any(_uses_restart_shortcut(item.get("key")) for item in commands if isinstance(item, dict)):
-        raise PluginError("manual keybinding 'prefix+f': expected shortcut available for Restart Codex Fresh")
+        raise PluginError("manual keybinding 'prefix+f': expected shortcut available for Restart AI Agent Fresh")
 
 
 def _uses_restart_shortcut(value: object) -> bool:

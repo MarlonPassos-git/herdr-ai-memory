@@ -15,7 +15,7 @@ command = ["herdr-ai-memory-picker"]
 
 [[panes]]
 id = "restart-fresh-confirm"
-title = "Restart Codex Fresh"
+title = "Restart AI Agent Fresh"
 placement = "popup"
 width = 48
 height = 5
@@ -23,8 +23,8 @@ command = ["herdr-ai-memory-restart-fresh-confirm"]
 
 [[actions]]
 id = "restart-codex-fresh"
-title = "Restart Codex Fresh"
-description = "Finalize the current AI Memory run and restart Codex Fresh in the same pane"
+title = "Restart AI Agent Fresh"
+description = "Finalize the managed AI Memory run and restart its agent Fresh in the original pane"
 contexts = ["pane"]
 command = ["herdr-ai-memory-restart-fresh-action"]
 

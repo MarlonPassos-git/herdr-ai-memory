@@ -1,4 +1,4 @@
-"""Restart one plugin-managed Codex run inside its current Herdr pane."""
+"""Restart one plugin-managed AI agent inside its current Herdr pane."""
 
 import json
 import os
@@ -35,13 +35,13 @@ def confirm_restart_fresh(environment: dict[str, str] | None = None,
                           reader=input, reporter=print) -> int:
     """Confirm and restart current run; example: ``confirm_restart_fresh(os.environ)``."""
     env = dict(os.environ) if environment is None else dict(environment)
-    if reader("Restart Codex Fresh? [y/N] ") not in {"y", "Y"}:
+    if reader("Restart AI Agent Fresh? [y/N] ") not in {"y", "Y"}:
         return 0
     try:
         _restart_confirmed_run(env, reporter)
         return 0
     except (PluginError, OSError) as error:
-        reporter(f"Restart Codex Fresh falhou: {error}")
+        reporter(f"Restart AI Agent Fresh falhou: {error}")
         reader("Pressione Enter para fechar…")
         return 1
 
@@ -91,7 +91,7 @@ def _restart_confirmed_run(environment: dict[str, str], reporter) -> None:
     if not config.restart_fresh_action_enabled:
         raise PluginError("restart_fresh_action.enabled false: expected true")
     registry = LaunchRegistry(config_path.parent / "launches.json")
-    record = _current_pane_record(registry, workspace_id, pane_id, checkout)
+    record = _workspace_record(registry, workspace_id, pane_id, checkout)
     repository = WorkstreamRepository(config.database_path)
     herdr = _herdr_executable(environment)
     record = _finalize_restart_target(record, repository.active_for_checkout(checkout),
@@ -111,12 +111,24 @@ def _confirmation_context(environment: dict[str, str]) -> tuple[str, str, str, P
     return workspace_id, tab_id, pane_id, Path(raw_cwd).resolve(strict=True)
 
 
-def _current_pane_record(registry: LaunchRegistry, workspace_id: str, pane_id: str,
-                         checkout: Path) -> LaunchRecord | None:
+def _workspace_record(registry: LaunchRegistry, workspace_id: str, pane_id: str,
+                      checkout: Path) -> LaunchRecord | None:
     records = [record for record in registry.for_workspace(workspace_id)
-               if record.pane_id == pane_id and Path(record.checkout_root) == checkout]
+               if Path(record.checkout_root) == checkout]
+    focused = [record for record in records if record.pane_id == pane_id]
+    if len(focused) == 1:
+        return focused[0]
+    if len(focused) > 1:
+        identities = [(record.workstream_name, record.agent) for record in focused]
+        raise PluginError(
+            f"focused pane managed launches {identities!r}: expected exactly one agent run",
+        )
     if len(records) > 1:
-        raise PluginError(f"current pane launches {len(records)}: expected at most one managed run")
+        identities = [(record.workstream_name, record.agent, record.pane_id) for record in records]
+        raise PluginError(
+            f"workspace managed launches {identities!r}: expected exactly one run for checkout "
+            "when focused outside an agent pane",
+        )
     return records[0] if records else None
 
 
@@ -131,7 +143,8 @@ def _finalize_restart_target(record: LaunchRecord | None, active_runs: list[Work
     candidates = _record_candidates(record, active_runs)
     client, procfs = HerdrClient(herdr), ProcfsInspector()
     workstream = (_recorded_workstream(record, candidates) if record is not None
-                  else _active_pane_workstream(candidates, pane_id, checkout, client, procfs))
+                  else _active_workspace_workstream(candidates, workspace_id, checkout,
+                                                    client, procfs))
     terminator = _run_terminator(client, procfs, database_path, registry, reporter)
     recovered = terminator.terminate(workstream, checkout, workspace_id)
     if recovered is None:
@@ -154,14 +167,24 @@ def _record_candidates(record: LaunchRecord | None,
         record.ai_memory_workspace is None or run.workspace_name == record.ai_memory_workspace)]
 
 
-def _active_pane_workstream(candidates: list[Workstream], pane_id: str, checkout: Path,
-                            herdr: HerdrClient, procfs: ProcfsInspector) -> Workstream:
-    info = herdr.process_info(pane_id)
-    matches = [run for run in candidates if _run_owns_pane(run, checkout, info, procfs)]
+def _active_workspace_workstream(candidates: list[Workstream], workspace_id: str,
+                                 checkout: Path, herdr: HerdrClient,
+                                 procfs: ProcfsInspector) -> Workstream:
+    matches: list[tuple[Workstream, str]] = []
+    for pane in herdr.list_panes(workspace_id):
+        pane_id = pane.get("pane_id")
+        if not isinstance(pane_id, str) or not pane_id:
+            raise PluginError(f"pane id {pane_id!r}: expected non-empty string")
+        info = herdr.process_info(pane_id)
+        matches.extend((run, pane_id) for run in candidates
+                       if _run_owns_pane(run, checkout, info, procfs))
     if len(matches) != 1:
-        names = [(run.workspace_name, run.name) for run in matches]
-        raise PluginError(f"pane managed runs {names!r}: expected exactly one certified run")
-    return matches[0]
+        identities = [(run.workspace_name, run.name, run.latest_agent, pane_id)
+                      for run, pane_id in matches]
+        raise PluginError(
+            f"workspace managed runs {identities!r}: expected exactly one certified agent run",
+        )
+    return matches[0][0]
 
 
 def _run_owns_pane(workstream: Workstream, checkout: Path, info: dict,
@@ -186,9 +209,7 @@ def _run_terminator(client: HerdrClient, procfs: ProcfsInspector,
 
 
 def _launch_fresh(record: LaunchRecord, registry: LaunchRegistry, herdr: str) -> None:
-    if record.agent != "codex":
-        raise PluginError(f"managed agent {record.agent!r}: expected 'codex'")
-    command = build_agent_command("resume", record.workstream_name, "codex", True,
+    command = build_agent_command("resume", record.workstream_name, record.agent, True,
                                   record.ai_memory_workspace, record.ai_memory_project)
     HerdrClient(herdr).run(record.pane_id, command)
     registry.save(record)

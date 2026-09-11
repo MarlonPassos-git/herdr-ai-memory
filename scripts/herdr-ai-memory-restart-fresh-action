@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Open native Herdr confirmation for Restart Codex Fresh."""
+"""Open native Herdr confirmation for Restart AI Agent Fresh."""
 
 from pathlib import Path
 import sys
