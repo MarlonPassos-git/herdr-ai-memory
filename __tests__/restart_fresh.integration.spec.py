@@ -89,7 +89,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             terminator.terminate.assert_called_once()
             self.assertIn("--new feature codex", RecordingHerdrClient.runs[0][1])
             self.assertNotIn("--workstream", RecordingHerdrClient.runs[0][1])
-            self.assertIn("recriando com --new", reporter.call_args.args[0])
+            self.assertIn("recreating with --new", reporter.call_args.args[0])
 
     def test_finalization_failure_never_relaunches(self):
         with tempfile.TemporaryDirectory() as directory:

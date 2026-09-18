@@ -32,30 +32,30 @@ class PaletteChoiceTests(unittest.TestCase):
         self.assertEqual([item[0] for item in enabled_commands(both)],
                          ["restart-fresh-confirm", "switch-agent-confirm"])
         only_switch = PluginConfig(Path("/memory.sqlite"), restart_fresh_action_enabled=False)
-        self.assertEqual(enabled_commands(only_switch), (("switch-agent-confirm", "Trocar agente"),))
+        self.assertEqual(enabled_commands(only_switch), (("switch-agent-confirm", "Switch agent"),))
         none = PluginConfig(Path("/memory.sqlite"), restart_fresh_action_enabled=False,
                             switch_agent_action_enabled=False)
         self.assertEqual(enabled_commands(none), ())
 
     def test_choose_returns_selected_entrypoint(self):
-        commands = (("restart-fresh-confirm", "Restart"), ("switch-agent-confirm", "Trocar agente"))
+        commands = (("restart-fresh-confirm", "Restart"), ("switch-agent-confirm", "Switch agent"))
         selected = choose_palette_command(
-            commands, QueueExecutor(["switch-agent-confirm\tTrocar agente\n"]),
+            commands, QueueExecutor(["switch-agent-confirm\tSwitch agent\n"]),
         )
         self.assertEqual(selected, "switch-agent-confirm")
 
     def test_choose_cancel_returns_none(self):
-        commands = (("switch-agent-confirm", "Trocar agente"),)
+        commands = (("switch-agent-confirm", "Switch agent"),)
         self.assertIsNone(choose_palette_command(commands, QueueExecutor([(130, "")])))
 
     def test_choose_rejects_unknown_selection(self):
-        commands = (("switch-agent-confirm", "Trocar agente"),)
+        commands = (("switch-agent-confirm", "Switch agent"),)
         with self.assertRaisesRegex(Exception, "expected one of"):
             choose_palette_command(commands, QueueExecutor(["unknown\tNope\n"]))
 
     def test_fzf_contract_has_prompt_and_cancel(self):
         arguments = " ".join(palette_fzf_arguments())
-        self.assertIn("--prompt=Comandos> ", arguments)
+        self.assertIn("--prompt=Commands> ", arguments)
         self.assertIn("q:abort", arguments)
         self.assertIn("start:pos(1)", arguments)
 

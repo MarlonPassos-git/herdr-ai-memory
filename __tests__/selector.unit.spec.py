@@ -27,14 +27,14 @@ class QueueExecutor:
 
 class SelectorTests(unittest.TestCase):
     def test_name_validation_rejects_shape_and_duplicate(self):
-        self.assertIn("esperado", validate_new_name("Bad name", lambda _: False))
-        self.assertIn("duplicado", validate_new_name("feature", lambda _: True))
+        self.assertIn("expected", validate_new_name("Bad name", lambda _: False))
+        self.assertIn("duplicate", validate_new_name("feature", lambda _: True))
         self.assertIsNone(validate_new_name("feature-1", lambda _: False))
 
     def test_rows_dim_active_and_show_empty_notice(self):
         active = Workstream("feature", "codex", 1_000_000, True)
-        self.assertIn("[em uso]", render_rows([active])[1])
-        self.assertIn("Nenhum workstream", render_rows([])[1])
+        self.assertIn("[in use]", render_rows([active])[1])
+        self.assertIn("No workstream", render_rows([])[1])
 
     def test_linked_workstream_selection_preserves_checkout_destination(self):
         checkout = Path("/repo-worktrees/aaa")
@@ -50,7 +50,7 @@ class SelectorTests(unittest.TestCase):
         resume = WorkstreamSelector(QueueExecutor(["enter\nfeature\tFeature\n"])).choose([row], lambda _: False)
         cancel = WorkstreamSelector(QueueExecutor(["q\nfeature\tFeature\n"])).choose([row], lambda _: False)
         names = iter(["Bad name", "new-one"])
-        create = WorkstreamSelector(QueueExecutor(["n\n__new__\t+ Novo\n"]), lambda _: next(names)).choose([], lambda _: False)
+        create = WorkstreamSelector(QueueExecutor(["n\n__new__\t+ New\n"]), lambda _: next(names)).choose([], lambda _: False)
         self.assertEqual((resume.action, resume.workstream_name, resume.fresh),
                          ("resume", "feature", True))
         self.assertEqual(cancel.action, "cancel")
@@ -84,21 +84,21 @@ class SelectorTests(unittest.TestCase):
         self.assertIn("start:pos(2)", " ".join(executor.calls[-1][0][0]))
 
     def test_fresh_toggle_is_ignored_for_new_workstream(self):
-        executor = QueueExecutor(["f\n__new__\t+ Novo\n", "n\n__new__\t+ Novo\n"])
+        executor = QueueExecutor(["f\n__new__\t+ New\n", "n\n__new__\t+ New\n"])
         selected = WorkstreamSelector(executor, lambda _: "new-one").choose([], lambda _: False)
         self.assertEqual((selected.action, selected.workstream_name, selected.fresh),
                          ("new", "new-one", False))
 
     def test_worktree_toggle_uses_workstream_name_as_default_branch(self):
         answers = iter(["new-one", ""])
-        executor = QueueExecutor(["w\n__new__\t+ Novo\n", "n\n__new__\t+ Novo\n"])
+        executor = QueueExecutor(["w\n__new__\t+ New\n", "n\n__new__\t+ New\n"])
         selected = WorkstreamSelector(executor, lambda _: next(answers)).choose([], lambda _: False)
         self.assertEqual((selected.workstream_name, selected.worktree_branch),
                          ("new-one", "new-one"))
 
     def test_worktree_name_may_match_workstream_from_source_checkout(self):
         answers = iter(["feature", ""])
-        executor = QueueExecutor(["w\n__new__\t+ Novo\n", "n\n__new__\t+ Novo\n"])
+        executor = QueueExecutor(["w\n__new__\t+ New\n", "n\n__new__\t+ New\n"])
         selected = WorkstreamSelector(executor, lambda _: next(answers)).choose(
             [], lambda name: name == "feature",
         )
@@ -107,14 +107,14 @@ class SelectorTests(unittest.TestCase):
 
     def test_worktree_branch_can_be_edited_and_retries_invalid_value(self):
         answers = iter(["new-one", "bad branch", "fix/new-one"])
-        errors = lambda branch: "branch inválida" if " " in branch else None
-        executor = QueueExecutor(["w\n__new__\t+ Novo\n", "n\n__new__\t+ Novo\n"])
+        errors = lambda branch: "invalid branch" if " " in branch else None
+        executor = QueueExecutor(["w\n__new__\t+ New\n", "n\n__new__\t+ New\n"])
         with patch("builtins.print") as printer:
             selected = WorkstreamSelector(
                 executor, lambda _: next(answers), branch_validator=errors,
             ).choose([], lambda _: False)
         self.assertEqual(selected.worktree_branch, "fix/new-one")
-        printer.assert_called_once_with("branch inválida")
+        printer.assert_called_once_with("invalid branch")
 
     def test_worktree_mode_does_not_move_existing_workstream(self):
         row = Workstream("feature", "codex", 1_000_000, False)
@@ -128,7 +128,7 @@ class SelectorTests(unittest.TestCase):
     def test_active_and_empty_rows_cannot_be_opened(self):
         active = Workstream("busy", "codex", 1_000_000, True)
         executor = QueueExecutor(["f\nbusy\tBusy\n", "enter\nbusy\tBusy\n",
-                                  "enter\n__empty__\tEmpty\n", "enter\n__new__\t+ Novo\n"])
+                                  "enter\n__empty__\tEmpty\n", "enter\n__new__\t+ New\n"])
         selected = WorkstreamSelector(executor, lambda _: "fresh").choose([active], lambda _: False)
         self.assertEqual(selected.action, "new")
 
@@ -142,7 +142,7 @@ class SelectorTests(unittest.TestCase):
         selected = selector.choose([active], lambda _: False)
         self.assertEqual((selected.action, selected.workstream_name, selected.fresh),
                          ("restart_fresh", "busy", True))
-        self.assertIn("sincronizar", prompts[0])
+        self.assertIn("sync", prompts[0])
 
     def test_active_fresh_can_switch_to_another_agent(self):
         active = Workstream("busy", "codex", 1_000_000, True)
@@ -185,13 +185,13 @@ class SelectorTests(unittest.TestCase):
         self.assertIn("enable-search", arguments)
         self.assertIn("disable-search", arguments)
         self.assertIn("--expect=enter,l,f,w,x,a,n,h,q", arguments)
-        self.assertIn("Agente: Codex", arguments)
+        self.assertIn("Agent: Codex", arguments)
         self.assertIn("unbind(j,k,l,f,w,x,a,h,q,n,/)", arguments)
-        self.assertIn("x encerra", arguments)
-        self.assertNotIn("e encerra+fecha", arguments)
+        self.assertIn("x terminates", arguments)
+        self.assertNotIn("terminates+closes", arguments)
         self.assertIn("Fresh: OFF", arguments)
         self.assertIn("Fresh: ON", " ".join(fzf_arguments()))
         self.assertIn("Worktree: ON", " ".join(fzf_arguments(worktree=True)))
         self.assertIn("start:pos(2)", " ".join(fzf_arguments(True, 2)))
-        self.assertIn("--prompt=Agente>", " ".join(agent_fzf_arguments(2)))
+        self.assertIn("--prompt=Agent>", " ".join(agent_fzf_arguments(2)))
         self.assertIn("start:pos(2)", " ".join(agent_fzf_arguments(2)))

@@ -105,7 +105,7 @@ class ResumeInPaneTests(unittest.TestCase):
              patch("herdr_ai_memory.pane_actions.HerdrClient", self.fake_client()):
             resume_in_pane(record(), "codex", True, Mock(), "herdr", reporter)
         self.assertIn("--new feature codex", self.runs[0][1])
-        self.assertIn("recriando com --new", reporter.call_args.args[0])
+        self.assertIn("recreating with --new", reporter.call_args.args[0])
 
     def test_unverifiable_listing_keeps_recorded_launch(self):
         reporter = Mock()
@@ -114,4 +114,4 @@ class ResumeInPaneTests(unittest.TestCase):
              patch("herdr_ai_memory.pane_actions.HerdrClient", self.fake_client()):
             resume_in_pane(record(), "codex", True, Mock(), "herdr", reporter)
         self.assertIn("--workstream feature --fresh codex", self.runs[0][1])
-        self.assertIn("relançando com --workstream", reporter.call_args.args[0])
+        self.assertIn("relaunching with --workstream", reporter.call_args.args[0])

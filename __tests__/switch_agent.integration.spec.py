@@ -148,7 +148,7 @@ class SwitchAgentFlowTests(unittest.TestCase):
                 )
             self.assertEqual(status, 1)
             self.assertEqual(RecordingHerdrClient.runs, [])
-            self.assertIn("Troca de agente falhou", reporter.call_args.args[0])
+            self.assertIn("Switch agent failed", reporter.call_args.args[0])
 
     def test_no_record_or_active_run_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:

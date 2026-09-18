@@ -134,5 +134,5 @@ def scenario_actions_disabled(sandbox: Sandbox) -> None:
         timeout=60,
     )
     require(result.returncode == 0, f"palette exit {result.returncode}: {result.stderr.strip()}")
-    require("Nenhum comando" in result.stdout, f"expected empty palette, got {result.stdout!r}")
+    require("No pane command" in result.stdout, f"expected empty palette, got {result.stdout!r}")
     print("actions-disabled: actions failed closed and the palette listed no commands")

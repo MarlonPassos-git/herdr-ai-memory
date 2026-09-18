@@ -32,7 +32,7 @@ class PaletteFlowTests(unittest.TestCase):
             self.assertEqual(status, 0)
             chooser.assert_not_called()
             switch.assert_not_called()
-            self.assertIn("Nenhum comando", reporter.call_args.args[0])
+            self.assertIn("No pane command", reporter.call_args.args[0])
 
     def test_switch_choice_runs_handler_in_process(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -86,4 +86,4 @@ class PaletteFlowTests(unittest.TestCase):
                 self.environment(config, directory), lambda commands: "unknown", Mock(), reporter, Mock(),
             )
             self.assertEqual(status, 1)
-            self.assertIn("Paleta de comandos falhou", reporter.call_args.args[0])
+            self.assertIn("Command palette failed", reporter.call_args.args[0])

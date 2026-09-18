@@ -28,19 +28,19 @@ class QueueExecutor:
 class SwitchAgentChoiceTests(unittest.TestCase):
     def test_render_marks_current_agent(self):
         rows = render_switch_agent_rows(("codex", "claude"), "codex")
-        self.assertIn("(atual)", rows[0])
-        self.assertNotIn("(atual)", rows[1])
+        self.assertIn("(current)", rows[0])
+        self.assertNotIn("(current)", rows[1])
 
     def test_fzf_contract_expects_fresh_toggle(self):
         arguments = " ".join(switch_agent_fzf_arguments())
         self.assertIn("--expect=enter,f", arguments)
         self.assertIn("Fresh: OFF", arguments)
         self.assertIn("start:pos(1)", arguments)
-        self.assertIn("--prompt=Trocar agente> ", " ".join(switch_agent_fzf_arguments()))
+        self.assertIn("--prompt=Switch agent> ", " ".join(switch_agent_fzf_arguments()))
 
     def test_choose_switches_fresh_on_with_f_key(self):
         executor = QueueExecutor([
-            "f\ncodex\tCodex (atual)\n", "enter\nclaude\tClaude Code\n",
+            "f\ncodex\tCodex (current)\n", "enter\nclaude\tClaude Code\n",
         ])
         self.assertEqual(choose_switch_agent(("codex", "claude"), "codex", executor),
                          ("claude", True))
