@@ -184,9 +184,9 @@ class RestartFreshFlowTests(unittest.TestCase):
         )
         return (
             patch("herdr_ai_memory.restart_fresh.WorkstreamRepository", repository),
-            patch("herdr_ai_memory.restart_fresh.RunTerminator", return_value=terminator),
-            patch("herdr_ai_memory.restart_fresh.HerdrClient", RecordingHerdrClient),
-            patch("herdr_ai_memory.restart_fresh.ProcfsInspector",
+            patch("herdr_ai_memory.pane_actions.RunTerminator", return_value=terminator),
+            patch("herdr_ai_memory.pane_actions.HerdrClient", RecordingHerdrClient),
+            patch("herdr_ai_memory.pane_actions.ProcfsInspector",
                   return_value=procfs or RecoverableProcfs(root)),
-            patch("herdr_ai_memory.restart_fresh.AiMemoryRunClient"),
+            patch("herdr_ai_memory.pane_actions.AiMemoryRunClient"),
         )

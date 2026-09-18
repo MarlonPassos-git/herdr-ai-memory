@@ -20,7 +20,7 @@ class RestartFreshActionTests(unittest.TestCase):
     def test_action_opens_confirmation_with_source_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             Path(directory, "config.toml").write_text('database_path = "/memory.sqlite"\n')
-            with patch("herdr_ai_memory.restart_fresh.subprocess.run") as run:
+            with patch("herdr_ai_memory.pane_actions.subprocess.run") as run:
                 run.return_value.returncode = 0
                 self.assertEqual(open_restart_confirmation(self.action_environment(directory)), 0)
             command = run.call_args.args[0]
@@ -31,7 +31,7 @@ class RestartFreshActionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             config = 'database_path = "/memory.sqlite"\n[restart_fresh_action]\nenabled = false\n'
             Path(directory, "config.toml").write_text(config)
-            with patch("herdr_ai_memory.restart_fresh.subprocess.run") as run:
+            with patch("herdr_ai_memory.pane_actions.subprocess.run") as run:
                 self.assertEqual(open_restart_confirmation(self.action_environment(directory)), 1)
                 run.assert_not_called()
 
