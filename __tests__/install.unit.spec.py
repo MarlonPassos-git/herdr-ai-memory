@@ -33,6 +33,8 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual((destination / "herdr-ai-memory-picker").resolve(), installer.ROOT / "scripts/herdr-ai-memory-picker")
             self.assertEqual((destination / "herdr-ai-memory-close-workspace").resolve(),
                              installer.ROOT / "scripts/herdr-ai-memory-close-workspace")
+            self.assertEqual((destination / "herdr-ai-memory-restore").resolve(),
+                             installer.ROOT / "scripts/herdr-ai-memory-restore")
             self.assertEqual((destination / "herdr-ai-memory-restart-fresh-action").resolve(),
                              installer.ROOT / "scripts/herdr-ai-memory-restart-fresh-action")
             self.assertEqual((destination / "herdr-ai-memory-restart-fresh-confirm").resolve(),

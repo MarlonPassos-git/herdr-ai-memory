@@ -134,6 +134,20 @@ class CommandTests(unittest.TestCase):
         self.assertEqual((panes, executor.commands[0]),
                          ([{"pane_id": "w2:p2"}], ["herdr", "pane", "list"]))
 
+    def test_neighbor_returns_adjacent_pane_from_official_response(self):
+        response = subprocess.CompletedProcess(
+            [], 0, '{"result":{"neighbor":{"pane_id":"w1:p1"}}}', "",
+        )
+        executor = JsonExecutor([response])
+
+        pane_id = HerdrClient("herdr", executor).neighbor("w1:p3", "left")
+
+        self.assertEqual(pane_id, "w1:p1")
+        self.assertEqual(
+            executor.commands[0],
+            ["herdr", "pane", "neighbor", "--pane", "w1:p3", "--direction", "left"],
+        )
+
     def test_herdr_client_reports_failed_and_malformed_commands(self):
         failed = subprocess.CompletedProcess([], 1, "", "bad")
         malformed = subprocess.CompletedProcess([], 0, "not json", "")

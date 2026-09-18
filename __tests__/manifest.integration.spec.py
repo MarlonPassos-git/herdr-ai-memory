@@ -13,6 +13,9 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(manifest["version"], __version__)
         self.assertEqual(manifest["min_herdr_version"], "0.8.0")
         self.assertEqual(manifest["platforms"], ["linux"])
+        self.assertEqual(
+            manifest["startup"], [{"command": ["scripts/herdr-ai-memory-restore"]}],
+        )
         self.assertEqual(manifest["panes"][0]["placement"], "popup")
         self.assertEqual(manifest["panes"][0]["command"], ["herdr-ai-memory-picker"])
         self.assertEqual((manifest["panes"][0]["width"], manifest["panes"][0]["height"]), ("80%", "70%"))
@@ -41,6 +44,7 @@ class ManifestTests(unittest.TestCase):
         for relative in ("bin/herdr-ai-memory", "scripts/herdr-ai-memory-picker",
                          "scripts/herdr-ai-memory-close-workspace",
                          "scripts/herdr-ai-memory-workspace-closed",
+                         "scripts/herdr-ai-memory-restore",
                          "scripts/herdr-ai-memory-restart-fresh-action",
                          "scripts/herdr-ai-memory-restart-fresh-confirm",
                          "scripts/herdr-ai-memory-switch-agent-action",
