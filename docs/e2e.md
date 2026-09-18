@@ -1,77 +1,78 @@
-# Testes end-to-end
+# End-to-end tests
 
-Suíte opt-in que exercita **Herdr e AI Memory reais** em sandbox isolado, sem
-substituir os testes atuais. Implementada em `scripts/run_e2e.py` com imagem
-Docker própria.
+Opt-in suite that exercises **real Herdr and AI Memory** in an isolated sandbox,
+without replacing the current tests. Implemented in `scripts/run_e2e.py` with its
+own Docker image.
 
-Status: 17 cenários implementados e verdes em Docker e no host, cobrindo
-todos os entrypoints do manifesto: launcher, picker e seus menus, hooks,
-ações de pane, paleta, fechamento de workspace e instalador. Nada aqui roda no
+Status: 17 scenarios implemented and green in Docker and on the host, covering
+every manifest entrypoint: launcher, picker and its menus, hooks, pane actions,
+palette, workspace close, and installer. Nothing here runs in
 `python3 scripts/run_tests.py`.
 
-## Objetivo
+## Goal
 
-A suíte `unittest` cobre unidade e integração, mas usa fakes nos limites de
-subprocess. Isso deixa de fora os contratos que só existem com os binários
-reais:
+The `unittest` suite covers unit and integration, but uses fakes at the
+subprocess boundaries. That leaves out the contracts that only exist with the
+real binaries:
 
-- JSONs do CLI do Herdr (`pane split`, `worktree create`, `process-info` etc.);
-- socket, servidor headless e popup do Herdr;
-- PTYs, `/proc`, sinais e ancestrais de processo reais;
-- HTTP do AI Memory (`/workstream/runs/{id}`, `/cancel`);
-- SQLite de workstreams e tabela de runs ativa;
-- hooks `startup` e `workspace.closed` disparados pelo servidor.
+- Herdr CLI JSONs (`pane split`, `worktree create`, `process-info`, etc.);
+- Herdr socket, headless server, and popup;
+- PTYs, `/proc`, signals, and real process ancestors;
+- AI Memory HTTP (`/workstream/runs/{id}`, `/cancel`);
+- Workstream SQLite and the active runs table;
+- `startup` and `workspace.closed` hooks fired by the server.
 
-## Camadas
+## Layers
 
-| Camada | Como roda | O que valida |
+| Layer | How it runs | What it validates |
 |---|---|---|
-| Unidade | Módulos puros com fakes injetados | Regras de seleção, config, comandos, modelos |
-| Integração | Módulos reais com fakes de subprocess/DB (`*.integration.spec.py`) | Composição do app, lifecycle, database, paleta |
-| Integração de processo | `__tests__/processes.integration.spec.py` | Identidade em `/proc` e sinais em grupo real |
-| **E2E** | Herdr + AI Memory reais, harness/fzf falsos | Contratos de CLI/socket/HTTP/PTY/popup e ciclo de vida |
+| Unit | Pure modules with injected fakes | Selection rules, config, commands, models |
+| Integration | Real modules with subprocess/DB fakes (`*.integration.spec.py`) | App composition, lifecycle, database, palette |
+| Process integration | `__tests__/processes.integration.spec.py` | `/proc` identity and signals on a real group |
+| **E2E** | Real Herdr + AI Memory, fake harness/fzf | CLI/socket/HTTP/PTY/popup contracts and lifecycle |
 
-## Como rodar
+## How to run
 
-Requisitos: Linux e Docker. Sem Docker, use `--sandbox native` com `herdr` e
-`ai-memory` no `PATH` (as mesmas versões do host).
+Requirements: Linux and Docker. Without Docker, use `--sandbox native` with
+`herdr` and `ai-memory` on `PATH` (the same host versions).
 
 ```bash
-python3 scripts/run_e2e.py build     # constrói a imagem (uma vez)
-python3 scripts/run_e2e.py list      # todos os cenários e o que cada um faz
+python3 scripts/run_e2e.py build     # build the image (once)
+python3 scripts/run_e2e.py list      # all scenarios and what each one does
 python3 scripts/run_e2e.py doctor
-python3 scripts/run_e2e.py switch-agent   # e qualquer outro nome do list
+python3 scripts/run_e2e.py switch-agent   # and any other name from list
 ```
 
-Opções:
+Options:
 
-| Opção | Efeito |
+| Option | Effect |
 |---|---|
-| `--sandbox docker\|native` | Onde o cenário roda (default `docker`) |
-| `--keep` | Preserva o sandbox (native) e logs para inspeção |
-| `--timeout S` | Limite do cenário no host (default 300s) |
-| `--image TAG` | Imagem do sandbox (default `herdr-ai-memory-e2e:local`) |
-| `--herdr-version V` | Versão do Herdr no build (default em `e2e/config.py`) |
-| `--ai-memory-version V` | Versão do AI Memory no build (default em `e2e/config.py`) |
+| `--sandbox docker\|native` | Where the scenario runs (default `docker`) |
+| `--keep` | Preserves the sandbox (native) and logs for inspection |
+| `--timeout S` | Host scenario limit (default 300s) |
+| `--image TAG` | Sandbox image (default `herdr-ai-memory-e2e:local`) |
+| `--herdr-version V` | Herdr version in the build (default in `e2e/config.py`) |
+| `--ai-memory-version V` | AI Memory version in the build (default in `e2e/config.py`) |
 
-O runner é Python stdlib (`argparse` + `subprocess`) e funciona como um
-orquestrador de dois papéis: o processo no host constrói/localiza a imagem e
-roda o container; dentro dele, o mesmo script roda como `--worker`, cria o
-sandbox temporário, executa o cenário e limpa tudo. No modo `native`, o papel
-de worker roda direto no host.
+The runner is Python stdlib (`argparse` + `subprocess`) and works as an
+orchestrator with two roles: the host process builds/locates the image and runs
+the container; inside it, the same script runs as `--worker`, creates the
+temporary sandbox, executes the scenario, and cleans everything. In `native`
+mode, the worker role runs directly on the host.
 
-## Organização
+## Organization
 
-`scripts/run_e2e.py` é um wrapper fino; a implementação vive no pacote `e2e/`:
+`scripts/run_e2e.py` is a thin wrapper; the implementation lives in the `e2e/`
+package:
 
 ```text
 e2e/
-├── cli.py            # argparse, build da imagem, dispatch docker/native, worker
-├── config.py         # ROOT, PLUGIN_ID e versões pinadas
-├── fakes.py          # harness e fzf determinísticos
-├── registry.py       # decorator @scenario
-├── sandbox.py        # Sandbox isolado (HOME/XDG, servidores, waits, popup)
-├── support.py        # fixtures e asserções dos cenários de launch
+├── cli.py            # argparse, image build, docker/native dispatch, worker
+├── config.py         # ROOT, PLUGIN_ID, and pinned versions
+├── fakes.py          # deterministic harness and fzf
+├── registry.py       # @scenario decorator
+├── sandbox.py        # isolated Sandbox (HOME/XDG, servers, waits, popup)
+├── support.py        # fixtures and assertions for the launch scenarios
 └── scenarios/
     ├── doctor.py
     ├── launch.py     # launch-smoke, popup-smoke
@@ -82,51 +83,51 @@ e2e/
     └── installer.py  # install-local
 ```
 
-Responsabilidades separadas: o sandbox e os fakes não conhecem cenários; os
-cenários são funções que recebem um `Sandbox` e não conhecem argparse nem
-Docker; o CLI não conhece detalhes de Herdr/AI Memory. Um módulo novo de
-cenário importa `e2e.registry`/`e2e.support` e é registrado ao ser importado
-por `e2e/scenarios/__init__.py`.
+Separated responsibilities: the sandbox and the fakes do not know about
+scenarios; scenarios are functions that receive a `Sandbox` and do not know
+argparse or Docker; the CLI does not know Herdr/AI Memory details. A new
+scenario module imports `e2e.registry`/`e2e.support` and is registered when
+imported by `e2e/scenarios/__init__.py`.
 
-## Arquitetura do sandbox
+## Sandbox architecture
 
-Componentes reais: Herdr (`herdr server` headless), AI Memory (`ai-memory init`
-+ `serve` HTTP) e Git (repo temporário com commit).
+Real components: Herdr (`herdr server` headless), AI Memory (`ai-memory init`
++ HTTP `serve`), and Git (temporary repo with a commit).
 
-Isolamento:
+Isolation:
 
-| Recurso | Mecanismo |
+| Resource | Mechanism |
 |---|---|
-| Sessão Herdr | `HERDR_SESSION=e2e-<id>` (socket próprio em `$HOME/.config/herdr/sessions/<id>`) |
-| Config/estado Herdr | `HOME` e `XDG_*` em diretório temporário |
-| Registro do plugin | `herdr plugin link /plugin` no HOME temporário |
-| AI Memory | `AI_MEMORY_DATA_DIR` derivado do HOME temporário |
-| Porta HTTP | Porta livre efêmera com `AI_MEMORY_BIND` + `AI_MEMORY_SERVER_URL` |
-| Repositório | `git init` no sandbox; plugin resolve escopo pelo checkout |
+| Herdr session | `HERDR_SESSION=e2e-<id>` (own socket in `$HOME/.config/herdr/sessions/<id>`) |
+| Herdr config/state | `HOME` and `XDG_*` in a temporary directory |
+| Plugin registry | `herdr plugin link /plugin` in the temporary HOME |
+| AI Memory | `AI_MEMORY_DATA_DIR` derived from the temporary HOME |
+| HTTP port | Ephemeral free port with `AI_MEMORY_BIND` + `AI_MEMORY_SERVER_URL` |
+| Repository | `git init` in the sandbox; the plugin resolves the scope from the checkout |
 
-**Nunca use a porta default (`49374`) no modo native.** O CLI do AI Memory
-resolve o servidor por `AI_MEMORY_SERVER_URL`; sem ela, o processo fala com o
-servidor real da máquina e pode escrever no banco real. Foi exatamente o que
-aconteceu durante o desenvolvimento desta suíte: um `ai-memory run` de teste
-criou um projeto/workstream no banco real e a limpeza foi feita com
-`ai-memory purge-project`. O sandbox sempre define a porta antes de iniciar
-qualquer comando.
+**Never use the default port (`49374`) in native mode.** The AI Memory CLI
+resolves the server through `AI_MEMORY_SERVER_URL`; without it, the process talks
+to the machine's real server and can write to the real database. That is exactly
+what happened during the development of this suite: a test `ai-memory run`
+created a project/workstream in the real database, and cleanup was done with
+`ai-memory purge-project`. The sandbox always sets the port before starting any
+command.
 
-## Imagem Docker
+## Docker image
 
 `docker/e2e/Dockerfile`:
 
 - base `python:3.13-slim` (Debian trixie, glibc 2.41);
 - `git`, `fzf`, `neovim`, `procps`, `curl`, `ca-certificates`;
-- Herdr e AI Memory baixados de releases oficiais com **versão pinada** em
-  `e2e/config.py` e nos args do `Dockerfile`, com checksum SHA-256 verificado
-  para o AI Memory;
-- o plugin é montado read-only em `/plugin` pelo runner, então a imagem é
-  reutilizada sem rebuild a cada mudança.
+- Herdr and AI Memory downloaded from official releases with a **pinned
+  version** in `e2e/config.py` and in the `Dockerfile` args, with a verified
+  SHA-256 checksum for AI Memory;
+- the plugin is mounted read-only at `/plugin` by the runner, so the image is
+  reused without a rebuild on every change.
 
-Não monte binários do host na imagem: além de não ser reproduzível, o Herdr
-exige glibc >= 2.39 (`GLIBC_2.39 not found` em Debian bookworm). A base trixie
-resolve. Para testar versões novas antes de mudar os defaults:
+Do not mount host binaries into the image: besides not being reproducible, Herdr
+requires glibc >= 2.39 (`GLIBC_2.39 not found` on Debian bookworm). The trixie
+base solves it. To test new versions before changing the defaults:
 
 ```bash
 python3 scripts/run_e2e.py build --herdr-version 0.9.1 --ai-memory-version 2.3.1 \
@@ -134,115 +135,117 @@ python3 scripts/run_e2e.py build --herdr-version 0.9.1 --ai-memory-version 2.3.1
 python3 scripts/run_e2e.py doctor --image herdr-ai-memory-e2e:0.9.1
 ```
 
-Os pinos de Herdr e AI Memory são atualizados pelo Renovate (`renovate.json`);
-rode os cenários com a nova imagem antes de mesclar o PR.
+The Herdr and AI Memory pins are updated by Renovate (`renovate.json`); run the
+scenarios with the new image before merging the PR.
 
-## Cenários
+## Scenarios
 
-| Cenário | O que faz | Asserções |
+| Scenario | What it does | Assertions |
 |---|---|---|
-| `doctor` | Sobe AI Memory isolado e Herdr headless, cria workspace real e roda comando num pane | Versões, endpoint HTTP, `pane run` + `wait-output`, caminho do SQLite |
-| `launch-smoke` | Cria workstream de referência, roda o picker real (fzf fake) e aplica o layout | 3 panes (hdl), `launches.json` com workspace/checkout corretos, workstream listado, harness fake executado |
-| `popup-smoke` | Executa o launcher `bin/herdr-ai-memory` → `herdr plugin pane open` → popup real → picker | Mesmas asserções do `launch-smoke`, provando o caminho de produção do popup |
-| `terminate-smoke` | Encerra uma run ativa pelo picker (`x` + confirmação `y`) com harness fake que registra sinais | Processo do wrapper sumiu, run deixou de ser `active` no SQLite, registry limpo, `SIGINT` entregue ao harness |
-| `terminate-stale` | Mata o wrapper com `SIGKILL` (lease obsoleta) e encerra pelo picker | Lease obsoleta liberada via API oficial (`expired`), registry limpo, sem sinal a processo ausente |
-| `workspace-closed` | Fecha o workspace com uma run ativa e deixa o hook `workspace.closed` rodar | Workspace removido, hook registrado com sucesso em `plugin log list`, lease recuperada (`expired`), registry limpo |
-| `startup-restore` | Reinicia o servidor Herdr e verifica a reidratação pelo hook `startup` | 3 panes restaurados, hook `startup` com sucesso, lease antiga cancelada e harness reaplicado (novo `start` no log) |
-| `worktree` | Cria worktree Git real pelo picker (`w` + novo nome) e lança nela | Workspace novo com 3 panes, checkout em `git worktree list`, registry com o novo checkout, harness executado |
-| `switch-agent` | Invoca a Action `Trocar agente` e executa a confirmação direta (`y`) | Log da action `succeeded`, pane reaproveitado, argv do wrapper com `claude`, registry com o novo agente |
-| `restart-fresh` | Invoca a Action `Restart AI Agent Fresh` e executa a confirmação direta | Log da action `succeeded`, relaunch no mesmo pane com `--fresh` no argv |
-| `palette` | Invoca a Action da paleta e despacha `Restart AI Agent Fresh` pelo entrypoint da paleta | Log da action `succeeded`, comando habilitado executado (`--fresh` no argv) |
-| `close-workspace` | Executa `herdr-ai-memory-close-workspace` com o contexto da workspace ativa | Workspace fechado, run finalizada, registry limpo |
-| `picker-agent` | Abre o picker, usa `a` para escolher `claude` e retoma o workstream | argv do wrapper com `claude`, registry atualizado |
-| `picker-fresh` | Abre o picker, usa `f` para desligar Fresh e retoma | argv do wrapper sem `--fresh` |
-| `picker-new` | Abre o picker, usa `n` para criar `extra` no checkout atual | 3 panes, registry com `extra`, workstream listado pelo AI Memory |
-| `actions-disabled` | Configura as duas Actions como desabilitadas e invoca cada uma | Logs `failed` com o erro de configuração, paleta sem comandos habilitados |
-| `install-local` | Instala e desinstala o wiring local num HOME isolado | Entrypoints simbólicos, bindings `prefix+f/a/m` marcados no config do Herdr, plugin linkado/deslinkado |
+| `doctor` | Starts isolated AI Memory and headless Herdr, creates a real workspace, and runs a command in a pane | Versions, HTTP endpoint, `pane run` + `wait-output`, SQLite path |
+| `launch-smoke` | Creates a reference workstream, runs the real picker (fake fzf), and applies the layout | 3 panes (hdl), `launches.json` with the correct workspace/checkout, workstream listed, fake harness executed |
+| `popup-smoke` | Runs the `bin/herdr-ai-memory` launcher → `herdr plugin pane open` → real popup → picker | Same assertions as `launch-smoke`, proving the production popup path |
+| `terminate-smoke` | Terminates an active run through the picker (`x` + `y` confirmation) with a fake harness that records signals | Wrapper process is gone, run no longer `active` in SQLite, registry clean, `SIGINT` delivered to the harness |
+| `terminate-stale` | Kills the wrapper with `SIGKILL` (stale lease) and terminates through the picker | Stale lease released through the official API (`expired`), registry clean, no signal to a missing process |
+| `workspace-closed` | Closes the workspace with an active run and lets the `workspace.closed` hook run | Workspace removed, hook recorded successfully in `plugin log list`, lease recovered (`expired`), registry clean |
+| `startup-restore` | Restarts the Herdr server and verifies rehydration through the `startup` hook | 3 panes restored, `startup` hook successful, old lease canceled, harness reapplied (new `start` in the log) |
+| `worktree` | Creates a real Git worktree through the picker (`w` + new name) and launches on it | New workspace with 3 panes, checkout in `git worktree list`, registry with the new checkout, harness executed |
+| `switch-agent` | Invokes the `Switch agent` Action and runs the direct confirmation (`y`) | Action log `succeeded`, pane reused, wrapper argv with `claude`, registry with the new agent |
+| `restart-fresh` | Invokes the `Restart AI Agent Fresh` Action and runs the direct confirmation | Action log `succeeded`, relaunch in the same pane with `--fresh` in argv |
+| `palette` | Invokes the palette Action and dispatches `Restart AI Agent Fresh` through the palette entrypoint | Action log `succeeded`, enabled command executed (`--fresh` in argv) |
+| `close-workspace` | Runs `herdr-ai-memory-close-workspace` with the active workspace context | Workspace closed, run finalized, registry clean |
+| `picker-agent` | Opens the picker, uses `a` to choose `claude`, and resumes the workstream | Wrapper argv with `claude`, registry updated |
+| `picker-fresh` | Opens the picker, uses `f` to turn Fresh off, and resumes | Wrapper argv without `--fresh` |
+| `picker-new` | Opens the picker, uses `n` to create `extra` in the current checkout | 3 panes, registry with `extra`, workstream listed by AI Memory |
+| `actions-disabled` | Configures both Actions as disabled and invokes each one | Logs `failed` with the configuration error, palette without enabled commands |
+| `install-local` | Installs and uninstalls the local wiring in an isolated HOME | Symlink entrypoints, `prefix+f/a/m` bindings marked in the Herdr config, plugin linked/unlinked |
 
-O popup abre e executa o picker **mesmo sem cliente TUI anexado**: o
-`plugin pane open` retorna `ok` e o processo do entrypoint roda. Com um cliente
-TUI headless em PTY o comportamento é o mesmo (verificado em probe com
-`pty.openpty`), mas isso não é necessário para o cenário automatizado. O que
-não é assertado é a interface visual do popup, que não tem pane ID e não
-participa das APIs de pane.
+The popup opens and runs the picker **even without an attached TUI client**: the
+`plugin pane open` returns `ok` and the entrypoint process runs. With a headless
+TUI client on a PTY the behavior is the same (verified in a probe with
+`pty.openpty`), but that is not required for the automated scenario. What is not
+asserted is the popup's visual interface, which has no pane ID and does not
+participate in the pane APIs.
 
-Roadmap restante: cenário interativo com fzf/TUI real e execução em CI.
+Remaining roadmap: interactive scenario with real fzf/TUI and execution in CI.
 
-> O E2E já pagou por si: `startup-restore` revelou que o Herdr 0.8 reporta o
-> próprio shell em `foreground_processes`, e a checagem antiga de pane ocioso
-> (lista vazia) nunca disparava a reconciliação. O fix está em
-> `_is_idle_shell`, coberto por teste unitário e pelo cenário.
+> The E2E already paid for itself: `startup-restore` revealed that Herdr 0.8
+> reports its own shell in `foreground_processes`, and the old idle-pane check
+> (empty list) never triggered reconciliation. The fix is in `_is_idle_shell`,
+> covered by a unit test and by the scenario.
 
-## Asserções e observabilidade
+## Assertions and observability
 
-- JSON dos CLIs (`herdr ...`, `ai-memory ... --json`) em vez de parsear TUI.
-- `herdr pane list`, `pane run`, `pane wait-output` para estado real.
-- `launches.json` e o SQLite do sandbox para estado do plugin.
-- Espera com deadline (`Sandbox.wait_until`) em vez de `sleep` fixo.
-- Antes de encerrar/trocar uma run, os cenários esperam o `pane process-info`
-  reportar o filho foreground do wrapper: o Herdr atualiza essa lista com
-  atraso dentro do container, e o plugin certifica exatamente esse filho.
-- Em falha, o runner imprime o tail dos logs do sandbox (Herdr, AI Memory,
+- JSON from the CLIs (`herdr ...`, `ai-memory ... --json`) instead of parsing the
+  TUI.
+- `herdr pane list`, `pane run`, `pane wait-output` for real state.
+- `launches.json` and the sandbox SQLite for plugin state.
+- Deadline-based waits (`Sandbox.wait_until`) instead of a fixed `sleep`.
+- Before terminating/switching a run, the scenarios wait for `pane process-info`
+  to report the wrapper's foreground child: Herdr updates that list with a delay
+  inside the container, and the plugin certifies exactly that child.
+- On failure, the runner prints the tail of the sandbox logs (Herdr, AI Memory,
   harness).
 
 ## Fakes
 
-- **Harness** (`codex` e `claude` no PATH do sandbox): processo Python único
-  (sem `sleep`/filhos, porque o plugin certifica exatamente um filho foreground
-  com `AI_MEMORY_RUN_ID`/`AI_MEMORY_WORKSTREAM_ID`), registra eventos no log e
-  fica vivo até receber sinal. Modos: `stay` (padrão; sai com INT/TERM),
-  `stubborn` (ignora INT/TERM) e `exit` (sai na hora, usado para criar o
-  workstream de referência já finalizado).
-- **fzf**: lê stdin e escolhe a linha indicada por `E2E_FZF_PICK` (ou a
-  primeira linha real), respeitando `--expect`. Com `E2E_FZF_PICKS` e
-  `E2E_FZF_KEYS` (listas separadas por vírgula e avançadas a cada chamada via
-  `E2E_FZF_KEY_FILE`) um mesmo fluxo responde vários seletores — é assim que
-  `x`/`q`, `a`/agente, `f`/Fresh e `n`/novo são exercitados. O fzf real fica
-  instalado na imagem para um cenário interativo futuro, mas automação não
-  depende de TTY.
+- **Harness** (`codex` and `claude` on the sandbox PATH): a single Python process
+  (no `sleep`/children, because the plugin certifies exactly one foreground child
+  with `AI_MEMORY_RUN_ID`/`AI_MEMORY_WORKSTREAM_ID`), records events in the log,
+  and stays alive until it receives a signal. Modes: `stay` (default; exits on
+  INT/TERM), `stubborn` (ignores INT/TERM), and `exit` (exits immediately, used
+  to create the already-finalized reference workstream).
+- **fzf**: reads stdin and chooses the line indicated by `E2E_FZF_PICK` (or the
+  first real line), respecting `--expect`. With `E2E_FZF_PICKS` and
+  `E2E_FZF_KEYS` (comma-separated lists advanced on every call through
+  `E2E_FZF_KEY_FILE`), a single flow answers several pickers — this is how
+  `x`/`q`, `a`/agent, `f`/Fresh, and `n`/new are exercised. The real fzf stays
+  installed in the image for a future interactive scenario, but automation does
+  not depend on a TTY.
 
-Herdr, git, PTYs, `/proc`, SQLite e o HTTP do AI Memory permanecem reais.
+Herdr, git, PTYs, `/proc`, SQLite, and AI Memory HTTP remain real.
 
-## Concorrência
+## Concurrency
 
-Cenários em paralelo exigem sessões Herdr, portas, data dirs e `HOME`s
-distintos: o socket da sessão e a porta HTTP são recursos exclusivos, e dois
-workers compartilhando qualquer um dos dois interferem entre si (inclusive no
-registry `launches.json`, que é por config dir). O runner executa um cenário
-por vez; paralelizar seria possível criando um sandbox completo por processo,
-mas não há ganho que justifique agora.
+Parallel scenarios require distinct Herdr sessions, ports, data dirs, and
+`HOME`s: the session socket and the HTTP port are exclusive resources, and two
+workers sharing either one interfere with each other (including in the
+`launches.json` registry, which is per config dir). The runner executes one
+scenario at a time; parallelizing would be possible by creating a complete
+sandbox per process, but there is no gain that justifies it now.
 
-## Limpeza
+## Cleanup
 
-- **Docker**: cada cenário roda em um container efêmero; o runner força
-  `docker rm -f` no `finally`, inclusive em timeout. Nada toca o host.
-- **Native**: o sandbox é removido no `finally`; servidores são parados e
-  processos filhos sinalizados. `--keep` preserva o diretório e imprime o
-  caminho.
-- O hook `startup` do plugin também roda no sandbox quando o servidor Herdr
-  sobe; registros de launch antigos não existem, então ele é no-op.
+- **Docker**: each scenario runs in an ephemeral container; the runner forces
+  `docker rm -f` in the `finally`, including on timeout. Nothing touches the
+  host.
+- **Native**: the sandbox is removed in the `finally`; servers are stopped and
+  child processes are signaled. `--keep` preserves the directory and prints the
+  path.
+- The plugin `startup` hook also runs in the sandbox when the Herdr server
+  starts; old launch records do not exist, so it is a no-op.
 
-## Limitações
+## Limitations
 
-- Não valida o harness/LLM real; valida transporte, layout, popup e ciclo de
-  vida. A acceptance real de harness do AI Memory é outro exercício.
-- Teclado real da TUI/popup não está coberto: as Actions são validadas pela
-  abertura via `plugin action invoke` (log `succeeded`) e o fluxo de
-  confirmação é executado direto no entrypoint com `stdin="y"`. A digitação
-  dentro do popup e a navegação visual com `j`/`k` ficam para um cenário
-  interativo com TTY.
-- Embeddings ficam desligados no sandbox (`embedding_provider = "none"`) para
-  evitar o download de ~87 MB do modelo local.
-- Plataforma: Linux (manifest do plugin é `linux` only).
+- It does not validate the real harness/LLM; it validates transport, layout,
+  popup, and lifecycle. AI Memory's real harness acceptance is another exercise.
+- The real TUI/popup keyboard is not covered: the Actions are validated by
+  opening through `plugin action invoke` (`succeeded` log) and the confirmation
+  flow is executed directly in the entrypoint with `stdin="y"`. Typing inside the
+  popup and visual navigation with `j`/`k` are left for an interactive TTY
+  scenario.
+- Embeddings stay disabled in the sandbox (`embedding_provider = "none"`) to
+  avoid downloading the ~87 MB local model.
+- Platform: Linux (the plugin manifest is `linux` only).
 
-## Manutenção
+## Maintenance
 
-- Ao subir a versão mínima do Herdr no manifesto, rode o E2E com a versão
-  pinada correspondente (`--herdr-version`).
-- Se o schema do AI Memory mudar, o `doctor` e o `launch-smoke` falham cedo,
-  antes de qualquer asserção de layout.
-- Logs de falha saem no stderr; use `--keep` no modo native para inspeção
-  completa.
-- Os cenários são funções `scenario(sandbox)` sem dependência de framework; se
-  o projeto adotar pytest no futuro, basta um `conftest.py` expondo
-  `@pytest.fixture def sandbox()` sem reescrever a lógica.
+- When raising the minimum Herdr version in the manifest, run the E2E with the
+  corresponding pinned version (`--herdr-version`).
+- If the AI Memory schema changes, `doctor` and `launch-smoke` fail early,
+  before any layout assertion.
+- Failure logs go to stderr; use `--keep` in native mode for complete
+  inspection.
+- Scenarios are `scenario(sandbox)` functions without a framework dependency; if
+  the project adopts pytest in the future, a `conftest.py` exposing
+  `@pytest.fixture def sandbox()` is enough, without rewriting the logic.

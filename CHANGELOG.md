@@ -1,30 +1,41 @@
 # Changelog
 
-Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
+All notable changes to this project will be documented in this file.
 
-O formato segue [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), e este
-projeto adere a [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
+this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Changed
+
+- Standardized all project text in English: documentation, plugin UI strings,
+  test expectations, and managed keybinding descriptions.
+
+### Known issues
+
+- The README demo GIF (`docs/assets/picker.gif`) still shows the Portuguese UI
+  and needs to be re-recorded.
 
 ## [0.8.0] - 2026-09-18
 
 ### Added
 
-- Seletor modal que filtra workstreams do AI Memory pelo checkout atual e abre o
-  layout `hdl` (editor, agente e terminal) no Herdr.
-- Retomada de sessões existentes ou início de sessão Fresh para Codex, Claude e
-  outros harnesses suportados.
-- Criação de worktree, branch e workspace Herdr para executar novos workstreams
-  em paralelo, com retomada a partir de worktrees vinculadas.
-- Encerramento fail-closed pelo seletor (`x`) e pelo atalho de fechamento
-  (`prefix+Backspace`), validando processo, pane, workspace e lease antes de
-  sinalizar e liberando a lease pela API oficial do AI Memory.
-- Ações de pane `Restart AI Agent Fresh` (`prefix+f`) e `Trocar agente`
-  (`prefix+a`), com confirmações de uma tecla e continuidade de sessão.
-- Paleta de comandos de pane (`prefix+m`).
-- Reidratação de panes e workstreams gerenciados após reboot, sem duplicar
-  processos em detach/reattach ou live handoff.
-- Banco SQLite somente leitura e mutações de lifecycle exclusivamente pela API
-  oficial do AI Memory.
-- Execução com Python e biblioteca padrão, sem dependências Python de terceiros.
+- Modal selector that filters AI Memory workstreams by the current checkout and
+  opens the `hdl` layout (editor, agent, and terminal) in Herdr.
+- Resumption of existing sessions or start of a Fresh session for Codex, Claude,
+  and other supported harnesses.
+- Worktree, branch, and Herdr workspace creation to run new workstreams in
+  parallel, with resumption from linked worktrees.
+- Fail-closed termination from the selector (`x`) and the close shortcut
+  (`prefix+Backspace`), validating process, pane, workspace, and lease before
+  signaling and releasing the lease through the official AI Memory API.
+- Pane actions `Restart AI Agent Fresh` (`prefix+f`) and `Switch agent`
+  (`prefix+a`), with single-key confirmations and session continuity.
+- Pane command palette (`prefix+m`).
+- Rehydration of managed panes and workstreams after reboot, without duplicating
+  processes on detach/reattach or live handoff.
+- Read-only SQLite database and lifecycle mutations exclusively through the
+  official AI Memory API.
+- Execution with Python and the standard library, without third-party Python
+  dependencies.

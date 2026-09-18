@@ -1,46 +1,46 @@
 # Full Setup
 
-Guia para configurar AI Memory, Herdr e o plugin do zero. Para os comandos do
-dia a dia, veja [Comandos e atalhos](comandos.md); para o arquivo de
-configuração do plugin, veja [Configuração](configuracao.md).
+Guide to configure AI Memory, Herdr, and the plugin from scratch. For day-to-day
+commands, see [Commands and shortcuts](commands.md); for the plugin
+configuration file, see [Configuration](configuration.md).
 
 ## 1. AI Memory
 
-O plugin não substitui o AI Memory: ele lista e retoma workstreams que já
-existem no projeto. Configure o AI Memory primeiro, seguindo o
-[README do projeto](https://github.com/akitaonrails/ai-memory).
+The plugin does not replace AI Memory: it lists and resumes workstreams that
+already exist in the project. Configure AI Memory first, following the
+[project README](https://github.com/akitaonrails/ai-memory).
 
 ```bash
-ai-memory init          # inicializa o data dir
-ai-memory status        # confere versão, banco e caminhos
+ai-memory init          # initialize the data dir
+ai-memory status        # check version, database, and paths
 ```
 
-Instale os hooks dos agentes que você usa. Com `--project-strategy repo-root`,
-linked worktrees compartilham o mesmo projeto:
+Install the hooks for the agents you use. With `--project-strategy repo-root`,
+linked worktrees share the same project:
 
 ```bash
 ai-memory install-hooks --agent codex --apply --project-strategy repo-root
 ai-memory install-hooks --agent claude-code --apply --project-strategy repo-root
 ```
 
-O jeito recomendado de iniciar um harness é `ai-memory run`, que instala os
-hooks automaticamente na primeira execução e mantém a continuidade entre
-harnesses. Veja
-[workstreams gerenciados](https://github.com/akitaonrails/ai-memory/blob/main/docs/managed-workstreams.md).
+The recommended way to start a harness is `ai-memory run`, which installs the
+hooks automatically on first execution and keeps continuity across harnesses.
+See
+[managed workstreams](https://github.com/akitaonrails/ai-memory/blob/main/docs/managed-workstreams.md).
 
 ## 2. Herdr
 
-1. Instale o Herdr: [herdr.dev/docs/install](https://herdr.dev/docs/install/).
-2. Instale a integração com o seu agente para ter estados `idle`, `working` e
-   `blocked` no painel:
+1. Install Herdr: [herdr.dev/docs/install](https://herdr.dev/docs/install/).
+2. Install the integration for your agent to have `idle`, `working`, and
+   `blocked` states in the panel:
 
 ```bash
 herdr integration install codex
 herdr integration install claude
 ```
 
-Veja [Integrações do Herdr](https://herdr.dev/docs/integrations/) e
-[AI Memory dentro do Herdr](https://github.com/akitaonrails/ai-memory/blob/main/docs/managed-workstreams.md#running-inside-herdr).
+See [Herdr integrations](https://herdr.dev/docs/integrations/) and
+[AI Memory inside Herdr](https://github.com/akitaonrails/ai-memory/blob/main/docs/managed-workstreams.md#running-inside-herdr).
 
 ## 3. Plugin
 
@@ -48,38 +48,39 @@ Veja [Integrações do Herdr](https://herdr.dev/docs/integrations/) e
 herdr plugin install MarlonPassos-git/herdr-ai-memory
 ```
 
-O Herdr clona o checkout gerenciado e valida o manifesto. Para desenvolver a
-partir do código, veja o
-[guia de contribuição](../CONTRIBUTING.md#instalador-local).
+Herdr clones the managed checkout and validates the manifest. To develop from
+the source, see the
+[contributing guide](../CONTRIBUTING.md#local-installer).
 
-## 4. Atalhos
+## 4. Shortcuts
 
-O instalador local registra `prefix+f`, `prefix+a` e `prefix+m` em
-`~/.config/herdr/config.toml`. Sugestões de configuração manual:
+The local installer registers `prefix+f`, `prefix+a`, and `prefix+m` in
+`~/.config/herdr/config.toml`. Suggested manual configuration:
 
-| Atalho | Comando |
+| Shortcut | Command |
 |---|---|
 | `prefix+c` | `herdr-ai-memory` |
 | `prefix+Backspace` | `herdr-ai-memory-close-workspace` |
 
-Detalhes em [Configuração](configuracao.md#atalhos-do-herdr).
+Details in [Configuration](configuration.md#herdr-keybindings).
 
-## 5. Primeiro uso
+## 5. First use
 
-Dentro de um painel Herdr:
+Inside a Herdr pane:
 
 ```bash
 herdr-ai-memory
 ```
 
-- `n` cria um workstream no checkout atual (ou em nova worktree com `w`).
-- `l`/`Enter` retoma a sessão do agente ou inicia Fresh.
-- `a` troca o agente e `f` alterna Fresh.
+- `n` creates a workstream in the current checkout (or in a new worktree with
+  `w`).
+- `l`/`Enter` resumes the agent session or starts Fresh.
+- `a` switches the agent and `f` toggles Fresh.
 
-O layout `hdl` abre editor (`nvim .`), agente e terminal. Veja
-[Comandos e atalhos](comandos.md).
+The `hdl` layout opens the editor (`nvim .`), the agent, and the terminal. See
+[Commands and shortcuts](commands.md).
 
-## 6. Diagnóstico
+## 6. Diagnostics
 
 ```bash
 ai-memory status
@@ -87,14 +88,14 @@ herdr plugin config-dir marlonpassos.herdr-ai-memory
 herdr plugin log list --plugin marlonpassos.herdr-ai-memory
 ```
 
-Se o seletor não listar nada, confirme que o AI Memory tem workstreams no
-checkout (`ai-memory workstreams --json`) e que o `database_path` do
-`config.toml` aponta para o banco certo.
+If the picker lists nothing, confirm that AI Memory has workstreams in the
+checkout (`ai-memory workstreams --json`) and that the `database_path` in
+`config.toml` points to the right database.
 
-## Referências
+## References
 
-- [AI Memory](https://github.com/akitaonrails/ai-memory) e
+- [AI Memory](https://github.com/akitaonrails/ai-memory) and
   [managed workstreams](https://github.com/akitaonrails/ai-memory/blob/main/docs/managed-workstreams.md)
-- [Herdr: plugins](https://herdr.dev/docs/plugins/) e
-  [integrações](https://herdr.dev/docs/integrations/)
-- [Comandos e atalhos](comandos.md) e [Configuração](configuracao.md)
+- [Herdr: plugins](https://herdr.dev/docs/plugins/) and
+  [integrations](https://herdr.dev/docs/integrations/)
+- [Commands and shortcuts](commands.md) and [Configuration](configuration.md)

@@ -1,0 +1,193 @@
+# Commands and shortcuts
+
+`prefix` is the value configured in Herdr. For example, with
+`prefix = "ctrl+space"`, `prefix+f` means `Ctrl+Space` then `f`.
+
+The pickers use Vim-style keys: `j`/`k` navigate, `l` opens, `h`/`q` cancel, and
+`/` searches.
+
+## Shortcuts
+
+| Shortcut | Origin | Action |
+|---|---|---|
+| `prefix+f` | Installed by the plugin when `restart_fresh_action.enabled = true` | Confirms, adopts/finalizes the certified workspace run, and restarts its agent Fresh in the original pane |
+| `prefix+a` | Installed by the plugin when `switch_agent_action.enabled = true` | Lists available harnesses, terminates the certified run, and starts the target in the same pane |
+| `prefix+m` | Installed by the plugin | Opens the palette with the enabled pane commands |
+| `prefix+c` | Suggested manual configuration | Opens the `herdr-ai-memory` launcher |
+| `prefix+Backspace` | Suggested manual configuration | Runs `herdr-ai-memory-close-workspace` |
+
+## Installation
+
+| Command | Purpose |
+|---|---|
+| `herdr plugin install MarlonPassos-git/herdr-ai-memory` | Installs the version published by the Herdr marketplace |
+| `python3 scripts/install-local` | Installs the local plugin, entrypoints, and managed bindings |
+| `python3 scripts/install-local refresh` | Reapplies installation and configuration without duplicating artifacts |
+| `python3 scripts/install-local repair` | Repairs links and managed bindings |
+| `python3 scripts/install-local uninstall` | Removes only managed links and bindings and unlinks the local plugin |
+
+## Public commands
+
+| Command | Purpose |
+|---|---|
+| `herdr-ai-memory` | Opens the picker with the configured default agent |
+| `herdr-ai-memory --agent claude` | Opens the picker with an explicit initial agent |
+| `herdr-ai-memory-close-workspace` | Finalizes the managed run and closes the workspace after success |
+| `python3 scripts/run_tests.py` | Runs the project's full suite |
+| `python3 scripts/run_e2e.py {list,build,<scenario>}` | Runs E2E scenarios with real Herdr and AI Memory in Docker (see `docs/e2e.md`) |
+| `python3 scripts/run_e2e.py <scenario> --sandbox native` | Runs the same scenarios without Docker, with the host binaries |
+
+## Workstream picker
+
+| Key | Action |
+|---|---|
+| `j`/`k` | Navigate the list |
+| `l`/`Enter` | Open |
+| `a` | Choose an available agent |
+| `f` | Toggle `Fresh: OFF/ON` |
+| `w` | Toggle creation in the current checkout or in a new worktree |
+| `x` | Terminate the `[in use]` row's run |
+| `h`/`q` | Cancel |
+| `n` | New workstream |
+| `/` | Search |
+
+The header shows the current agent. `a` opens a second list without losing the
+row or the Fresh state; canceling keeps the previous agent. In search mode,
+characters filter normally and `Esc` returns to normal mode.
+
+The picker starts with `Fresh: ON`. In this mode, an available workstream runs
+`--fresh`: it keeps the same workstream and memory but starts a new
+Codex/Claude/other harness session. On an `[in use]` row, `l`/`Enter` asks for
+confirmation, terminates and syncs the current run, and only opens the Fresh
+session after success. On failure it returns to the list without starting a
+duplicate process. `Fresh: OFF` resumes the existing native session and keeps
+in-use rows blocked. The selection stays on the same row when toggling. New
+workstream ignores the toggle because it already starts a new session.
+
+`expired` runs are already terminated by AI Memory; there is no live session to
+finalize. Fresh can start the next session, but it does not recover a transcript
+that was never synced before expiry.
+
+`x` asks for confirmation with the name and agent, finalizes the run, and returns
+to the list. `prefix+Backspace` performs the same finalization and only closes
+the workspace after success. On failure it keeps the workspace open with the
+error. Canceling the `x` confirmation changes nothing in the process, pane,
+database, or layout.
+
+`Worktree: ON` applies only to `New workstream`; details are in
+[Worktree creation](#worktree-creation).
+
+## Agent picker
+
+| Key | Action |
+|---|---|
+| `a` | Opens the list of available agents on `PATH` |
+| `j`/`k` | Navigate the list |
+| `Enter` | Confirm the agent |
+| `q`/`Esc` | Cancel and keep the current agent |
+
+`agents = ["codex", "claude", "opencode"]` defines the allowlist and manual
+order. Accepted aliases are normalized to the official AI Memory names. Agents
+without a matching executable on `PATH` do not appear. `--agent` must belong to
+the configured allowlist and be available.
+
+## Worktree creation
+
+`Worktree: ON` applies only to `New workstream`. After entering the workstream
+name, the picker suggests the same name for the branch; Enter accepts the
+suggestion or the typed text chooses another valid branch (it may contain
+segments such as `fix/login`, as long as `git check-ref-format --branch`
+accepts it). Herdr creates the checkout from `HEAD` in its `worktrees.directory`,
+opens the workspace without stealing focus, the plugin mounts the layout, and
+only then focuses the new workspace. The workstream and the branch can have
+different names. Existing workstreams are not moved.
+
+A failure after Herdr creates the worktree preserves the checkout/workspace for
+inspection; the plugin does not remove the branch nor run a forced removal
+automatically. Uncommitted changes from the source checkout do not enter the
+worktree, whose default base is the current `HEAD`.
+
+The picker also lists workstreams saved in linked worktrees. The checkout
+appears in brackets; opening a remote row reuses the worktree at its existing
+path.
+
+Hooks for each agent must use `repo-root` so linked worktrees share the same AI
+Memory project:
+
+```bash
+ai-memory install-hooks --agent codex --apply --project-strategy repo-root
+```
+
+## Pane actions
+
+### Restart AI Agent Fresh
+
+`prefix+f` keeps the `Restart AI Agent Fresh` Action: it finalizes the certified
+run and restarts the same harness with `--fresh`.
+
+### Switch agent
+
+`prefix+a` opens a list with the same harnesses as the picker
+(`agent_selector`), with the current agent marked `(current)`. `f` toggles
+`Fresh: OFF/ON` (default OFF), `Enter` confirms, choosing the current agent
+cancels, and `q`/`Esc` cancels. Switching to another harness asks for
+confirmation when an active run exists, terminates the certified run, and starts
+the target in the same pane. With no active run but with a workspace record, it
+starts the target directly. With `Fresh: OFF`, AI Memory resumes the target
+harness's native session or injects the workstream's portable history;
+`Fresh: ON` forces a new session.
+
+### Command palette
+
+`prefix+m` opens the palette with the enabled pane commands. `Enter` runs and
+`q`/`Esc` cancels. The palette has no flag of its own: it lists only enabled
+commands and shows a message when none is active.
+
+## Confirmations
+
+The `[y/N]` prompt answers with a single key, without Enter: `y`/`Y` confirms,
+`n`/`N` cancels, and `Esc` cancels. Other keys and terminal combinations are
+ignored. Piped input keeps accepting one `y` line. It applies to the picker
+confirmations (Fresh and `x`), Restart AI Agent Fresh, and Switch agent.
+
+## Configuration
+
+The plugin's `config.toml` (database, agent, allowlist, and Action toggles) is
+documented in [Configuration](configuration.md), along with the Herdr
+keybindings and the environment precedence.
+
+## Repository identity and resumption
+
+Named workstreams belong to `(workspace, project, repository fingerprint,
+worktree fingerprint)`, and the repository fingerprint derives from the Git
+remotes. If the remote changes during the session (for example, the agent adds
+`origin`), the old name starts responding 404 on `--workstream`. Before
+relaunching, Fresh and Switch agent query `ai-memory workstreams --json` in the
+checkout; when the name is no longer selectable, the plugin recreates the
+workstream with `--new` in the same pane and warns in the popup, instead of
+terminating the agent and leaving the pane without a process.
+
+Resumption runs `ai-memory run --workspace <workspace> --project <project>
+--workstream <name> [--fresh] <agent>`. Creation uses the same scope arguments
+with `--new <name>`. The chosen agent applies to new, resume, and Fresh,
+including a switch after confirmed termination of an active run. `--agent`
+defines the initial selection; without the argument, the configuration decides.
+The plugin does not forward native arguments or `--yolo`.
+
+The layout reproduces `hdl`: 85% top, 15% bottom terminal, 70% editor of the top,
+and 30% agent. The original pane starts `nvim .`; the right pane receives
+`HERDR_AGENT=<agent>`; focus stays on the editor.
+
+## Internal entrypoints
+
+| Command | Use by Herdr |
+|---|---|
+| `herdr-ai-memory-picker` | Picker popup process |
+| `herdr-ai-memory-workspace-closed` | `workspace.closed` event |
+| `herdr-ai-memory-restore` | `startup` hook that rehydrates idle panes after reboot |
+| `herdr-ai-memory-restart-fresh-action` | `restart-codex-fresh` plugin Action |
+| `herdr-ai-memory-restart-fresh-confirm` | Fresh confirmation modal popup |
+| `herdr-ai-memory-switch-agent-action` | `switch-agent` plugin Action |
+| `herdr-ai-memory-switch-agent-confirm` | Agent switch selection and confirmation popup |
+| `herdr-ai-memory-palette-action` | `command-palette` plugin Action |
+| `herdr-ai-memory-palette` | Command palette popup process |
