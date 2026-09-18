@@ -485,6 +485,147 @@ def scenario_terminate_stale(sandbox: Sandbox) -> None:
     print(f"terminate-stale: obsolete lease released ({final['state']})")
 
 
+@scenario("workspace-closed")
+def scenario_workspace_closed(sandbox: Sandbox) -> None:
+    """Close a workspace with an active run and verify hook lease recovery."""
+    fixture = prepare_launch_sandbox(sandbox)
+    launch_picker(sandbox, fixture)
+    assert_launch_outcome(sandbox, fixture, "workspace-closed")
+    sandbox.wait_until("active managed run in SQLite", lambda: _run_with_state(sandbox, "active"), timeout=60)
+
+    sandbox.run(["herdr", "workspace", "close", fixture.workspace_id], timeout=60)
+
+    def workspace_gone() -> bool:
+        rows = sandbox.run_json(["herdr", "workspace", "list"])["result"]["workspaces"]
+        return all(row["workspace_id"] != fixture.workspace_id for row in rows)
+
+    sandbox.wait_until("workspace removal", workspace_gone, timeout=30)
+    final = sandbox.wait_until(
+        "lease recovery after workspace.closed",
+        lambda: _run_without_state(sandbox, "active"),
+        timeout=60,
+    )
+    require(not launch_registry_rows(sandbox, fixture), "expected launch registry cleared")
+    logs = sandbox.run_json([
+        "herdr", "plugin", "log", "list", "--plugin", PLUGIN_ID, "--limit", "20",
+    ])["result"]["logs"]
+    hook_logs = [row for row in logs if row.get("event") == "workspace.closed"]
+    require(hook_logs, f"expected workspace.closed hook log: {logs!r}")
+    require(
+        any(row.get("status") == "succeeded" for row in hook_logs),
+        f"expected successful workspace.closed hook: {hook_logs!r}",
+    )
+    print(f"workspace-closed: hook recovered the lease ({final['state']}) and cleared the registry")
+
+
+@scenario("startup-restore")
+def scenario_startup_restore(sandbox: Sandbox) -> None:
+    """Restart the Herdr server and verify startup rehydration of panes."""
+    fixture = prepare_launch_sandbox(sandbox)
+    launch_picker(sandbox, fixture)
+    assert_launch_outcome(sandbox, fixture, "startup-restore")
+    sandbox.wait_until("active managed run in SQLite", lambda: _run_with_state(sandbox, "active"), timeout=60)
+
+    sandbox.run(["herdr", "server", "stop"], check=False, timeout=30)
+    sandbox.wait_until(
+        "herdr server stop",
+        lambda: "not running" in sandbox.run(["herdr", "status", "server"], check=False).stdout,
+        timeout=30,
+    )
+    sandbox.start_herdr()
+
+    panes = sandbox.wait_until(
+        "restored hdl layout (three panes)",
+        lambda: sandbox.list_panes(fixture.workspace_id)
+        if len(sandbox.list_panes(fixture.workspace_id)) == 3 else None,
+        timeout=60,
+    )
+    print(f"startup-restore: restored panes {[pane['pane_id'] for pane in panes]}")
+
+    def successful_startup_log():
+        logs = sandbox.run_json([
+            "herdr", "plugin", "log", "list", "--plugin", PLUGIN_ID, "--limit", "20",
+        ])["result"]["logs"]
+        startup_logs = [row for row in logs if row.get("event") == "startup"]
+        if any(row.get("status") == "failed" for row in startup_logs):
+            raise E2EFailure(f"startup hook failed: {startup_logs!r}")
+        if any(row.get("status") == "succeeded" for row in startup_logs):
+            return startup_logs
+        return None
+
+    sandbox.wait_until("startup hook completion", successful_startup_log, timeout=60)
+
+    harness_log = Path(sandbox.env["E2E_HARNESS_LOG"])
+
+    def rehydrated_harness():
+        if not harness_log.exists():
+            return None
+        starts = [line for line in harness_log.read_text(encoding="utf-8").splitlines()
+                  if line.startswith("start")]
+        return starts if len(starts) >= 2 else None
+
+    sandbox.wait_until("rehydrated fake harness", rehydrated_harness, timeout=60)
+    print("startup-restore: startup hook rehydrated editor and managed run")
+
+
+@scenario("worktree")
+def scenario_worktree(sandbox: Sandbox) -> None:
+    """Create a real Git worktree and launch a new workstream on it."""
+    fixture = prepare_launch_sandbox(sandbox)
+    sandbox.run(
+        [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-picker")],
+        cwd=sandbox.repo,
+        env=picker_env(
+            sandbox, fixture, E2E_FZF_PICK="__new__", E2E_FZF_KEYS="w,enter",
+            E2E_FZF_KEY_FILE=str(sandbox.root / "fzf-keys"),
+        ),
+        input="feature\n\n",
+        timeout=180,
+    )
+
+    def two_workspaces():
+        rows = sandbox.run_json(["herdr", "workspace", "list"])["result"]["workspaces"]
+        return rows if len(rows) == 2 else None
+
+    workspaces = sandbox.wait_until("worktree workspace creation", two_workspaces, timeout=60)
+    created = next(row for row in workspaces if row["workspace_id"] != fixture.workspace_id)
+    sandbox.wait_until(
+        "hdl layout on the worktree workspace",
+        lambda: sandbox.list_panes(created["workspace_id"])
+        if len(sandbox.list_panes(created["workspace_id"])) == 3 else None,
+        timeout=60,
+    )
+
+    def feature_record():
+        path = fixture.config_dir / "launches.json"
+        if not path.exists():
+            return None
+        records = json.loads(path.read_text(encoding="utf-8"))
+        return next((row for row in records if row["workstream_name"] == "feature"), None)
+
+    record = sandbox.wait_until("feature launch registry record", feature_record, timeout=60)
+    worktree_path = Path(record["checkout_root"]).resolve()
+    require(worktree_path != sandbox.repo, f"expected a new checkout, got {worktree_path}")
+    require(record["workspace_id"] == created["workspace_id"], f"registry workspace mismatch: {record!r}")
+
+    listed = sandbox.run(["git", "-C", str(sandbox.repo), "worktree", "list", "--porcelain"]).stdout
+    listed_roots = {Path(line.removeprefix("worktree ")).resolve()
+                    for line in listed.splitlines() if line.startswith("worktree ")}
+    require(worktree_path in listed_roots, f"expected {worktree_path} in {listed_roots!r}")
+
+    harness_log = Path(sandbox.env["E2E_HARNESS_LOG"])
+
+    def feature_harness():
+        if not harness_log.exists():
+            return None
+        starts = [line for line in harness_log.read_text(encoding="utf-8").splitlines()
+                  if line.startswith("start")]
+        return starts if starts else None
+
+    sandbox.wait_until("fake harness on the worktree", feature_harness, timeout=120)
+    print(f"worktree: created {worktree_path} and launched 'feature' on it")
+
+
 @scenario("popup-smoke")
 def scenario_popup_smoke(sandbox: Sandbox) -> None:
     """Open the real picker popup through the launcher entrypoint."""
