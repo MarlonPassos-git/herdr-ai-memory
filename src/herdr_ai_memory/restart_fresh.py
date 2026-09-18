@@ -66,4 +66,4 @@ def _restart_confirmed_run(environment: dict[str, str], reporter) -> None:
     else:
         record = finalize_active_run(record, active_runs, checkout, config.database_path,
                                      workspace_id, pane_id, registry, herdr, reporter)
-    resume_in_pane(record, record.agent, True, registry, herdr)
+    resume_in_pane(record, record.agent, True, registry, herdr, reporter)

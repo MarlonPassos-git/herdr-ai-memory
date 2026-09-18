@@ -1,5 +1,6 @@
 """Shared context and certified handoff for pane-scoped agent actions."""
 
+from collections.abc import Callable
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -147,14 +148,85 @@ def finalize_active_run(record: LaunchRecord | None, active_runs: list[Workstrea
     return recovered
 
 
+def selectable_workstreams(record: LaunchRecord, runner=subprocess.run,
+                           executable: str = "ai-memory") -> frozenset[str]:
+    """List names ``--workstream`` can select in the recorded checkout today.
+
+    Names are keyed by AI Memory's repository identity, so a workstream created
+    before a remote/branch change may disappear from this listing.
+
+    Usage example: ``selectable_workstreams(record)``.
+    """
+    arguments = [executable, "workstreams", "--limit", "100", "--json"]
+    if record.ai_memory_workspace is not None:
+        arguments.extend(["--workspace", record.ai_memory_workspace])
+    if record.ai_memory_project is not None:
+        arguments.extend(["--project", record.ai_memory_project])
+    try:
+        result = runner(arguments, cwd=record.checkout_root, check=False,
+                        capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise PluginError(f"ai-memory workstreams {record.checkout_root}: expected listing: {error}") from error
+    if result.returncode != 0:
+        raise PluginError(
+            f"ai-memory workstreams exit {result.returncode}: expected successful listing: "
+            f"{result.stderr.strip()}",
+        )
+    try:
+        rows = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise PluginError(f"ai-memory workstreams output {result.stdout!r}: expected JSON array") from error
+    if not isinstance(rows, list):
+        raise PluginError(f"ai-memory workstreams output {rows!r}: expected JSON array")
+    names: set[str] = set()
+    for row in rows:
+        name = row.get("name") if isinstance(row, dict) else None
+        if not isinstance(name, str) or not name:
+            raise PluginError(f"ai-memory workstream row {row!r}: expected non-empty name")
+        names.add(name)
+    return frozenset(names)
+
+
+def resume_command(record: LaunchRecord, agent: str, fresh: bool) -> tuple[str, bool]:
+    """Build the launch command, recreating a workstream lost to identity drift.
+
+    AI Memory scopes named workstreams to the repository/worktree fingerprint.
+    When the recorded name is no longer selectable (for example, the agent added
+    an ``origin`` remote in a previous session), ``--workstream`` fails with 404
+    and the agent is not started; ``--new`` re-establishes the name under the
+    current identity instead.
+
+    Usage example: ``resume_command(record, "codex", True)``.
+    """
+    if record.workstream_name in selectable_workstreams(record):
+        return build_agent_command("resume", record.workstream_name, agent, fresh,
+                                   record.ai_memory_workspace, record.ai_memory_project), False
+    return build_agent_command("new", record.workstream_name, agent, fresh,
+                               record.ai_memory_workspace, record.ai_memory_project), True
+
+
 def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
-                   registry: LaunchRegistry, herdr: str) -> LaunchRecord:
+                   registry: LaunchRegistry, herdr: str,
+                   reporter: Callable[[str], None] = print) -> LaunchRecord:
     """Resume one workstream with a chosen harness in its recorded pane.
 
     Usage example: ``resume_in_pane(record, "claude", False, registry, "herdr")``.
     """
-    command = build_agent_command("resume", record.workstream_name, agent, fresh,
-                                  record.ai_memory_workspace, record.ai_memory_project)
+    try:
+        command, recreated = resume_command(record, agent, fresh)
+    except PluginError as error:
+        reporter(
+            f"Não foi possível confirmar '{record.workstream_name}' no checkout "
+            f"({error}); relançando com --workstream…",
+        )
+        command, recreated = build_agent_command("resume", record.workstream_name, agent,
+                                                 fresh, record.ai_memory_workspace,
+                                                 record.ai_memory_project), False
+    if recreated:
+        reporter(
+            f"Workstream '{record.workstream_name}' saiu do escopo deste checkout "
+            "(identidade do repositório mudou); recriando com --new…",
+        )
     HerdrClient(herdr).run(record.pane_id, command)
     replacement = replace(record, agent=agent)
     registry.save(replacement)
