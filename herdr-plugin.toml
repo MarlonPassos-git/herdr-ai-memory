@@ -33,8 +33,8 @@ command = ["herdr-ai-memory-switch-agent-confirm"]
 id = "command-palette"
 title = "Comandos do AI Memory"
 placement = "popup"
-width = 48
-height = 8
+width = 64
+height = 18
 command = ["herdr-ai-memory-palette"]
 
 [[actions]]
