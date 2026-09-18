@@ -1,6 +1,6 @@
 id = "marlonpassos.herdr-ai-memory"
 name = "Herdr AI Memory"
-version = "0.7.0"
+version = "0.8.0"
 min_herdr_version = "0.8.0"
 description = "Launch AI Memory workstreams in current or new Herdr worktrees"
 platforms = ["linux"]
