@@ -51,8 +51,8 @@ Opções:
 | `--keep` | Preserva o sandbox (native) e logs para inspeção |
 | `--timeout S` | Limite do cenário no host (default 300s) |
 | `--image TAG` | Imagem do sandbox (default `herdr-ai-memory-e2e:local`) |
-| `--herdr-version V` | Versão do Herdr no build (default `0.8.2`) |
-| `--ai-memory-version V` | Versão do AI Memory no build (default `2.2.2`) |
+| `--herdr-version V` | Versão do Herdr no build (default em `e2e/config.py`) |
+| `--ai-memory-version V` | Versão do AI Memory no build (default em `e2e/config.py`) |
 
 O runner é Python stdlib (`argparse` + `subprocess`) e funciona como um
 orquestrador de dois papéis: o processo no host constrói/localiza a imagem e
@@ -118,21 +118,24 @@ qualquer comando.
 
 - base `python:3.13-slim` (Debian trixie, glibc 2.41);
 - `git`, `fzf`, `neovim`, `procps`, `curl`, `ca-certificates`;
-- Herdr e AI Memory baixados de releases oficiais com **versão pinada**
-  (`0.8.2` e `2.2.2` por padrão) e checksum SHA-256 verificado para o
-  AI Memory;
+- Herdr e AI Memory baixados de releases oficiais com **versão pinada** em
+  `e2e/config.py` e nos args do `Dockerfile`, com checksum SHA-256 verificado
+  para o AI Memory;
 - o plugin é montado read-only em `/plugin` pelo runner, então a imagem é
   reutilizada sem rebuild a cada mudança.
 
 Não monte binários do host na imagem: além de não ser reproduzível, o Herdr
 exige glibc >= 2.39 (`GLIBC_2.39 not found` em Debian bookworm). A base trixie
-resolve. Para atualizar as versões:
+resolve. Para testar versões novas antes de mudar os defaults:
 
 ```bash
 python3 scripts/run_e2e.py build --herdr-version 0.9.1 --ai-memory-version 2.3.1 \
   --image herdr-ai-memory-e2e:0.9.1
 python3 scripts/run_e2e.py doctor --image herdr-ai-memory-e2e:0.9.1
 ```
+
+Os pinos de Herdr e AI Memory são atualizados pelo Renovate (`renovate.json`);
+rode os cenários com a nova imagem antes de mesclar o PR.
 
 ## Cenários
 
