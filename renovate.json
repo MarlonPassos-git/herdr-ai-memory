@@ -1,0 +1,32 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>MarlonPassos-git/marlon-passos-toolkit//packages/renovate-config/default.json#renovate-config-v1.0.0"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Herdr version pinned by the opt-in E2E sandbox (Dockerfile and e2e/config.py)",
+      "managerFilePatterns": ["/^docker\\/e2e\\/Dockerfile$/", "/^e2e\\/config\\.py$/"],
+      "matchStrings": [
+        "HERDR_VERSION=(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)",
+        "DEFAULT_HERDR_VERSION = \"(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\""
+      ],
+      "depNameTemplate": "herdrdev/herdr",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "AI Memory version pinned by the opt-in E2E sandbox (Dockerfile and e2e/config.py)",
+      "managerFilePatterns": ["/^docker\\/e2e\\/Dockerfile$/", "/^e2e\\/config\\.py$/"],
+      "matchStrings": [
+        "AI_MEMORY_VERSION=(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)",
+        "DEFAULT_AI_MEMORY_VERSION = \"(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\""
+      ],
+      "depNameTemplate": "akitaonrails/ai-memory",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    }
+  ]
+}
