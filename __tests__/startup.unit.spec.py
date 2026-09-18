@@ -4,7 +4,7 @@ import unittest
 
 from herdr_ai_memory.models import ActiveRunIdentity, Workstream
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
-from herdr_ai_memory.startup import StartupRestorer
+from herdr_ai_memory.startup import StartupRestorer, _is_idle_shell
 
 
 class FakeHerdr:
@@ -28,10 +28,11 @@ class FakeHerdr:
     def process_info(self, pane_id):
         idle = self.idle_agent if pane_id == "w1:p3" else self.idle_editor
         if idle:
+            # Herdr 0.8 reports the interactive shell as the idle foreground.
             return {"shell_pid": 100, "foreground_process_group_id": 100,
-                    "foreground_processes": []}
+                    "foreground_processes": [{"pid": 100, "name": "bash"}]}
         return {"shell_pid": 100, "foreground_process_group_id": 200,
-                "foreground_processes": [{"pid": 200}]}
+                "foreground_processes": [{"pid": 200, "name": "codex"}]}
 
     def run(self, pane_id, command):
         self.runs.append((pane_id, command))
@@ -59,6 +60,21 @@ class FakeProcfs:
 
 
 class StartupRestoreTests(unittest.TestCase):
+    def test_idle_shell_accepts_reported_shell_and_rejects_other_occupants(self):
+        idle_shell = {"shell_pid": 7, "foreground_process_group_id": 7,
+                      "foreground_processes": [{"pid": 7, "name": "bash"}]}
+        idle_empty = {"shell_pid": 7, "foreground_process_group_id": 7,
+                      "foreground_processes": []}
+        busy = {"shell_pid": 7, "foreground_process_group_id": 7,
+                "foreground_processes": [{"pid": 8, "name": "nvim"}]}
+        background = {"shell_pid": 7, "foreground_process_group_id": 8,
+                      "foreground_processes": [{"pid": 7, "name": "bash"}]}
+
+        self.assertTrue(_is_idle_shell(idle_shell))
+        self.assertTrue(_is_idle_shell(idle_empty))
+        self.assertFalse(_is_idle_shell(busy))
+        self.assertFalse(_is_idle_shell(background))
+
     def test_cold_restore_migrates_old_record_releases_lease_and_rehydrates(self):
         with tempfile.TemporaryDirectory() as directory:
             checkout = Path(directory)
