@@ -4,8 +4,9 @@ Suíte opt-in que exercita **Herdr e AI Memory reais** em sandbox isolado, sem
 substituir os testes atuais. Implementada em `scripts/run_e2e.py` com imagem
 Docker própria.
 
-Status: `doctor`, `launch-smoke`, `popup-smoke`, `terminate-smoke` e
-`terminate-stale` implementados e verdes em Docker e no host. Nada aqui roda no
+Status: `doctor`, `launch-smoke`, `popup-smoke`, `terminate-smoke`,
+`terminate-stale`, `workspace-closed`, `startup-restore` e `worktree`
+implementados e verdes em Docker e no host. Nada aqui roda no
 `python3 scripts/run_tests.py`.
 
 ## Objetivo
@@ -43,6 +44,9 @@ python3 scripts/run_e2e.py launch-smoke
 python3 scripts/run_e2e.py popup-smoke
 python3 scripts/run_e2e.py terminate-smoke
 python3 scripts/run_e2e.py terminate-stale
+python3 scripts/run_e2e.py workspace-closed
+python3 scripts/run_e2e.py startup-restore
+python3 scripts/run_e2e.py worktree
 ```
 
 Opções:
@@ -117,6 +121,9 @@ python3 scripts/run_e2e.py doctor --image herdr-ai-memory-e2e:0.9.1
 | `popup-smoke` | Executa o launcher `bin/herdr-ai-memory` → `herdr plugin pane open` → popup real → picker | Mesmas asserções do `launch-smoke`, provando o caminho de produção do popup |
 | `terminate-smoke` | Encerra uma run ativa pelo picker (`x` + confirmação `y`) com harness fake que registra sinais | Processo do wrapper sumiu, run deixou de ser `active` no SQLite, registry limpo, `SIGINT` entregue ao harness |
 | `terminate-stale` | Mata o wrapper com `SIGKILL` (lease obsoleta) e encerra pelo picker | Lease obsoleta liberada via API oficial (`expired`), registry limpo, sem sinal a processo ausente |
+| `workspace-closed` | Fecha o workspace com uma run ativa e deixa o hook `workspace.closed` rodar | Workspace removido, hook registrado com sucesso em `plugin log list`, lease recuperada (`expired`), registry limpo |
+| `startup-restore` | Reinicia o servidor Herdr e verifica a reidratação pelo hook `startup` | 3 panes restaurados, hook `startup` com sucesso, lease antiga cancelada e harness reaplicado (novo `start` no log) |
+| `worktree` | Cria worktree Git real pelo picker (`w` + novo nome) e lança nela | Workspace novo com 3 panes, checkout em `git worktree list`, registry com o novo checkout, harness executado |
 
 O popup abre e executa o picker **mesmo sem cliente TUI anexado**: o
 `plugin pane open` retorna `ok` e o processo do entrypoint roda. Com um cliente
@@ -125,7 +132,12 @@ TUI headless em PTY o comportamento é o mesmo (verificado em probe com
 não é assertado é a interface visual do popup, que não tem pane ID e não
 participa das APIs de pane.
 
-Ainda no roadmap: `workspace-closed`, `startup-restore` e `worktree`.
+Roadmap restante: cenário interativo com fzf/TUI real e execução em CI.
+
+> O E2E já pagou por si: `startup-restore` revelou que o Herdr 0.8 reporta o
+> próprio shell em `foreground_processes`, e a checagem antiga de pane ocioso
+> (lista vazia) nunca disparava a reconciliação. O fix está em
+> `_is_idle_shell`, coberto por teste unitário e pelo cenário.
 
 ## Asserções e observabilidade
 
