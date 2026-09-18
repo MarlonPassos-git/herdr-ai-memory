@@ -25,6 +25,8 @@
 | `python3 scripts/install-local repair` | Repara links e bindings gerenciados |
 | `python3 scripts/install-local uninstall` | Remove somente links e bindings gerenciados e desvincula plugin local |
 | `python3 scripts/run_tests.py` | Executa suíte completa do projeto |
+| `python3 scripts/run_e2e.py {list,build,<cenário>}` | Executa cenários E2E com Herdr e AI Memory reais em Docker (ver `docs/e2e.md`) |
+| `python3 scripts/run_e2e.py <cenário> --sandbox native` | Executa os mesmos cenários sem Docker, com os binários do host |
 
 Configuração do recurso:
 

@@ -306,4 +306,8 @@ python3 -m compileall -q src bin scripts
 Testes usam `unittest`, SQLite temporário e processos simulados. Nunca escrevem
 no banco real nem iniciam agente.
 
+Testes end-to-end são opt-in e separados: usam Herdr e AI Memory reais em
+imagem Docker com versões pinadas (ou `--sandbox native`). Veja
+[docs/e2e.md](docs/e2e.md).
+
 Projeto distribuído sob [licença MIT](LICENSE).
