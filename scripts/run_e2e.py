@@ -93,15 +93,34 @@ FAKE_FZF = '''#!/usr/bin/env python3
 """Deterministic fzf stand-in for the E2E sandbox.
 
 Selects the row named by E2E_FZF_PICK (exact first tab-delimited field) or the
-first non-sentinel row. Mirrors the --expect contract when requested; the key
-comes from E2E_FZF_KEYS (comma-separated, advanced per call via
-E2E_FZF_KEY_FILE) and defaults to enter.
+first non-sentinel row. Mirrors the --expect contract when requested. With
+E2E_FZF_PICKS/E2E_FZF_KEYS (comma-separated) both the row and the key advance
+per call through E2E_FZF_KEY_FILE, so composed flows can answer several
+selectors; E2E_FZF_PICK is the fixed fallback.
 """
 import os
 import sys
 
 lines = [line.rstrip("\\n") for line in sys.stdin if line.strip()]
 want = os.environ.get("E2E_FZF_PICK", "")
+key_file = os.environ.get("E2E_FZF_KEY_FILE", "")
+keys = [value for value in os.environ.get("E2E_FZF_KEYS", "").split(",") if value]
+picks = [value for value in os.environ.get("E2E_FZF_PICKS", "").split(",") if value]
+index = 0
+if key_file and os.path.exists(key_file):
+    try:
+        index = int(open(key_file, encoding="utf-8").read().strip() or "0")
+    except ValueError:
+        index = 0
+if keys:
+    key = keys[min(index, len(keys) - 1)]
+else:
+    key = "enter"
+if picks:
+    want = picks[min(index, len(picks) - 1)]
+if key_file:
+    with open(key_file, "w", encoding="utf-8") as handle:
+        handle.write(str(index + 1))
 
 
 def row_id(line: str) -> str:
@@ -113,21 +132,6 @@ if chosen is None:
     chosen = next((line for line in lines if not row_id(line).startswith("__")), None)
 if chosen is None:
     chosen = lines[0] if lines else ""
-
-key = "enter"
-keys = [value for value in os.environ.get("E2E_FZF_KEYS", "").split(",") if value]
-key_file = os.environ.get("E2E_FZF_KEY_FILE", "")
-if keys:
-    index = 0
-    if key_file and os.path.exists(key_file):
-        try:
-            index = int(open(key_file, encoding="utf-8").read().strip() or "0")
-        except ValueError:
-            index = 0
-    key = keys[min(index, len(keys) - 1)]
-    if key_file:
-        with open(key_file, "w", encoding="utf-8") as handle:
-            handle.write(str(index + 1))
 if any(argument.startswith("--expect") for argument in sys.argv[1:]):
     print(key)
 if chosen:
@@ -195,9 +199,10 @@ class Sandbox:
         self._write_entrypoints()
 
     def _write_fakes(self) -> None:
-        harness = self.bin / "codex"
-        harness.write_text(FAKE_HARNESS, encoding="utf-8")
-        harness.chmod(0o755)
+        for harness in ("codex", "claude"):
+            path = self.bin / harness
+            path.write_text(FAKE_HARNESS, encoding="utf-8")
+            path.chmod(0o755)
         selector = self.bin / "fzf"
         selector.write_text(FAKE_FZF, encoding="utf-8")
         selector.chmod(0o755)
@@ -337,6 +342,32 @@ class Sandbox:
     def list_panes(self, workspace_id: str) -> list[dict]:
         """Return panes from one explicit workspace."""
         return self.run_json(["herdr", "pane", "list", "--workspace", workspace_id])["result"]["panes"]
+
+    def socket_path(self) -> Path:
+        """Return the named-session API socket inside the sandbox HOME."""
+        return self.home / ".config" / "herdr" / "sessions" / self.session / "herdr.sock"
+
+    def close_popup(self) -> dict | None:
+        """Close the active Herdr popup through the raw socket API, if any."""
+        payload = json.dumps({"id": "e2e-popup-close", "method": "popup.close", "params": {}}) + "\n"
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.settimeout(5)
+                client.connect(str(self.socket_path()))
+                client.sendall(payload.encode("utf-8"))
+                buffer = b""
+                while b"\n" not in buffer:
+                    chunk = client.recv(65536)
+                    if not chunk:
+                        break
+                    buffer += chunk
+        except OSError:
+            return None
+        line = buffer.split(b"\n", 1)[0]
+        try:
+            return json.loads(line)
+        except json.JSONDecodeError:
+            return None
 
     def cleanup(self) -> None:
         """Stop servers, signal children, and drop the sandbox unless kept."""
@@ -626,6 +657,278 @@ def scenario_worktree(sandbox: Sandbox) -> None:
     print(f"worktree: created {worktree_path} and launched 'feature' on it")
 
 
+@scenario("switch-agent")
+def scenario_switch_agent(sandbox: Sandbox) -> None:
+    """Switch the managed harness through the action and its confirmation popup."""
+    fixture = prepare_launch_sandbox(sandbox)
+    launch_picker(sandbox, fixture)
+    assert_launch_outcome(sandbox, fixture, "switch-agent")
+    sandbox.wait_until("active managed run in SQLite", lambda: _run_with_state(sandbox, "active"), timeout=60)
+
+    sandbox.run(["herdr", "plugin", "action", "invoke", f"{PLUGIN_ID}.switch-agent"], timeout=30)
+    wait_plugin_log(
+        sandbox,
+        lambda row: row.get("action_id") == "switch-agent" and row.get("status") == "succeeded",
+        "switch-agent action log",
+    )
+    sandbox.close_popup()
+
+    sandbox.run(
+        [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-switch-agent-confirm")],
+        cwd=sandbox.repo,
+        env=picker_env(sandbox, fixture, E2E_FZF_PICK="claude", E2E_FZF_KEYS="enter"),
+        input="y\n", timeout=180,
+    )
+    argv = wait_wrapper_argv(sandbox, "--workstream", "smoke", "claude", timeout=60)
+    record = sandbox.wait_until(
+        "registry agent change",
+        lambda: next((row for row in launch_registry_rows(sandbox, fixture) if row["agent"] == "claude"), None),
+        timeout=60,
+    )
+    print(f"switch-agent: {record['workstream_name']} now runs {record['agent']} ({' '.join(argv)})")
+
+
+@scenario("restart-fresh")
+def scenario_restart_fresh(sandbox: Sandbox) -> None:
+    """Restart the managed run Fresh through the action and its confirmation popup."""
+    fixture = prepare_launch_sandbox(sandbox)
+    launch_picker(sandbox, fixture)
+    assert_launch_outcome(sandbox, fixture, "restart-fresh")
+    sandbox.wait_until("active managed run in SQLite", lambda: _run_with_state(sandbox, "active"), timeout=60)
+
+    sandbox.run(["herdr", "plugin", "action", "invoke", f"{PLUGIN_ID}.restart-codex-fresh"], timeout=30)
+    wait_plugin_log(
+        sandbox,
+        lambda row: row.get("action_id") == "restart-codex-fresh" and row.get("status") == "succeeded",
+        "restart-fresh action log",
+    )
+    sandbox.close_popup()
+
+    sandbox.run(
+        [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-restart-fresh-confirm")],
+        cwd=sandbox.repo,
+        env=picker_env(sandbox, fixture),
+        input="y\n", timeout=180,
+    )
+    argv = wait_wrapper_argv(sandbox, "--workstream", "smoke", "--fresh", "codex", timeout=60)
+    print(f"restart-fresh: relaunched with --fresh ({' '.join(argv)})")
+
+
+@scenario("palette")
+def scenario_palette(sandbox: Sandbox) -> None:
+    """Run one enabled command from the command palette."""
+    fixture = prepare_launch_sandbox(sandbox)
+    launch_picker(sandbox, fixture)
+    assert_launch_outcome(sandbox, fixture, "palette")
+    sandbox.wait_until("active managed run in SQLite", lambda: _run_with_state(sandbox, "active"), timeout=60)
+
+    sandbox.run(["herdr", "plugin", "action", "invoke", f"{PLUGIN_ID}.command-palette"], timeout=30)
+    wait_plugin_log(
+        sandbox,
+        lambda row: row.get("action_id") == "command-palette" and row.get("status") == "succeeded",
+        "command-palette action log",
+    )
+    sandbox.close_popup()
+
+    result = sandbox.run(
+        [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-palette")],
+        cwd=sandbox.repo,
+        env=picker_env(sandbox, fixture, E2E_FZF_PICK="restart-fresh-confirm", E2E_FZF_KEYS="enter"),
+        input="y\n", timeout=180,
+    )
+    require(result.returncode == 0, f"palette exit {result.returncode}: {result.stderr.strip()}")
+    argv = wait_wrapper_argv(sandbox, "--fresh", timeout=60)
+    print(f"palette: dispatched restart-fresh ({' '.join(argv)})")
+
+
+@scenario("close-workspace")
+def scenario_close_workspace(sandbox: Sandbox) -> None:
+    """Close the active workspace through the plugin close command."""
+    fixture = prepare_launch_sandbox(sandbox)
+    launch_picker(sandbox, fixture)
+    assert_launch_outcome(sandbox, fixture, "close-workspace")
+    sandbox.wait_until("active managed run in SQLite", lambda: _run_with_state(sandbox, "active"), timeout=60)
+
+    sandbox.run(
+        [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-close-workspace")],
+        cwd=sandbox.repo,
+        env={
+            "HERDR_ACTIVE_WORKSPACE_ID": fixture.workspace_id,
+            "HERDR_ACTIVE_PANE_CWD": str(sandbox.repo),
+        },
+        timeout=180,
+    )
+    sandbox.wait_until(
+        "workspace close",
+        lambda: all(row["workspace_id"] != fixture.workspace_id
+                    for row in sandbox.run_json(["herdr", "workspace", "list"])["result"]["workspaces"]),
+        timeout=30,
+    )
+    final = sandbox.wait_until(
+        "run finalization before close",
+        lambda: _run_without_state(sandbox, "active"),
+        timeout=60,
+    )
+    require(not launch_registry_rows(sandbox, fixture), "expected launch registry cleared")
+    print(f"close-workspace: run finalized ({final['state']}) and workspace closed")
+
+
+@scenario("picker-agent")
+def scenario_picker_agent(sandbox: Sandbox) -> None:
+    """Choose a different harness inside the picker before resuming."""
+    fixture = prepare_launch_sandbox(sandbox)
+    sandbox.run(
+        [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-picker")],
+        cwd=sandbox.repo,
+        env=picker_env(
+            sandbox, fixture,
+            E2E_FZF_PICKS="smoke,claude,smoke", E2E_FZF_KEYS="a,enter,enter",
+            E2E_FZF_KEY_FILE=str(sandbox.root / "fzf-keys"),
+        ),
+        timeout=180,
+    )
+    argv = wait_wrapper_argv(sandbox, "--workstream", "smoke", "claude", timeout=60)
+    record = sandbox.wait_until(
+        "registry agent change",
+        lambda: next((row for row in launch_registry_rows(sandbox, fixture) if row["agent"] == "claude"), None),
+        timeout=60,
+    )
+    print(f"picker-agent: picker selected {record['agent']} ({' '.join(argv)})")
+
+
+@scenario("picker-fresh")
+def scenario_picker_fresh(sandbox: Sandbox) -> None:
+    """Toggle Fresh off inside the picker and resume without --fresh."""
+    fixture = prepare_launch_sandbox(sandbox)
+    sandbox.run(
+        [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-picker")],
+        cwd=sandbox.repo,
+        env=picker_env(
+            sandbox, fixture,
+            E2E_FZF_PICKS="smoke,smoke", E2E_FZF_KEYS="f,enter",
+            E2E_FZF_KEY_FILE=str(sandbox.root / "fzf-keys"),
+        ),
+        timeout=180,
+    )
+    argv = wait_wrapper_argv(sandbox, "--workstream", "smoke", "codex", timeout=60)
+    require("--fresh" not in argv, f"expected Fresh OFF, got {' '.join(argv)}")
+    print(f"picker-fresh: resumed without --fresh ({' '.join(argv)})")
+
+
+@scenario("picker-new")
+def scenario_picker_new(sandbox: Sandbox) -> None:
+    """Create a new workstream in the current checkout through the picker."""
+    fixture = prepare_launch_sandbox(sandbox)
+    sandbox.run(
+        [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-picker")],
+        cwd=sandbox.repo,
+        env=picker_env(
+            sandbox, fixture,
+            E2E_FZF_PICKS="smoke", E2E_FZF_KEYS="n",
+            E2E_FZF_KEY_FILE=str(sandbox.root / "fzf-keys"),
+        ),
+        input="extra\n", timeout=180,
+    )
+    sandbox.wait_until(
+        "hdl layout after --new",
+        lambda: sandbox.list_panes(fixture.workspace_id)
+        if len(sandbox.list_panes(fixture.workspace_id)) == 3 else None,
+        timeout=60,
+    )
+    registry_path = fixture.config_dir / "launches.json"
+
+    def extra_record():
+        if not registry_path.exists():
+            return None
+        rows = json.loads(registry_path.read_text(encoding="utf-8"))
+        return next((row for row in rows if row["workstream_name"] == "extra"), None)
+
+    sandbox.wait_until("extra launch registry record", extra_record, timeout=60)
+    workstreams = json.loads(
+        sandbox.run(["ai-memory", "workstreams", "--json"], cwd=sandbox.repo).stdout,
+    )
+    require(any(row["name"] == "extra" for row in workstreams), f"expected extra in {workstreams!r}")
+    print("picker-new: created and launched 'extra' in the current checkout")
+
+
+@scenario("actions-disabled")
+def scenario_actions_disabled(sandbox: Sandbox) -> None:
+    """Disabled pane actions fail closed and the palette lists nothing."""
+    fixture = prepare_launch_sandbox(sandbox, actions_enabled=False)
+
+    sandbox.run(["herdr", "plugin", "action", "invoke", f"{PLUGIN_ID}.switch-agent"], timeout=30)
+    switch_log = wait_plugin_log(
+        sandbox,
+        lambda row: row.get("action_id") == "switch-agent" and row.get("status") == "failed",
+        "disabled switch-agent log",
+    )
+    require(
+        "switch_agent_action.enabled false" in switch_log.get("stderr", ""),
+        f"expected disabled switch agent error: {switch_log!r}",
+    )
+
+    sandbox.run(["herdr", "plugin", "action", "invoke", f"{PLUGIN_ID}.restart-codex-fresh"], timeout=30)
+    restart_log = wait_plugin_log(
+        sandbox,
+        lambda row: row.get("action_id") == "restart-codex-fresh" and row.get("status") == "failed",
+        "disabled restart-fresh log",
+    )
+    require(
+        "restart_fresh_action.enabled false" in restart_log.get("stderr", ""),
+        f"expected disabled restart error: {restart_log!r}",
+    )
+
+    result = sandbox.run(
+        [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-palette")],
+        cwd=sandbox.repo,
+        env=picker_env(sandbox, fixture),
+        timeout=60,
+    )
+    require(result.returncode == 0, f"palette exit {result.returncode}: {result.stderr.strip()}")
+    require("Nenhum comando" in result.stdout, f"expected empty palette, got {result.stdout!r}")
+    print("actions-disabled: actions failed closed and the palette listed no commands")
+
+
+@scenario("install-local")
+def scenario_install_local(sandbox: Sandbox) -> None:
+    """Install and uninstall the local plugin wiring in an isolated HOME."""
+    installer = ROOT / "scripts" / "install-local"
+    result = sandbox.run([sys.executable, str(installer)], timeout=120)
+    require(result.returncode == 0, f"install-local exit {result.returncode}: {result.stderr.strip()}")
+
+    herdr_config = Path(sandbox.env["XDG_CONFIG_HOME"]) / "herdr" / "config.toml"
+    content = herdr_config.read_text(encoding="utf-8")
+    for marker in (
+        "herdr-ai-memory: restart-fresh-action", "herdr-ai-memory: switch-agent-action",
+        "herdr-ai-memory: command-palette-action", "prefix+f", "prefix+a", "prefix+m",
+    ):
+        require(marker in content, f"expected {marker!r} in {content!r}")
+
+    entrypoints = Path(sandbox.env["HOME"]) / ".local" / "bin"
+    for source in (
+        ROOT / "bin" / "herdr-ai-memory",
+        ROOT / "scripts" / "herdr-ai-memory-picker",
+        ROOT / "scripts" / "herdr-ai-memory-restore",
+    ):
+        link = entrypoints / source.name
+        require(link.is_symlink() and link.resolve() == source, f"expected {link} -> {source}")
+
+    plugin_config = (Path(sandbox.env["XDG_CONFIG_HOME"]) / "herdr" / "plugins"
+                     / "config" / PLUGIN_ID / "config.toml")
+    require(plugin_config.is_file(), f"expected seeded plugin config at {plugin_config}")
+
+    sandbox.start_herdr()
+    listed = sandbox.run(["herdr", "plugin", "list"], check=False, timeout=30).stdout
+    require(PLUGIN_ID in listed, f"expected linked {PLUGIN_ID} in {listed!r}")
+
+    sandbox.run([sys.executable, str(installer), "uninstall"], timeout=120)
+    require(not (entrypoints / "herdr-ai-memory").exists(), "expected entrypoints removed")
+    require("prefix+f" not in herdr_config.read_text(encoding="utf-8"), "expected bindings removed")
+    listed = sandbox.run(["herdr", "plugin", "list"], check=False, timeout=30).stdout
+    require(PLUGIN_ID not in listed, f"expected {PLUGIN_ID} unlinked in {listed!r}")
+    print("install-local: install and uninstall wiring verified")
+
+
 @scenario("popup-smoke")
 def scenario_popup_smoke(sandbox: Sandbox) -> None:
     """Open the real picker popup through the launcher entrypoint."""
@@ -656,7 +959,7 @@ class LaunchFixture(NamedTuple):
     pane_id: str
 
 
-def prepare_launch_sandbox(sandbox: Sandbox) -> LaunchFixture:
+def prepare_launch_sandbox(sandbox: Sandbox, *, actions_enabled: bool = True) -> LaunchFixture:
     """Prepare AI Memory, repo, plugin config, Herdr workspace, and a workstream."""
     sandbox.start_ai_memory()
     sandbox.init_repo()
@@ -664,10 +967,11 @@ def prepare_launch_sandbox(sandbox: Sandbox) -> LaunchFixture:
 
     sandbox.run(["herdr", "plugin", "link", str(ROOT)])
     config_dir = Path(sandbox.run(["herdr", "plugin", "config-dir", PLUGIN_ID]).stdout.strip())
+    flag = "true" if actions_enabled else "false"
     (config_dir / "config.toml").write_text(
         f'database_path = "{database_path}"\n\n'
-        "[restart_fresh_action]\nenabled = true\n\n"
-        "[switch_agent_action]\nenabled = true\n\n"
+        f"[restart_fresh_action]\nenabled = {flag}\n\n"
+        f"[switch_agent_action]\nenabled = {flag}\n\n"
         "[agent_selector]\n"
         'default = "codex"\nauto_detect = true\n',
         encoding="utf-8",
@@ -717,6 +1021,14 @@ def assert_launch_outcome(sandbox: Sandbox, fixture: LaunchFixture, label: str) 
         lambda: harness_log.read_text(encoding="utf-8").strip() or None if harness_log.exists() else None,
         timeout=120,
     )
+
+    def agent_pane_child():
+        info = sandbox.run_json([
+            "herdr", "pane", "process-info", "--pane", record["pane_id"],
+        ])["result"]["process_info"]
+        return len(info.get("foreground_processes", [])) >= 2 or None
+
+    sandbox.wait_until("agent pane foreground child", agent_pane_child, timeout=60)
     print(f"{label}: layout, registry, workstream, and harness execution verified")
 
 
@@ -777,6 +1089,48 @@ def launch_registry_rows(sandbox: Sandbox, fixture: LaunchFixture) -> list[dict]
         row for row in json.loads(path.read_text(encoding="utf-8"))
         if row["workstream_name"] == "smoke"
     ]
+
+
+def plugin_logs(sandbox: Sandbox, limit: int = 20) -> list[dict]:
+    """Return recent Herdr plugin command logs from the sandbox server."""
+    return sandbox.run_json([
+        "herdr", "plugin", "log", "list", "--plugin", PLUGIN_ID, "--limit", str(limit),
+    ])["result"]["logs"]
+
+
+def wait_plugin_log(sandbox: Sandbox, predicate, description: str, timeout: float = 60) -> dict:
+    """Wait for one plugin command log row matching the predicate."""
+    def probe():
+        for row in plugin_logs(sandbox):
+            if predicate(row):
+                return row
+        return None
+
+    return sandbox.wait_until(description, probe, timeout=timeout)
+
+
+def wrapper_argv(sandbox: Sandbox) -> tuple[str, ...] | None:
+    """Return the active managed-run wrapper argv from /proc, or None."""
+    row = active_run_row(sandbox)
+    if row is None:
+        return None
+    pid = int(row["lease_owner"].rpartition(":")[2])
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return None
+    return tuple(part.decode(errors="replace") for part in raw.split(b"\0") if part)
+
+
+def wait_wrapper_argv(sandbox: Sandbox, *expected: str, timeout: float = 60) -> tuple[str, ...]:
+    """Wait until the active wrapper argv contains every expected argument."""
+    def probe():
+        argv = wrapper_argv(sandbox)
+        if argv is not None and all(value in argv for value in expected):
+            return argv
+        return None
+
+    return sandbox.wait_until(f"wrapper argv {expected!r}", probe, timeout=timeout)
 
 
 def build_image(args: argparse.Namespace) -> int:
