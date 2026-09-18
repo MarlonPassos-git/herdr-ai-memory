@@ -144,7 +144,7 @@ class SwitchAgentFlowTests(unittest.TestCase):
                 status = confirm_switch_agent(
                     self.environment(str(config_dir), root),
                     lambda agents, current: ("claude", False),
-                    Mock(side_effect=["y", ""]), reporter,
+                    Mock(return_value="y"), reporter, Mock(),
                 )
             self.assertEqual(status, 1)
             self.assertEqual(RecordingHerdrClient.runs, [])
@@ -162,7 +162,7 @@ class SwitchAgentFlowTests(unittest.TestCase):
                 status = confirm_switch_agent(
                     self.environment(str(config_dir), root),
                     lambda agents, current: ("claude", False),
-                    Mock(return_value=""), reporter,
+                    Mock(return_value=""), reporter, Mock(),
                 )
             self.assertEqual(status, 1)
             self.assertEqual(RecordingHerdrClient.runs, [])

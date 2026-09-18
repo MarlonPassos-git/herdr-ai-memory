@@ -83,7 +83,7 @@ class PaletteFlowTests(unittest.TestCase):
             config = self.write_config(directory)
             reporter = Mock()
             status = run_command_palette(
-                self.environment(config, directory), lambda commands: "unknown", Mock(), reporter,
+                self.environment(config, directory), lambda commands: "unknown", Mock(), reporter, Mock(),
             )
             self.assertEqual(status, 1)
             self.assertIn("Paleta de comandos falhou", reporter.call_args.args[0])

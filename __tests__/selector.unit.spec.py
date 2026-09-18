@@ -137,7 +137,7 @@ class SelectorTests(unittest.TestCase):
         prompts = []
         selector = WorkstreamSelector(
             QueueExecutor(["enter\nbusy\tBusy\n"]),
-            lambda prompt: prompts.append(prompt) or "sim",
+            confirm_reader=lambda prompt: prompts.append(prompt) or "y",
         )
         selected = selector.choose([active], lambda _: False)
         self.assertEqual((selected.action, selected.workstream_name, selected.fresh),
@@ -151,7 +151,7 @@ class SelectorTests(unittest.TestCase):
         ])
         prompts = []
         selector = WorkstreamSelector(
-            executor, lambda prompt: prompts.append(prompt) or "sim",
+            executor, confirm_reader=lambda prompt: prompts.append(prompt) or "y",
             agents=("codex", "claude"),
         )
         selected = selector.choose([active], lambda _: False)
@@ -162,9 +162,11 @@ class SelectorTests(unittest.TestCase):
     def test_active_row_requires_confirmation_before_termination(self):
         active = Workstream("busy", "codex", 1_000_000, True)
         prompts = []
-        answers = iter(["n", "sim"])
+        answers = iter(["n", "y"])
         executor = QueueExecutor(["x\nbusy\tBusy\n", "x\nbusy\tBusy\n"])
-        selector = WorkstreamSelector(executor, lambda prompt: prompts.append(prompt) or next(answers))
+        selector = WorkstreamSelector(
+            executor, confirm_reader=lambda prompt: prompts.append(prompt) or next(answers),
+        )
         selected = selector.choose([active], lambda _: False)
         self.assertEqual(selected, type(selected)("terminate", "busy"))
         self.assertEqual(len(prompts), 2)

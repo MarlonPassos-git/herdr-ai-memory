@@ -97,11 +97,11 @@ class RestartFreshFlowTests(unittest.TestCase):
             config_dir, workstream = self.fixtures(root)
             terminator = Mock()
             terminator.terminate.side_effect = PluginError("lease failure")
-            answers = iter(("y", ""))
             patches = self.flow_patches(root, workstream, terminator)
             with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
                 status = confirm_restart_fresh(
-                    self.environment(str(config_dir), root), lambda _: next(answers), Mock())
+                    self.environment(str(config_dir), root), lambda _: "y", Mock(),
+                    waiter=lambda _: "")
             self.assertEqual(status, 1)
             self.assertEqual(RecordingHerdrClient.runs, [])
 
@@ -181,11 +181,11 @@ class RestartFreshFlowTests(unittest.TestCase):
             registry.save(LaunchRecord("other", "claude", "w1", "other-pane", str(root)))
             terminator = Mock()
             reporter = Mock()
-            answers = iter(("y", ""))
             patches = self.flow_patches(root, workstream, terminator)
             with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
                 status = confirm_restart_fresh(
-                    self.environment(str(config_dir), root), lambda _: next(answers), reporter,
+                    self.environment(str(config_dir), root), lambda _: "y", reporter,
+                    waiter=lambda _: "",
                 )
             self.assertEqual(status, 1)
             terminator.terminate.assert_not_called()
