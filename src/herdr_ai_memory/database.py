@@ -5,6 +5,7 @@ import sqlite3
 import time
 import uuid
 
+from .agents import harness_name
 from .errors import PluginError
 from .models import ActiveRunIdentity, ProjectScope, Workstream
 from .selector import NAME_PATTERN
@@ -111,6 +112,7 @@ class WorkstreamRepository:
             agent = active_run.agent if active_run else native_agent
             if agent is not None:
                 _validate_persisted_label("agent kind", agent)
+                agent = harness_name(agent)
             matches.append(Workstream(name, agent, max(selected_at, updated_at),
                                       active_run is not None, active_run, workspace_name, root))
         return matches
@@ -128,7 +130,7 @@ def _map_active_run(values: list[object], cwd: Path, now_micros: int) -> ActiveR
         _validate_persisted_label("native session id", native_session)
     return ActiveRunIdentity(
         _uuid_text(run_id, "managed run id"), _uuid_text(workstream_id, "workstream id"),
-        str(agent), str(owner), cwd, str(repo), str(worktree),
+        harness_name(str(agent)), str(owner), cwd, str(repo), str(worktree),
         str(native_session) if native_session is not None else None,
     )
 

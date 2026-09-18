@@ -28,6 +28,13 @@ HARNESS_LABELS = {
     "antigravity": "Antigravity",
 }
 
+HARNESS_AGENT_KINDS = {
+    "claude": "claude-code", "codex": "codex", "opencode": "open-code",
+    "pi": "pi", "crush": "crush", "omp": "omp", "kimi": "kimi-code",
+    "command-code": "command-code", "kiro": "kiro-cli", "grok": "grok",
+    "antigravity": "antigravity-cli",
+}
+
 
 def canonical_harness(value: str) -> str:
     """Return official canonical harness or reject unknown input.
@@ -64,3 +71,23 @@ def harness_label(agent: str) -> str:
         return HARNESS_LABELS[agent]
     except KeyError as error:
         raise PluginError(f"invalid agent {agent!r}: expected supported picker harness") from error
+
+
+def harness_name(value: str) -> str:
+    """Return the plugin harness name for a value, tolerating unknown agents.
+
+    Usage example: ``harness_name("open-code") == "opencode"``.
+    """
+    try:
+        return canonical_harness(value)
+    except PluginError:
+        return value
+
+
+def agent_kind(value: str) -> str:
+    """Return the AI Memory agent kind for a harness or alias.
+
+    Usage example: ``agent_kind("opencode") == "open-code"``.
+    """
+    harness = harness_name(value)
+    return HARNESS_AGENT_KINDS.get(harness, harness)

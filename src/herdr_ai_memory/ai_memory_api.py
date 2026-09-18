@@ -8,6 +8,7 @@ import tomllib
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from .agents import agent_kind
 from .errors import PluginError
 from .models import ActiveRunIdentity
 
@@ -49,7 +50,7 @@ class AiMemoryRunClient:
             found = (workspace, project)
             raise PluginError(f"AI Memory session scope {found!r}: expected workspace and project")
         arguments = [
-            self.executable, "finalize-session", "--agent", identity.agent,
+            self.executable, "finalize-session", "--agent", agent_kind(identity.agent),
             "--workspace", workspace, "--project", project,
             "--session-id", identity.native_session_id, "--json",
         ]
@@ -74,7 +75,7 @@ class AiMemoryRunClient:
 
 
 def _verify_remote_identity(status: dict, identity: ActiveRunIdentity) -> bool:
-    expected = (identity.run_id, identity.workstream_id, identity.agent)
+    expected = (identity.run_id, identity.workstream_id, agent_kind(identity.agent))
     actual = (status.get("run_id"), status.get("workstream_id"), status.get("agent"))
     if actual != expected:
         raise PluginError(f"AI Memory run identity {actual!r}: expected {expected!r}")
