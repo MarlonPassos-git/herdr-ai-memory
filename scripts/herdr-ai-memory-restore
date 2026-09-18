@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Restore plugin-owned commands after Herdr cold session restore."""
+
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from herdr_ai_memory.startup import restore_startup
+
+
+if __name__ == "__main__":
+    raise SystemExit(restore_startup())

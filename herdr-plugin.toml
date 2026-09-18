@@ -5,6 +5,9 @@ min_herdr_version = "0.8.0"
 description = "Launch AI Memory workstreams in current or new Herdr worktrees"
 platforms = ["linux"]
 
+[[startup]]
+command = ["scripts/herdr-ai-memory-restore"]
+
 [[panes]]
 id = "picker"
 title = "AI Memory"

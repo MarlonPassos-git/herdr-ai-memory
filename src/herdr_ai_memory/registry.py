@@ -21,6 +21,7 @@ class LaunchRecord:
     checkout_root: str
     ai_memory_workspace: str | None = None
     ai_memory_project: str | None = None
+    editor_pane_id: str | None = None
 
 
 class LaunchRegistry:
@@ -68,6 +69,10 @@ class LaunchRegistry:
         Usage example: ``registry.for_workspace("w1")``.
         """
         return [item for item in self._read() if item.workspace_id == workspace_id]
+
+    def all(self) -> list[LaunchRecord]:
+        """Return every plugin-owned launch; example: ``registry.all()``."""
+        return self._read()
 
     def _read(self) -> list[LaunchRecord]:
         if not self.path.exists():

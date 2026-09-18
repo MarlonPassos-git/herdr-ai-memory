@@ -201,7 +201,7 @@ def _launch_at_target(selection: Selection, registry: LaunchRegistry, pane_id: s
     def record_launch(agent_pane: str) -> None:
         registry.save(LaunchRecord(selection.workstream_name or "", agent,
                                    workspace_id, agent_pane, str(cwd),
-                                   scope.workspace, scope.project))
+                                   scope.workspace, scope.project, pane_id))
     LayoutBuilder(client).apply(pane_id, tab_id, cwd, command, record_launch)
 
 
@@ -211,7 +211,7 @@ def _restart_agent_pane(selection: Selection, record: LaunchRecord,
                                   record.ai_memory_workspace, record.ai_memory_project)
     replacement = LaunchRecord(selection.workstream_name or "", agent, record.workspace_id,
                                record.pane_id, record.checkout_root, record.ai_memory_workspace,
-                               record.ai_memory_project)
+                               record.ai_memory_project, record.editor_pane_id)
     try:
         HerdrClient(herdr).run(record.pane_id, command)
         registry.save(replacement)

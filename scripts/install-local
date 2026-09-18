@@ -87,6 +87,7 @@ def _entrypoint_pairs(destination_dir: Path) -> tuple[tuple[Path, Path], ...]:
         (ROOT / "scripts/herdr-ai-memory-picker", destination_dir / "herdr-ai-memory-picker"),
         (ROOT / "scripts/herdr-ai-memory-close-workspace", destination_dir / "herdr-ai-memory-close-workspace"),
         (ROOT / "scripts/herdr-ai-memory-workspace-closed", destination_dir / "herdr-ai-memory-workspace-closed"),
+        (ROOT / "scripts/herdr-ai-memory-restore", destination_dir / "herdr-ai-memory-restore"),
         (ROOT / "scripts/herdr-ai-memory-restart-fresh-action",
          destination_dir / "herdr-ai-memory-restart-fresh-action"),
         (ROOT / "scripts/herdr-ai-memory-restart-fresh-confirm",

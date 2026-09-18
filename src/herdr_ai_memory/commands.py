@@ -138,6 +138,22 @@ class HerdrClient:
         except (KeyError, TypeError) as error:
             raise PluginError(f"herdr process-info output {response!r}: expected result.process_info") from error
 
+    def neighbor(self, pane_id: str, direction: str) -> str:
+        """Return an adjacent pane ID; example: ``client.neighbor("w1:p2", "left")``."""
+        response = self.invoke_json([
+            "pane", "neighbor", "--pane", pane_id, "--direction", direction,
+        ])
+        result = response.get("result")
+        if not isinstance(result, dict):
+            raise PluginError(f"herdr neighbor output {response!r}: expected result object")
+        pane = result.get("pane") or result.get("neighbor")
+        if isinstance(pane, dict) and isinstance(pane.get("pane_id"), str):
+            return pane["pane_id"]
+        pane_id_value = result.get("pane_id") or result.get("neighbor_pane_id")
+        if isinstance(pane_id_value, str) and pane_id_value:
+            return pane_id_value
+        raise PluginError(f"herdr neighbor output {response!r}: expected adjacent pane id")
+
     def interrupt(self, pane_id: str) -> None:
         """Send terminal Ctrl-C to one already certified pane.
 
