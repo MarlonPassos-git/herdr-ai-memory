@@ -24,7 +24,7 @@ def open_restart_confirmation(environment: dict[str, str] | None = None) -> int:
         open_source_popup(env, "restart-fresh-confirm", *context)
         return 0
     except (PluginError, OSError) as error:
-        print(f"herdr-ai-memory: restart Fresh não iniciado: {error}", file=sys.stderr)
+        print(f"herdr-ai-memory: restart Fresh not started: {error}", file=sys.stderr)
         return 1
 
 
@@ -38,8 +38,8 @@ def confirm_restart_fresh(environment: dict[str, str] | None = None,
         _restart_confirmed_run(env, reporter)
         return 0
     except (PluginError, OSError) as error:
-        reporter(f"Restart AI Agent Fresh falhou: {error}")
-        waiter("Pressione Enter para fechar…")
+        reporter(f"Restart AI Agent Fresh failed: {error}")
+        waiter("Press Enter to close…")
         return 1
 
 
@@ -63,7 +63,7 @@ def _restart_confirmed_run(environment: dict[str, str], reporter) -> None:
     active_runs = repository.active_for_checkout(checkout)
     if not active_runs and record is not None:
         registry.remove(checkout, record.workstream_name)
-        reporter("Execução já encerrada; iniciando sessão Fresh…")
+        reporter("Run already terminated; starting a Fresh session…")
     else:
         record = finalize_active_run(record, active_runs, checkout, config.database_path,
                                      workspace_id, pane_id, registry, herdr, reporter)

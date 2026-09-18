@@ -216,16 +216,16 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
         command, recreated = resume_command(record, agent, fresh)
     except PluginError as error:
         reporter(
-            f"Não foi possível confirmar '{record.workstream_name}' no checkout "
-            f"({error}); relançando com --workstream…",
+            f"Could not confirm '{record.workstream_name}' in the checkout "
+            f"({error}); relaunching with --workstream…",
         )
         command, recreated = build_agent_command("resume", record.workstream_name, agent,
                                                  fresh, record.ai_memory_workspace,
                                                  record.ai_memory_project), False
     if recreated:
         reporter(
-            f"Workstream '{record.workstream_name}' saiu do escopo deste checkout "
-            "(identidade do repositório mudou); recriando com --new…",
+            f"Workstream '{record.workstream_name}' left the scope of this checkout "
+            "(repository identity changed); recreating with --new…",
         )
     HerdrClient(herdr).run(record.pane_id, command)
     replacement = replace(record, agent=agent)

@@ -31,7 +31,7 @@ def open_command_palette(environment: dict[str, str] | None = None) -> int:
         open_source_popup(env, ENTRYPOINT, *context)
         return 0
     except (PluginError, OSError) as error:
-        print(f"herdr-ai-memory: paleta não iniciada: {error}", file=sys.stderr)
+        print(f"herdr-ai-memory: palette not started: {error}", file=sys.stderr)
         return 1
 
 
@@ -47,8 +47,8 @@ def run_command_palette(environment: dict[str, str] | None = None,
     try:
         return _run_palette(env, choose, reader, reporter, waiter)
     except (PluginError, OSError) as error:
-        reporter(f"Paleta de comandos falhou: {error}")
-        waiter("Pressione Enter para fechar…")
+        reporter(f"Command palette failed: {error}")
+        waiter("Press Enter to close…")
         return 1
 
 
@@ -58,7 +58,7 @@ def enabled_commands(config: PluginConfig) -> tuple[tuple[str, str], ...]:
     if config.restart_fresh_action_enabled:
         commands.append(("restart-fresh-confirm", "Restart AI Agent Fresh"))
     if config.switch_agent_action_enabled:
-        commands.append(("switch-agent-confirm", "Trocar agente"))
+        commands.append(("switch-agent-confirm", "Switch agent"))
     return tuple(commands)
 
 
@@ -79,7 +79,7 @@ def palette_fzf_arguments() -> list[str]:
     """Return palette keyboard contract; example: ``palette_fzf_arguments()``."""
     return [
         "fzf", "--ansi", "--disabled", "--delimiter=\t", "--with-nth=2..",
-        "--prompt=Comandos> ", "--header=Comandos do AI Memory · Enter executa · q cancela",
+        "--prompt=Commands> ", "--header=AI Memory commands · Enter runs · q cancels",
         "--bind=j:down,k:up,q:abort", "--bind=start:pos(1)",
     ]
 
@@ -89,7 +89,7 @@ def _run_palette(environment: dict[str, str], chooser, reader, reporter, waiter)
     config_path = Path(environment["HERDR_PLUGIN_CONFIG_DIR"]) / "config.toml"
     commands = enabled_commands(load_config(config_path))
     if not commands:
-        reporter("Nenhum comando de pane habilitado.")
+        reporter("No pane command enabled.")
         return 0
     target = chooser(commands)
     if target is None:

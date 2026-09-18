@@ -29,9 +29,9 @@ class ManagedBinding:
 MANAGED_BINDINGS = (
     ManagedBinding("restart-fresh-action", "prefix+f", "restart-codex-fresh",
                    "Restart AI Agent Fresh"),
-    ManagedBinding("switch-agent-action", "prefix+a", "switch-agent", "Trocar agente"),
+    ManagedBinding("switch-agent-action", "prefix+a", "switch-agent", "Switch agent"),
     ManagedBinding("command-palette-action", "prefix+m", "command-palette",
-                   "Comandos do AI Memory"),
+                   "AI Memory commands"),
 )
 BINDING_BY_ID = {binding.id: binding for binding in MANAGED_BINDINGS}
 

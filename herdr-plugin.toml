@@ -26,7 +26,7 @@ command = ["herdr-ai-memory-restart-fresh-confirm"]
 
 [[panes]]
 id = "switch-agent-confirm"
-title = "Trocar agente"
+title = "Switch agent"
 placement = "popup"
 width = 60
 height = 14
@@ -34,7 +34,7 @@ command = ["herdr-ai-memory-switch-agent-confirm"]
 
 [[panes]]
 id = "command-palette"
-title = "Comandos do AI Memory"
+title = "AI Memory commands"
 placement = "popup"
 width = 64
 height = 18
@@ -49,14 +49,14 @@ command = ["herdr-ai-memory-restart-fresh-action"]
 
 [[actions]]
 id = "switch-agent"
-title = "Trocar agente"
+title = "Switch agent"
 description = "Finalize the managed AI Memory run and start another harness in the original pane"
 contexts = ["pane"]
 command = ["herdr-ai-memory-switch-agent-action"]
 
 [[actions]]
 id = "command-palette"
-title = "Comandos do AI Memory"
+title = "AI Memory commands"
 description = "Run an enabled AI Memory pane command with the original pane context"
 contexts = ["pane"]
 command = ["herdr-ai-memory-palette-action"]

@@ -159,8 +159,8 @@ def _termination_result(name: str, workstreams, cwd: Path, workspace_id: str,
                                       herdr, registry, database_path)
         return True, record
     except PluginError as error:
-        print(f"Erro ao encerrar: {error}")
-        input("Pressione Enter para voltar à lista…")
+        print(f"Termination failed: {error}")
+        input("Press Enter to return to the list…")
         return False, None
 
 
@@ -217,8 +217,8 @@ def _restart_agent_pane(selection: Selection, record: LaunchRecord,
         registry.save(replacement)
         return True
     except PluginError as error:
-        print(f"Execução encerrada, mas sessão Fresh não iniciou: {error}")
-        input("Pressione Enter para voltar à lista…")
+        print(f"Run terminated, but the Fresh session did not start: {error}")
+        input("Press Enter to return to the list…")
         return False
 
 

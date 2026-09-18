@@ -31,7 +31,7 @@ def open_switch_agent(environment: dict[str, str] | None = None) -> int:
         open_source_popup(env, ENTRYPOINT, *context)
         return 0
     except (PluginError, OSError) as error:
-        print(f"herdr-ai-memory: troca de agente não iniciada: {error}", file=sys.stderr)
+        print(f"herdr-ai-memory: switch agent not started: {error}", file=sys.stderr)
         return 1
 
 
@@ -46,8 +46,8 @@ def confirm_switch_agent(environment: dict[str, str] | None = None,
         _switch_confirmed_run(env, choose, reader, reporter)
         return 0
     except (PluginError, OSError) as error:
-        reporter(f"Troca de agente falhou: {error}")
-        waiter("Pressione Enter para fechar…")
+        reporter(f"Switch agent failed: {error}")
+        waiter("Press Enter to close…")
         return 1
 
 
@@ -78,17 +78,17 @@ def render_switch_agent_rows(agents: tuple[str, ...], current: str | None) -> li
 
     Usage example: ``render_switch_agent_rows(("codex",), "codex")``.
     """
-    return [f"{agent}\t{harness_label(agent)}{' (atual)' if agent == current else ''}"
+    return [f"{agent}\t{harness_label(agent)}{' (current)' if agent == current else ''}"
             for agent in agents]
 
 
 def switch_agent_fzf_arguments(fresh: bool = False, row_position: int = 1) -> list[str]:
     """Return switch-agent keyboard contract; example: ``switch_agent_fzf_arguments()``."""
-    fresh_state = "ON — nova sessão" if fresh else "OFF — continuar sessão"
-    header = (f"Fresh: {fresh_state} · f alterna · j/k navegam · Enter confirma · q cancela")
+    fresh_state = "ON — new session" if fresh else "OFF — continue session"
+    header = (f"Fresh: {fresh_state} · f toggles · j/k navigate · Enter confirms · q cancels")
     return [
         "fzf", "--ansi", "--disabled", "--delimiter=\t", "--with-nth=2..",
-        "--prompt=Trocar agente> ", f"--header={header}", "--expect=enter,f",
+        "--prompt=Switch agent> ", f"--header={header}", "--expect=enter,f",
         "--bind=j:down,k:up,q:abort", f"--bind=start:pos({row_position})",
     ]
 
@@ -152,12 +152,12 @@ def _agent_choices(available: tuple[str, ...], current: str | None) -> tuple[str
 def _switch_prompt(record, candidates, current: str | None, target: str, fresh: bool) -> str:
     name = record.workstream_name if record is not None else candidates[0].name
     target_label = harness_label(target) + (" Fresh" if fresh else "")
-    return f"Encerrar execução '{name}' ({_agent_label(current)}) e iniciar {target_label}? [y/N] "
+    return f"Terminate run '{name}' ({_agent_label(current)}) and start {target_label}? [y/N] "
 
 
 def _agent_label(agent: str | None) -> str:
     if agent is None:
-        return "sem agente"
+        return "no agent"
     try:
         return harness_label(canonical_harness(agent))
     except PluginError:

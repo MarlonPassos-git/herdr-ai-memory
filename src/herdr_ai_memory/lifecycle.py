@@ -46,10 +46,10 @@ class RunTerminator:
         if snapshot is not None and record is not None:
             endpoint, token = self._terminate_process(identity, record, snapshot)
         else:
-            self.reporter("Processo ausente; liberando lease obsoleto…")
+            self.reporter("Process missing; releasing stale lease…")
         self.api.cancel(identity, endpoint, token)
         self.registry.remove(checkout, workstream.name)
-        self.reporter("Execução encerrada.")
+        self.reporter("Run terminated.")
         return record
 
     def _resolve_record(self, workstream: Workstream, checkout: Path, workspace_id: str,
@@ -113,7 +113,7 @@ class RunTerminator:
         if info.get("foreground_process_group_id") != initial.process_group:
             return self._terminate_orphaned_wrapper(identity, record, initial)
         certificate = self._certify(identity, record, initial)
-        self.reporter("Enviando interrupção graciosa…")
+        self.reporter("Sending graceful interrupt…")
         self.herdr.interrupt(record.pane_id)
         if self._wait_for_exit(initial.pid, initial.start_ticks, GRACEFUL_EXIT_ATTEMPTS):
             return certificate
@@ -131,7 +131,7 @@ class RunTerminator:
 
     def _terminate_orphaned_wrapper(self, identity: ActiveRunIdentity, record: LaunchRecord,
                                     initial: ProcessSnapshot) -> tuple[str | None, str | None]:
-        self.reporter("Agente já saiu; encerrando wrapper órfão…")
+        self.reporter("Agent already exited; terminating orphaned wrapper…")
         self.api.finalize_session(identity, record.ai_memory_workspace,
                                   record.ai_memory_project)
         self._signal_verified_wrapper(identity, record, initial, GRACEFUL_SIGNAL, "SIGTERM")
@@ -174,7 +174,7 @@ class RunTerminator:
         info = self._certify_wrapper_pane(identity, record, current)
         if require_foreground:
             _verify_foreground_wrapper(info, current, self.procfs)
-        self.reporter(f"Wrapper persistiu; enviando {label}…")
+        self.reporter(f"Wrapper persisted; sending {label}…")
         self.procfs.signal_group(current.process_group, signal_number)
 
 

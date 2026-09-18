@@ -25,9 +25,9 @@ def close_active_workspace(environment: dict[str, str] | None = None) -> int:
         _close_workspace(dict(os.environ) if environment is None else dict(environment))
         return 0
     except (PluginError, OSError) as error:
-        print(f"herdr-ai-memory: workspace mantido aberto: {error}", file=sys.stderr)
+        print(f"herdr-ai-memory: workspace kept open: {error}", file=sys.stderr)
         if sys.stdin.isatty():
-            input("Pressione Enter para fechar este aviso…")
+            input("Press Enter to dismiss this notice…")
         return 1
 
 

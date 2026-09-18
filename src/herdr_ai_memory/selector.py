@@ -100,7 +100,7 @@ class WorkstreamSelector:
             return None
         source = _agent_display_name(selected.latest_agent)
         target = harness_label(target_agent)
-        prompt = (f"Encerrar e sincronizar '{selected.name}' ({source}) antes de iniciar "
+        prompt = (f"Terminate and sync '{selected.name}' ({source}) before starting "
                   f"{target} Fresh? [y/N]: ")
         if not confirm(prompt, self.confirm_reader):
             return None
@@ -111,7 +111,7 @@ class WorkstreamSelector:
         if not selected.active:
             return None
         agent = _agent_display_name(selected.latest_agent)
-        prompt = f"Encerrar execução '{selected.name}' ({agent})? [y/N]: "
+        prompt = f"Terminate run '{selected.name}' ({agent})? [y/N]: "
         if not confirm(prompt, self.confirm_reader):
             return None
         return Selection("terminate", selected.name, checkout_root=selected.checkout_root)
@@ -149,7 +149,7 @@ class WorkstreamSelector:
 
     def _read_new_name(self, duplicate_check: Callable[[str], bool]) -> str:
         while True:
-            candidate = self.input_reader("Novo workstream: ").strip()
+            candidate = self.input_reader("New workstream: ").strip()
             error = validate_new_name(candidate, duplicate_check)
             if error is None:
                 return candidate
@@ -170,9 +170,9 @@ def validate_new_name(name: str, duplicate_check: Callable[[str], bool]) -> str 
     Usage example: ``validate_new_name("feature", lambda _: False) is None``.
     """
     if not NAME_PATTERN.fullmatch(name):
-        return f"nome {name!r} inválido: esperado ^[a-z0-9][a-z0-9._-]{{0,63}}$"
+        return f"invalid name {name!r}: expected ^[a-z0-9][a-z0-9._-]{{0,63}}$"
     if duplicate_check(name):
-        return f"nome {name!r} duplicado: esperado nome novo neste checkout"
+        return f"duplicate name {name!r}: expected a new name in this checkout"
     return None
 
 
@@ -181,9 +181,9 @@ def render_rows(workstreams: list[Workstream]) -> list[str]:
 
     Usage example: ``render_rows([])[0].startswith('__new__')``.
     """
-    rows = ["__new__\t+ Novo workstream"]
+    rows = ["__new__\t+ New workstream"]
     if not workstreams:
-        rows.append("__empty__\t\x1b[2mNenhum workstream neste checkout\x1b[0m")
+        rows.append("__empty__\t\x1b[2mNo workstream in this checkout\x1b[0m")
         return rows
     duplicate_names = [item.name for item in workstreams]
     for index, item in enumerate(workstreams):
@@ -192,7 +192,7 @@ def render_rows(workstreams: list[Workstream]) -> list[str]:
         checkout = f" [{item.checkout_root.name}]" if item.checkout_root else ""
         label = f"{item.name:<24} {agent:<14} {activity}{checkout}"
         row_id = item.name if duplicate_names.count(item.name) == 1 else f"{item.name}@@{index}"
-        rows.append(f"{row_id}\t\x1b[2m{label}  [em uso]\x1b[0m" if item.active else f"{row_id}\t{label}")
+        rows.append(f"{row_id}\t\x1b[2m{label}  [in use]\x1b[0m" if item.active else f"{row_id}\t{label}")
     return rows
 
 
@@ -215,14 +215,14 @@ def _row_position(lines: list[str], selected_id: str | None) -> int | None:
 def fzf_arguments(fresh: bool = True, row_position: int | None = None,
                   agent: str = "codex", worktree: bool = False) -> list[str]:
     """Return picker keyboard contract; example: ``fzf_arguments()[0] == "fzf"``."""
-    fresh_state = "ON — nova sessão" if fresh else "OFF — continuar sessão"
-    navigation = "j/k navegam · l/Enter abre/reinicia Fresh · x encerra [em uso]"
+    fresh_state = "ON — new session" if fresh else "OFF — continue session"
+    navigation = "j/k navigate · l/Enter opens/restarts Fresh · x terminates [in use]"
     agent_state = harness_label(agent)
-    worktree_state = "ON — só novo" if worktree else "OFF"
-    normal_footer = (f"Agente: {agent_state} · a escolhe · Fresh: {fresh_state} · f alterna · "
-                     f"Worktree: {worktree_state} · w alterna · {navigation} · "
-                     "h/q cancela · n novo · / busca")
-    search_footer = "Busca: digite para filtrar · Esc volta ao modo normal"
+    worktree_state = "ON — new only" if worktree else "OFF"
+    normal_footer = (f"Agent: {agent_state} · a chooses · Fresh: {fresh_state} · f toggles · "
+                     f"Worktree: {worktree_state} · w toggles · {navigation} · "
+                     "h/q cancels · n new · / search")
+    search_footer = "Search: type to filter · Esc returns to normal mode"
     enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,f,w,x,a,h,q,n,/)+rebind(esc)"
     leave_search = (f"esc:disable-search+clear-query+change-header({normal_footer})"
                     "+rebind(j,k,l,f,w,x,a,h,q,n,/)+unbind(esc)")
@@ -239,14 +239,14 @@ def agent_fzf_arguments(row_position: int) -> list[str]:
     """Return fzf argv for explicit agent choice; example: ``agent_fzf_arguments(1)``."""
     return [
         "fzf", "--ansi", "--disabled", "--delimiter=\t", "--with-nth=2..",
-        "--prompt=Agente> ", "--header=Escolha agente · j/k navegam · Enter confirma · q cancela",
+        "--prompt=Agent> ", "--header=Choose agent · j/k navigate · Enter confirms · q cancels",
         "--bind=j:down,k:up,q:abort", f"--bind=start:pos({row_position})",
     ]
 
 
 def _agent_display_name(agent: str | None) -> str:
     if agent is None:
-        return "sem agente"
+        return "no agent"
     try:
         return harness_label(canonical_harness(agent))
     except PluginError:

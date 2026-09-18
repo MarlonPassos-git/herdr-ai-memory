@@ -37,4 +37,4 @@ def validate_worktree_branch(cwd: Path, branch: str,
     )
     if result.returncode == 0:
         return None
-    return f"branch {branch!r} inválida: esperado nome aceito por git check-ref-format --branch"
+    return f"invalid branch {branch!r}: expected a name accepted by git check-ref-format --branch"
