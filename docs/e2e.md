@@ -60,6 +60,34 @@ roda o container; dentro dele, o mesmo script roda como `--worker`, cria o
 sandbox temporário, executa o cenário e limpa tudo. No modo `native`, o papel
 de worker roda direto no host.
 
+## Organização
+
+`scripts/run_e2e.py` é um wrapper fino; a implementação vive no pacote `e2e/`:
+
+```text
+e2e/
+├── cli.py            # argparse, build da imagem, dispatch docker/native, worker
+├── config.py         # ROOT, PLUGIN_ID e versões pinadas
+├── fakes.py          # harness e fzf determinísticos
+├── registry.py       # decorator @scenario
+├── sandbox.py        # Sandbox isolado (HOME/XDG, servidores, waits, popup)
+├── support.py        # fixtures e asserções dos cenários de launch
+└── scenarios/
+    ├── doctor.py
+    ├── launch.py     # launch-smoke, popup-smoke
+    ├── lifecycle.py  # terminate-*, workspace-closed, startup-restore, close-workspace
+    ├── picker.py     # picker-agent, picker-fresh, picker-new
+    ├── panes.py      # switch-agent, restart-fresh, palette, actions-disabled
+    ├── worktree.py
+    └── installer.py  # install-local
+```
+
+Responsabilidades separadas: o sandbox e os fakes não conhecem cenários; os
+cenários são funções que recebem um `Sandbox` e não conhecem argparse nem
+Docker; o CLI não conhece detalhes de Herdr/AI Memory. Um módulo novo de
+cenário importa `e2e.registry`/`e2e.support` e é registrado ao ser importado
+por `e2e/scenarios/__init__.py`.
+
 ## Arquitetura do sandbox
 
 Componentes reais: Herdr (`herdr server` headless), AI Memory (`ai-memory init`
@@ -212,3 +240,6 @@ mas não há ganho que justifique agora.
   antes de qualquer asserção de layout.
 - Logs de falha saem no stderr; use `--keep` no modo native para inspeção
   completa.
+- Os cenários são funções `scenario(sandbox)` sem dependência de framework; se
+  o projeto adotar pytest no futuro, basta um `conftest.py` expondo
+  `@pytest.fixture def sandbox()` sem reescrever a lógica.
