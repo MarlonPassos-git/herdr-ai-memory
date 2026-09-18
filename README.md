@@ -142,14 +142,19 @@ nunca foi sincronizado antes da expiração.
 sucesso. Falha mantém workspace aberto com erro. Cancelar confirmação de `x` não
 altera processo, pane, banco ou layout.
 
+Confirmações `[y/N]` respondem com uma tecla, sem Enter: `y`/`Y` confirma,
+`n`/`N` cancela e `Esc` cancela. Outras teclas e combinações de terminal são
+ignoradas, e entrada por pipe continua aceitando uma linha.
+
 ### Ações de pane
 
 `prefix+f` mantém a Action `Restart AI Agent Fresh`: finaliza a run certificada e
 reinicia o mesmo harness com `--fresh`. `prefix+a` abre `Trocar agente`: lista os
 mesmos harnesses do seletor com o agente atual marcado `(atual)`, tecla `f`
 alterna `Fresh: OFF/ON` (padrão OFF) e `Enter` confirma; escolher o agente atual
-ou `q`/`Esc` cancela. Ao trocar com run ativa, plugin pede `y/N`, encerra a run
-com o mesmo fluxo fail-closed e inicia o alvo no pane do agente preservando
+ou `q`/`Esc` cancela. Ao trocar com run ativa, plugin pede confirmação (`y`
+confirma, `n`/`Esc` cancela), encerra a run com o mesmo fluxo fail-closed e
+inicia o alvo no pane do agente preservando
 `editor_pane_id`, workspace e escopo AI Memory. Sem run ativa mas com registro no
 workspace, o alvo inicia direto. Com `Fresh: OFF`, o AI Memory retoma a sessão
 nativa do harness alvo ou injeta o histórico portável do workstream; `Fresh: ON`

@@ -48,10 +48,17 @@ declaradas no manifesto visíveis mesmo quando o recurso está desativado.
 `prefix+a` abre lista com os mesmos harnesses do seletor (`agent_selector`), com o
 agente atual marcado `(atual)`. `f` alterna `Fresh: OFF/ON` (padrão OFF), `Enter`
 confirma, escolher o agente atual cancela e `q`/`Esc` cancela. Trocar para outro
-harness pede `y/N` quando existe run ativa, encerra a run certificada e inicia o
-alvo no mesmo pane. Sem run ativa mas com registro no workspace, inicia o alvo
-direto. Com `Fresh: OFF`, o AI Memory retoma a sessão nativa do harness alvo ou
-injeta o histórico portável do workstream; `Fresh: ON` força sessão nova.
+harness pede confirmação quando existe run ativa, encerra a run certificada e
+inicia o alvo no mesmo pane. Sem run ativa mas com registro no workspace, inicia
+o alvo direto. Com `Fresh: OFF`, o AI Memory retoma a sessão nativa do harness
+alvo ou injeta o histórico portável do workstream; `Fresh: ON` força sessão nova.
+
+## Confirmações
+
+Prompt `[y/N]` responde com uma tecla, sem Enter: `y`/`Y` confirma, `n`/`N`
+cancela e `Esc` cancela. Outras teclas e combinações de terminal são ignoradas.
+Entrada por pipe continua aceitando uma linha `y`. Vale para as confirmações do
+seletor (Fresh e `x`), do Restart AI Agent Fresh e da Troca de agente.
 
 ## Identidade do repositório e retomada
 
