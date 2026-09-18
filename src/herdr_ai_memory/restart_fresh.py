@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 from .config import load_config
+from .confirmation import confirm, read_confirmation_key
 from .database import WorkstreamRepository
 from .errors import PluginError
 from .pane_actions import (
@@ -28,17 +29,17 @@ def open_restart_confirmation(environment: dict[str, str] | None = None) -> int:
 
 
 def confirm_restart_fresh(environment: dict[str, str] | None = None,
-                          reader=input, reporter=print) -> int:
+                          reader=read_confirmation_key, reporter=print, waiter=input) -> int:
     """Confirm and restart current run; example: ``confirm_restart_fresh(os.environ)``."""
     env = dict(os.environ) if environment is None else dict(environment)
-    if reader("Restart AI Agent Fresh? [y/N] ") not in {"y", "Y"}:
+    if not confirm("Restart AI Agent Fresh? [y/N] ", reader):
         return 0
     try:
         _restart_confirmed_run(env, reporter)
         return 0
     except (PluginError, OSError) as error:
         reporter(f"Restart AI Agent Fresh falhou: {error}")
-        reader("Pressione Enter para fechar…")
+        waiter("Pressione Enter para fechar…")
         return 1
 
 

@@ -6,12 +6,14 @@ import re
 import subprocess
 
 from .agents import canonical_harness, harness_label
+from .confirmation import confirm, read_confirmation_key
 from .errors import PluginError
 from .models import Selection, Workstream
 
 NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 FzfExecutor = Callable[..., subprocess.CompletedProcess[str]]
 BranchValidator = Callable[[str], str | None]
+ConfirmationReader = Callable[[str], str]
 
 
 def _accept_branch(_branch: str) -> str | None:
@@ -28,8 +30,9 @@ class WorkstreamSelector:
 
     def __init__(self, executor: FzfExecutor = subprocess.run, input_reader=input,
                  agents: tuple[str, ...] = ("codex",), initial_agent: str = "codex",
-                 branch_validator: BranchValidator = _accept_branch):
-        """Inject fzf process and interactive name reader.
+                 branch_validator: BranchValidator = _accept_branch,
+                 confirm_reader: ConfirmationReader = read_confirmation_key):
+        """Inject fzf process, interactive readers and branch validator.
 
         Usage example: ``WorkstreamSelector(subprocess.run, input)``.
         """
@@ -40,6 +43,7 @@ class WorkstreamSelector:
         self.agents = agents
         self.selected_agent = initial_agent
         self.branch_validator = branch_validator
+        self.confirm_reader = confirm_reader
 
     def choose(self, workstreams: list[Workstream], duplicate_check: Callable[[str], bool]) -> Selection:
         """Run picker until actionable; example: ``selector.choose([], lambda _: False)``."""
@@ -98,7 +102,7 @@ class WorkstreamSelector:
         target = harness_label(target_agent)
         prompt = (f"Encerrar e sincronizar '{selected.name}' ({source}) antes de iniciar "
                   f"{target} Fresh? [y/N]: ")
-        if self.input_reader(prompt).strip().lower() not in {"y", "yes", "s", "sim"}:
+        if not confirm(prompt, self.confirm_reader):
             return None
         return Selection("restart_fresh", selected.name, True, target_agent,
                          checkout_root=selected.checkout_root)
@@ -108,7 +112,7 @@ class WorkstreamSelector:
             return None
         agent = _agent_display_name(selected.latest_agent)
         prompt = f"Encerrar execução '{selected.name}' ({agent})? [y/N]: "
-        if self.input_reader(prompt).strip().lower() not in {"y", "yes", "s", "sim"}:
+        if not confirm(prompt, self.confirm_reader):
             return None
         return Selection("terminate", selected.name, checkout_root=selected.checkout_root)
 

@@ -8,6 +8,7 @@ import sys
 
 from .agents import HARNESS_EXECUTABLES, canonical_harness, harness_label, resolve_picker_harnesses
 from .config import load_config
+from .confirmation import confirm, read_confirmation_key
 from .database import WorkstreamRepository
 from .errors import PluginError
 from .pane_actions import (
@@ -37,7 +38,7 @@ def open_switch_agent(environment: dict[str, str] | None = None) -> int:
 def confirm_switch_agent(environment: dict[str, str] | None = None,
                          chooser: Callable[[tuple[str, ...], str | None],
                                            tuple[str, bool] | None] | None = None,
-                         reader=input, reporter=print) -> int:
+                         reader=read_confirmation_key, reporter=print, waiter=input) -> int:
     """Choose and switch the managed harness; example: ``confirm_switch_agent(os.environ)``."""
     env = dict(os.environ) if environment is None else dict(environment)
     choose = choose_switch_agent if chooser is None else chooser
@@ -46,7 +47,7 @@ def confirm_switch_agent(environment: dict[str, str] | None = None,
         return 0
     except (PluginError, OSError) as error:
         reporter(f"Troca de agente falhou: {error}")
-        reader("Pressione Enter para fechar…")
+        waiter("Pressione Enter para fechar…")
         return 1
 
 
@@ -113,8 +114,10 @@ def _switch_confirmed_run(environment: dict[str, str], chooser, reader, reporter
     target, fresh = choice
     if target == current:
         return
-    if candidates and reader(_switch_prompt(record, candidates, current, target, fresh)) not in {"y", "Y"}:
-        return
+    if candidates:
+        prompt = _switch_prompt(record, candidates, current, target, fresh)
+        if not confirm(prompt, reader):
+            return
     if record is None and not candidates:
         raise PluginError(f"pane {pane_id!r}: expected recorded or certified managed launch")
     herdr = herdr_executable(environment)

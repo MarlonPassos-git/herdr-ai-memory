@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 from .config import load_config
+from .confirmation import read_confirmation_key
 from .errors import PluginError
 from .models import PluginConfig
 from .pane_actions import action_context, open_source_popup
@@ -36,7 +37,7 @@ def open_command_palette(environment: dict[str, str] | None = None) -> int:
 
 def run_command_palette(environment: dict[str, str] | None = None,
                         chooser: Callable[[tuple[tuple[str, str], ...]], str | None] | None = None,
-                        reader=input, reporter=print) -> int:
+                        reader=read_confirmation_key, reporter=print, waiter=input) -> int:
     """List enabled commands and run the chosen one in this popup.
 
     Usage example: ``run_command_palette(os.environ)``.
@@ -44,10 +45,10 @@ def run_command_palette(environment: dict[str, str] | None = None,
     env = dict(os.environ) if environment is None else dict(environment)
     choose = choose_palette_command if chooser is None else chooser
     try:
-        return _run_palette(env, choose, reader, reporter)
+        return _run_palette(env, choose, reader, reporter, waiter)
     except (PluginError, OSError) as error:
         reporter(f"Paleta de comandos falhou: {error}")
-        reader("Pressione Enter para fechar…")
+        waiter("Pressione Enter para fechar…")
         return 1
 
 
@@ -83,7 +84,7 @@ def palette_fzf_arguments() -> list[str]:
     ]
 
 
-def _run_palette(environment: dict[str, str], chooser, reader, reporter) -> int:
+def _run_palette(environment: dict[str, str], chooser, reader, reporter, waiter) -> int:
     require_runtime_context(environment)
     config_path = Path(environment["HERDR_PLUGIN_CONFIG_DIR"]) / "config.toml"
     commands = enabled_commands(load_config(config_path))
@@ -93,15 +94,15 @@ def _run_palette(environment: dict[str, str], chooser, reader, reporter) -> int:
     target = chooser(commands)
     if target is None:
         return 0
-    return _dispatch_command(environment, target, reader, reporter)
+    return _dispatch_command(environment, target, reader, reporter, waiter)
 
 
 def _dispatch_command(environment: dict[str, str], command_id: str,
-                      reader, reporter) -> int:
+                      reader, reporter, waiter) -> int:
     if command_id == "restart-fresh-confirm":
-        return confirm_restart_fresh(environment, reader, reporter)
+        return confirm_restart_fresh(environment, reader, reporter, waiter)
     if command_id == "switch-agent-confirm":
-        return confirm_switch_agent(environment, reader=reader, reporter=reporter)
+        return confirm_switch_agent(environment, reader=reader, reporter=reporter, waiter=waiter)
     raise PluginError(f"command {command_id!r}: expected known palette entrypoint")
 
 
