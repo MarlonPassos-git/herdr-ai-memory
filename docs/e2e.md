@@ -4,9 +4,9 @@ Suíte opt-in que exercita **Herdr e AI Memory reais** em sandbox isolado, sem
 substituir os testes atuais. Implementada em `scripts/run_e2e.py` com imagem
 Docker própria.
 
-Status: `doctor`, `launch-smoke`, `popup-smoke`, `terminate-smoke`,
-`terminate-stale`, `workspace-closed`, `startup-restore` e `worktree`
-implementados e verdes em Docker e no host. Nada aqui roda no
+Status: 17 cenários implementados e verdes em Docker e no host, cobrindo
+todos os entrypoints do manifesto: launcher, picker e seus menus, hooks,
+ações de pane, paleta, fechamento de workspace e instalador. Nada aqui roda no
 `python3 scripts/run_tests.py`.
 
 ## Objetivo
@@ -38,15 +38,9 @@ Requisitos: Linux e Docker. Sem Docker, use `--sandbox native` com `herdr` e
 
 ```bash
 python3 scripts/run_e2e.py build     # constrói a imagem (uma vez)
-python3 scripts/run_e2e.py list
+python3 scripts/run_e2e.py list      # todos os cenários e o que cada um faz
 python3 scripts/run_e2e.py doctor
-python3 scripts/run_e2e.py launch-smoke
-python3 scripts/run_e2e.py popup-smoke
-python3 scripts/run_e2e.py terminate-smoke
-python3 scripts/run_e2e.py terminate-stale
-python3 scripts/run_e2e.py workspace-closed
-python3 scripts/run_e2e.py startup-restore
-python3 scripts/run_e2e.py worktree
+python3 scripts/run_e2e.py switch-agent   # e qualquer outro nome do list
 ```
 
 Opções:
@@ -124,6 +118,15 @@ python3 scripts/run_e2e.py doctor --image herdr-ai-memory-e2e:0.9.1
 | `workspace-closed` | Fecha o workspace com uma run ativa e deixa o hook `workspace.closed` rodar | Workspace removido, hook registrado com sucesso em `plugin log list`, lease recuperada (`expired`), registry limpo |
 | `startup-restore` | Reinicia o servidor Herdr e verifica a reidratação pelo hook `startup` | 3 panes restaurados, hook `startup` com sucesso, lease antiga cancelada e harness reaplicado (novo `start` no log) |
 | `worktree` | Cria worktree Git real pelo picker (`w` + novo nome) e lança nela | Workspace novo com 3 panes, checkout em `git worktree list`, registry com o novo checkout, harness executado |
+| `switch-agent` | Invoca a Action `Trocar agente` e executa a confirmação direta (`y`) | Log da action `succeeded`, pane reaproveitado, argv do wrapper com `claude`, registry com o novo agente |
+| `restart-fresh` | Invoca a Action `Restart AI Agent Fresh` e executa a confirmação direta | Log da action `succeeded`, relaunch no mesmo pane com `--fresh` no argv |
+| `palette` | Invoca a Action da paleta e despacha `Restart AI Agent Fresh` pelo entrypoint da paleta | Log da action `succeeded`, comando habilitado executado (`--fresh` no argv) |
+| `close-workspace` | Executa `herdr-ai-memory-close-workspace` com o contexto da workspace ativa | Workspace fechado, run finalizada, registry limpo |
+| `picker-agent` | Abre o picker, usa `a` para escolher `claude` e retoma o workstream | argv do wrapper com `claude`, registry atualizado |
+| `picker-fresh` | Abre o picker, usa `f` para desligar Fresh e retoma | argv do wrapper sem `--fresh` |
+| `picker-new` | Abre o picker, usa `n` para criar `extra` no checkout atual | 3 panes, registry com `extra`, workstream listado pelo AI Memory |
+| `actions-disabled` | Configura as duas Actions como desabilitadas e invoca cada uma | Logs `failed` com o erro de configuração, paleta sem comandos habilitados |
+| `install-local` | Instala e desinstala o wiring local num HOME isolado | Entrypoints simbólicos, bindings `prefix+f/a/m` marcados no config do Herdr, plugin linkado/deslinkado |
 
 O popup abre e executa o picker **mesmo sem cliente TUI anexado**: o
 `plugin pane open` retorna `ok` e o processo do entrypoint roda. Com um cliente
@@ -145,22 +148,27 @@ Roadmap restante: cenário interativo com fzf/TUI real e execução em CI.
 - `herdr pane list`, `pane run`, `pane wait-output` para estado real.
 - `launches.json` e o SQLite do sandbox para estado do plugin.
 - Espera com deadline (`Sandbox.wait_until`) em vez de `sleep` fixo.
+- Antes de encerrar/trocar uma run, os cenários esperam o `pane process-info`
+  reportar o filho foreground do wrapper: o Herdr atualiza essa lista com
+  atraso dentro do container, e o plugin certifica exatamente esse filho.
 - Em falha, o runner imprime o tail dos logs do sandbox (Herdr, AI Memory,
   harness).
 
 ## Fakes
 
-- **Harness** (`codex` no PATH do sandbox): processo Python único (sem
-  `sleep`/filhos, porque o plugin certifica exatamente um filho foreground com
-  `AI_MEMORY_RUN_ID`/`AI_MEMORY_WORKSTREAM_ID`), registra eventos no log e fica
-  vivo até receber sinal. Modos: `stay` (padrão; sai com INT/TERM),
+- **Harness** (`codex` e `claude` no PATH do sandbox): processo Python único
+  (sem `sleep`/filhos, porque o plugin certifica exatamente um filho foreground
+  com `AI_MEMORY_RUN_ID`/`AI_MEMORY_WORKSTREAM_ID`), registra eventos no log e
+  fica vivo até receber sinal. Modos: `stay` (padrão; sai com INT/TERM),
   `stubborn` (ignora INT/TERM) e `exit` (sai na hora, usado para criar o
   workstream de referência já finalizado).
 - **fzf**: lê stdin e escolhe a linha indicada por `E2E_FZF_PICK` (ou a
-  primeira linha real), respeitando `--expect`. A tecla vem de `E2E_FZF_KEYS`
-  (lista avançada a cada chamada via `E2E_FZF_KEY_FILE`), o que permite
-  `x` para encerrar e `q` para sair no mesmo fluxo. O fzf real fica instalado
-  na imagem para um cenário interativo futuro, mas automação não depende de TTY.
+  primeira linha real), respeitando `--expect`. Com `E2E_FZF_PICKS` e
+  `E2E_FZF_KEYS` (listas separadas por vírgula e avançadas a cada chamada via
+  `E2E_FZF_KEY_FILE`) um mesmo fluxo responde vários seletores — é assim que
+  `x`/`q`, `a`/agente, `f`/Fresh e `n`/novo são exercitados. O fzf real fica
+  instalado na imagem para um cenário interativo futuro, mas automação não
+  depende de TTY.
 
 Herdr, git, PTYs, `/proc`, SQLite e o HTTP do AI Memory permanecem reais.
 
@@ -187,10 +195,11 @@ mas não há ganho que justifique agora.
 
 - Não valida o harness/LLM real; valida transporte, layout, popup e ciclo de
   vida. A acceptance real de harness do AI Memory é outro exercício.
-- Teclado real da TUI/popup (navegar com `j`/`k`, confirmar encerramento) não
-  está coberto.
-- O workstream do cenário é criado fora do picker; a criação via tecla `n`
-  ainda não é exercitada.
+- Teclado real da TUI/popup não está coberto: as Actions são validadas pela
+  abertura via `plugin action invoke` (log `succeeded`) e o fluxo de
+  confirmação é executado direto no entrypoint com `stdin="y"`. A digitação
+  dentro do popup e a navegação visual com `j`/`k` ficam para um cenário
+  interativo com TTY.
 - Embeddings ficam desligados no sandbox (`embedding_provider = "none"`) para
   evitar o download de ~87 MB do modelo local.
 - Plataforma: Linux (manifest do plugin é `linux` only).
