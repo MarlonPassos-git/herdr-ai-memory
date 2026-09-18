@@ -18,6 +18,7 @@
 - Retoma sessões existentes ou inicia sessões Fresh para Codex, Claude e outros harnesses.
 - Cria worktree, branch e workspace Herdr para executar novos workstreams em paralelo.
 - Reproduz layout `hdl` com editor, agente e terminal, mantendo foco no editor.
+- Reidrata Neovim e o workstream gerenciado após reboot, sem duplicar processos em live handoff.
 - Troca o harness de uma run gerenciada no mesmo pane, com continuidade de sessão ou `Fresh` opcional.
 - Expõe paleta de comandos de pane habilitados com atalho gerenciado.
 - Encerra runs de forma fail-closed, validando processo, pane, workspace e lease antes de cada ação.
@@ -211,6 +212,16 @@ prazo adicional ao wrapper. Encerramento realmente gracioso fica disponível no
 `x`, enquanto pane ainda existe. Hook pós-fechamento apenas confirma que processo
 sumiu e libera lease; se processo persistir, falha fechado em vez de sinalizar
 alvo não verificável.
+
+Após reinício completo, o Herdr restaura somente workspaces, panes, diretórios e
+layout; processos arbitrários não sobrevivem. O hook oficial `startup` do plugin
+reconcilia os launches registrados depois dessa restauração. Ele só executa
+`nvim .` e `ai-memory run --workstream ... <agente>` quando os panes esperados
+existem no mesmo workspace/checkout e estão comprovadamente em um shell ocioso.
+Antes de retomar, lease ativo cujo PID local já desapareceu é cancelado pela API
+oficial do AI Memory. Em detach/reattach e live handoff, processos vivos tornam a
+reconciliação um no-op. Registros antigos sem `editor_pane_id` são migrados pela
+relação espacial do layout `hdl` (painel à esquerda do agente).
 
 ### Integração Codex opcional
 

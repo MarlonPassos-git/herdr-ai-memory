@@ -106,6 +106,7 @@ ai-memory install-hooks --agent codex --apply --project-strategy repo-root
 |---|---|
 | `herdr-ai-memory-picker` | Processo do popup do seletor |
 | `herdr-ai-memory-workspace-closed` | Evento `workspace.closed` |
+| `herdr-ai-memory-restore` | Hook `startup` que reidrata panes ociosos após reboot |
 | `herdr-ai-memory-restart-fresh-action` | Plugin Action `restart-codex-fresh` |
 | `herdr-ai-memory-restart-fresh-confirm` | Popup modal de confirmação Fresh |
 | `herdr-ai-memory-switch-agent-action` | Plugin Action `switch-agent` |
