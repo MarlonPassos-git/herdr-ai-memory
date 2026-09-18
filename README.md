@@ -168,6 +168,15 @@ novo, retomada e Fresh, inclusive troca após encerramento confirmado de run ati
 `--agent` define seleção inicial; sem argumento, configuração decide. Plugin não
 encaminha argumentos nativos nem `--yolo`.
 
+Antes de relançar, o plugin confere com `ai-memory workstreams --json` se o nome
+ainda é selecionável no checkout. A identidade da workstream inclui o remote Git;
+se ela mudou durante a sessão (por exemplo, o agente adicionou `origin`), o nome
+antigo passa a responder 404 e o plugin recria a workstream com `--new` no mesmo
+pane, avisando no popup — em vez de encerrar o agente e deixar o pane sem
+processo. Se a listagem oficial não responder (CLI ou servidor indisponível), o
+plugin avisa no popup e relança com o comando registrado, preservando o
+comportamento anterior.
+
 Layout reproduz `hdl`: topo 85%, terminal inferior 15%, editor 70% do topo e
 agente 30%. Painel original inicia `nvim .`; painel direito recebe
 `HERDR_AGENT=<agente>`; foco permanece no editor.
@@ -252,9 +261,10 @@ Plugin não instala integração automaticamente.
 - Falha pré-processo fecha apenas panes criados pelo plugin, em ordem reversa.
 
 SQLite de workstreams continua interface interna somente para leitura e seleção.
-AI Memory 2.0 oferece listagem oficial, mas ela não inclui estado/identidade da
-run ativa exigidos pelo encerramento fail-closed; mutação de lifecycle continua
-usando endpoint oficial.
+A listagem oficial `ai-memory workstreams --json` confirma se o nome registrado
+ainda é selecionável antes de relançar. Ela não inclui estado/identidade da run
+ativa exigidos pelo encerramento fail-closed; descoberta e encerramento continuam
+usando SQLite somente leitura e o endpoint oficial de cancelamento.
 
 ### Upgrade para AI Memory 2
 

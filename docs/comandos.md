@@ -51,6 +51,17 @@ alvo no mesmo pane. Sem run ativa mas com registro no workspace, inicia o alvo
 direto. Com `Fresh: OFF`, o AI Memory retoma a sessão nativa do harness alvo ou
 injeta o histórico portável do workstream; `Fresh: ON` força sessão nova.
 
+## Identidade do repositório e retomada
+
+Workstreams nomeados pertencem a `(workspace, project, fingerprint do
+repositório, fingerprint da worktree)`, e o fingerprint do repositório deriva dos
+remotes Git. Se o remote mudar durante a sessão (por exemplo, o agente adiciona
+`origin`), o nome antigo passa a responder 404 em `--workstream`. Antes de
+relançar, Fresh e Trocar agente consultam `ai-memory workstreams --json` no
+checkout; quando o nome não está mais selecionável, o plugin recria a workstream
+com `--new` no mesmo pane e avisa no popup, em vez de encerrar o agente e deixar o
+pane sem processo.
+
 ## Paleta de comandos
 
 `prefix+m` abre a paleta com os comandos de pane habilitados. `Enter` executa e
