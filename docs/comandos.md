@@ -8,6 +8,8 @@
 | Atalho | Origem | Ação |
 |---|---|---|
 | `prefix+f` | Instalado pelo plugin quando `restart_fresh_action.enabled = true` | Confirma, adota/finaliza a run certificada do workspace e reinicia seu agente Fresh no pane original |
+| `prefix+a` | Instalado pelo plugin quando `switch_agent_action.enabled = true` | Lista harnesses disponíveis, encerra a run certificada e inicia o alvo no mesmo pane |
+| `prefix+m` | Instalado pelo plugin | Abre a paleta com os comandos de pane habilitados |
 | `prefix+c` | Configuração manual sugerida | Abre launcher `herdr-ai-memory` |
 | `prefix+Backspace` | Configuração manual sugerida | Executa `herdr-ai-memory-close-workspace` |
 
@@ -18,10 +20,10 @@
 | `herdr-ai-memory` | Abre seletor com agente padrão configurado |
 | `herdr-ai-memory --agent claude` | Abre seletor com agente inicial explícito |
 | `herdr-ai-memory-close-workspace` | Finaliza run gerenciada e fecha workspace após sucesso |
-| `python3 scripts/install-local` | Instala plugin local, entrypoints e binding gerenciado |
+| `python3 scripts/install-local` | Instala plugin local, entrypoints e bindings gerenciados |
 | `python3 scripts/install-local refresh` | Reaplica instalação e configuração sem duplicar artefatos |
-| `python3 scripts/install-local repair` | Repara links e binding gerenciados |
-| `python3 scripts/install-local uninstall` | Remove somente links e binding gerenciados e desvincula plugin local |
+| `python3 scripts/install-local repair` | Repara links e bindings gerenciados |
+| `python3 scripts/install-local uninstall` | Remove somente links e bindings gerenciados e desvincula plugin local |
 | `python3 scripts/run_tests.py` | Executa suíte completa do projeto |
 
 Configuração do recurso:
@@ -29,11 +31,31 @@ Configuração do recurso:
 ```toml
 [restart_fresh_action]
 enabled = true
+
+[switch_agent_action]
+enabled = true
 ```
 
-Com `false`, instalador remove binding gerenciado e Action recusa execução. Herdr
-plugin v1 mantém Actions declaradas no manifesto visíveis mesmo quando recurso
-está desativado.
+Com `restart_fresh_action` `false`, instalador remove o binding `prefix+f` e a
+Action recusa execução. Com `switch_agent_action` `false`, remove `prefix+a`, a
+paleta esconde o item e a Action recusa execução. Herdr plugin v1 mantém Actions
+declaradas no manifesto visíveis mesmo quando o recurso está desativado.
+
+## Trocar agente
+
+`prefix+a` abre lista com os mesmos harnesses do seletor (`agent_selector`), com o
+agente atual marcado `(atual)`. `f` alterna `Fresh: OFF/ON` (padrão OFF), `Enter`
+confirma, escolher o agente atual cancela e `q`/`Esc` cancela. Trocar para outro
+harness pede `y/N` quando existe run ativa, encerra a run certificada e inicia o
+alvo no mesmo pane. Sem run ativa mas com registro no workspace, inicia o alvo
+direto. Com `Fresh: OFF`, o AI Memory retoma a sessão nativa do harness alvo ou
+injeta o histórico portável do workstream; `Fresh: ON` força sessão nova.
+
+## Paleta de comandos
+
+`prefix+m` abre a paleta com os comandos de pane habilitados. `Enter` executa e
+`q`/`Esc` cancela. A paleta não tem flag própria: lista somente comandos
+habilitados e mostra mensagem quando nenhum está ativo.
 
 ## Seletor de agente
 
@@ -86,3 +108,7 @@ ai-memory install-hooks --agent codex --apply --project-strategy repo-root
 | `herdr-ai-memory-workspace-closed` | Evento `workspace.closed` |
 | `herdr-ai-memory-restart-fresh-action` | Plugin Action `restart-codex-fresh` |
 | `herdr-ai-memory-restart-fresh-confirm` | Popup modal de confirmação Fresh |
+| `herdr-ai-memory-switch-agent-action` | Plugin Action `switch-agent` |
+| `herdr-ai-memory-switch-agent-confirm` | Popup de seleção e confirmação da troca de agente |
+| `herdr-ai-memory-palette-action` | Plugin Action `command-palette` |
+| `herdr-ai-memory-palette` | Processo do popup da paleta de comandos |

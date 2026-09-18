@@ -6,7 +6,7 @@
   <p>Seleciona workstreams do AI Memory no checkout atual e abre o layout de trabalho no Herdr.</p>
 
   <p>
-    <img alt="Version" src="https://img.shields.io/badge/version-0.5.0-2088FF" />
+    <img alt="Version" src="https://img.shields.io/badge/version-0.7.0-2088FF" />
     <img alt="License" src="https://img.shields.io/badge/license-MIT-111111" />
   </p>
 </div>
@@ -18,6 +18,8 @@
 - Retoma sessões existentes ou inicia sessões Fresh para Codex, Claude e outros harnesses.
 - Cria worktree, branch e workspace Herdr para executar novos workstreams em paralelo.
 - Reproduz layout `hdl` com editor, agente e terminal, mantendo foco no editor.
+- Troca o harness de uma run gerenciada no mesmo pane, com continuidade de sessão ou `Fresh` opcional.
+- Expõe paleta de comandos de pane habilitados com atalho gerenciado.
 - Encerra runs de forma fail-closed, validando processo, pane, workspace e lease antes de cada ação.
 - Mantém banco SQLite em modo somente leitura e usa API oficial do AI Memory para mutações de lifecycle.
 - Executa com Python e biblioteca padrão, sem dependências Python de terceiros.
@@ -139,6 +141,25 @@ nunca foi sincronizado antes da expiração.
 sucesso. Falha mantém workspace aberto com erro. Cancelar confirmação de `x` não
 altera processo, pane, banco ou layout.
 
+### Ações de pane
+
+`prefix+f` mantém a Action `Restart AI Agent Fresh`: finaliza a run certificada e
+reinicia o mesmo harness com `--fresh`. `prefix+a` abre `Trocar agente`: lista os
+mesmos harnesses do seletor com o agente atual marcado `(atual)`, tecla `f`
+alterna `Fresh: OFF/ON` (padrão OFF) e `Enter` confirma; escolher o agente atual
+ou `q`/`Esc` cancela. Ao trocar com run ativa, plugin pede `y/N`, encerra a run
+com o mesmo fluxo fail-closed e inicia o alvo no pane do agente preservando
+`editor_pane_id`, workspace e escopo AI Memory. Sem run ativa mas com registro no
+workspace, o alvo inicia direto. Com `Fresh: OFF`, o AI Memory retoma a sessão
+nativa do harness alvo ou injeta o histórico portável do workstream; `Fresh: ON`
+força sessão nova.
+
+`prefix+m` abre a paleta com os comandos de pane habilitados (`Restart AI Agent
+Fresh` e `Trocar agente`), reaproveitando o contexto do pane original. A paleta
+não tem flag própria: lista somente comandos habilitados e mostra mensagem quando
+nenhum está ativo. `switch_agent_action.enabled = false` esconde o item, remove o
+binding `prefix+a` e faz a Action recusar execução.
+
 Retomada executa `ai-memory run --workspace <workspace> --project <project>
 --workstream <nome> [--fresh] <agente>`. Criação usa mesmos argumentos de escopo
 com `--new <nome>`. Agente escolhido vale para
@@ -241,10 +262,11 @@ managed workstreams consumidas em modo somente leitura pelo plugin.
 
 ### Limites
 
-Action independente `Restart AI Agent Fresh` reutiliza o agente associado à run
-gerenciada e não encaminha argumentos nativos. Runs abertas antes da versão 0.2.0
-não possuem registro de provenance e são recusadas pelo encerramento manual até
-terminarem ou expirarem normalmente.
+Actions de pane `Restart AI Agent Fresh`, `Trocar agente` e a paleta de comandos
+reutilizam o pane original e não encaminham argumentos nativos nem `--yolo`. A
+paleta lista apenas comandos habilitados de pane. Runs abertas antes da versão
+0.2.0 não possuem registro de provenance e são recusadas pelo encerramento manual
+até terminarem ou expirarem normalmente.
 
 ## Contributing
 
