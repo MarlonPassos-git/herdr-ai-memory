@@ -111,3 +111,28 @@ class ApiTests(unittest.TestCase):
             self.identity(), "default", "project",
         ))
         runner.assert_not_called()
+
+    def test_remote_identity_matches_ai_memory_agent_kind(self):
+        requests = []
+        status = b'{"run_id":"r1","workstream_id":"w1","agent":"open-code","state":"active"}'
+        payloads = iter([status, b""])
+        opener = lambda request, timeout: requests.append(request.method) or FakeResponse(next(payloads))
+        identity = ActiveRunIdentity("r1", "w1", "opencode", "host:1", Path("/repo"), "repo", "tree")
+        AiMemoryRunClient({}, opener).cancel(identity, "http://memory")
+        self.assertEqual(requests, ["GET", "POST"])
+
+    def test_finalize_session_sends_ai_memory_agent_kind(self):
+        commands = []
+        runner = lambda command, **options: (
+            commands.append(command) or subprocess.CompletedProcess(command, 0, "{}", "")
+        )
+        identity = ActiveRunIdentity(
+            "r1", "w1", "opencode", "host:1", Path("/repo"), "repo", "tree", "session-1",
+        )
+        self.assertTrue(AiMemoryRunClient({}, runner=runner).finalize_session(
+            identity, "default", "project",
+        ))
+        self.assertEqual(commands[0], [
+            "ai-memory", "finalize-session", "--agent", "open-code", "--workspace", "default",
+            "--project", "project", "--session-id", "session-1", "--json",
+        ])

@@ -1,6 +1,8 @@
 import unittest
 
-from herdr_ai_memory.agents import canonical_harness, harness_label, resolve_picker_harnesses
+from herdr_ai_memory.agents import (
+    agent_kind, canonical_harness, harness_label, harness_name, resolve_picker_harnesses,
+)
 from herdr_ai_memory.errors import PluginError
 
 
@@ -9,6 +11,19 @@ class AgentValidationTests(unittest.TestCase):
         """Official aliases resolve to one managed harness."""
 
         self.assertEqual(canonical_harness("claude-code"), "claude")
+
+    def test_harness_name_and_agent_kind_bridge_ai_memory_kinds(self):
+        """Plugin harness names and AI Memory agent kinds round-trip."""
+
+        self.assertEqual(harness_name("open-code"), "opencode")
+        self.assertEqual(harness_name("claude-code"), "claude")
+        self.assertEqual(harness_name("gemini-cli"), "gemini-cli")
+        self.assertEqual(agent_kind("opencode"), "open-code")
+        self.assertEqual(agent_kind("open-code"), "open-code")
+        self.assertEqual(agent_kind("claude-code"), "claude-code")
+        self.assertEqual(agent_kind("kimi"), "kimi-code")
+        self.assertEqual(agent_kind("codex"), "codex")
+        self.assertEqual(agent_kind("gemini-cli"), "gemini-cli")
 
     def test_unknown_harness_names_offending_value(self):
         """Unknown agent errors identify offending value."""

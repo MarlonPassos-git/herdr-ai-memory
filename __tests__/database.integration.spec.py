@@ -96,6 +96,20 @@ class DatabaseTests(unittest.TestCase):
         rows = WorkstreamRepository(self.database_path, clock=lambda: now * 1_000).list_for(scope)
         self.assertEqual(rows[0].active_run.native_session_id, native_session)
 
+    def test_ai_memory_agent_kinds_are_normalized_to_plugin_harnesses(self):
+        now = 2_000_000
+        self.insert_workstream(uuid.uuid4().bytes, "opencode-run", self.root, 10,
+                               agent="open-code", run=("open-code", "host:9", "active", now + 1, 1))
+        self.insert_workstream(uuid.uuid4().bytes, "claude-run", self.root, 20,
+                               agent="claude-code", run=("claude-code", "host:10", "active", now + 1, 1))
+        scope = ProjectScope("default", "project", self.root.resolve())
+        rows = WorkstreamRepository(self.database_path, clock=lambda: now * 1_000).list_for(scope)
+        by_name = {row.name: row for row in rows}
+        self.assertEqual(by_name["opencode-run"].latest_agent, "opencode")
+        self.assertEqual(by_name["opencode-run"].active_run.agent, "opencode")
+        self.assertEqual(by_name["claude-run"].latest_agent, "claude")
+        self.assertEqual(by_name["claude-run"].active_run.agent, "claude")
+
     def test_duplicate_check_is_limited_to_current_checkout(self):
         self.insert_workstream(b"1", "feature", self.root, 10)
         scope = ProjectScope("default", "project", self.root.resolve())
