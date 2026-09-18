@@ -20,55 +20,70 @@ class PaletteFlowTests(unittest.TestCase):
         path.write_text(f'database_path = "/memory.sqlite"\n{extra}')
         return directory
 
-    def test_no_enabled_command_reports_without_opening(self):
+    def test_no_enabled_command_reports_without_dispatch(self):
         with tempfile.TemporaryDirectory() as directory:
             config = self.write_config(
                 directory,
                 "[restart_fresh_action]\nenabled = false\n[switch_agent_action]\nenabled = false\n",
             )
-            chooser = Mock()
-            reporter = Mock()
-            with patch("herdr_ai_memory.pane_actions.subprocess.run") as run:
+            chooser, reporter = Mock(), Mock()
+            with patch("herdr_ai_memory.palette.confirm_switch_agent") as switch:
                 status = run_command_palette(self.environment(config, directory), chooser, Mock(), reporter)
             self.assertEqual(status, 0)
             chooser.assert_not_called()
-            run.assert_not_called()
+            switch.assert_not_called()
             self.assertIn("Nenhum comando", reporter.call_args.args[0])
 
-    def test_choice_opens_matching_entrypoint_with_source_context(self):
+    def test_switch_choice_runs_handler_in_process(self):
         with tempfile.TemporaryDirectory() as directory:
             config = self.write_config(directory)
-            with patch("herdr_ai_memory.pane_actions.subprocess.run") as run:
-                run.return_value.returncode = 0
+            environment = self.environment(config, directory)
+            reporter = Mock()
+            with patch("herdr_ai_memory.palette.confirm_switch_agent", return_value=0) as switch:
                 status = run_command_palette(
-                    self.environment(config, directory),
-                    lambda commands: "switch-agent-confirm",
+                    environment, lambda commands: "switch-agent-confirm", Mock(), reporter,
                 )
             self.assertEqual(status, 0)
-            command = run.call_args.args[0]
-            self.assertIn("switch-agent-confirm", command)
-            self.assertIn("HERDR_AI_MEMORY_SOURCE_PANE=p1", command)
-            self.assertIn(f"HERDR_AI_MEMORY_SOURCE_CWD={directory}", command)
+            switch.assert_called_once()
+            self.assertEqual(switch.call_args.args[0], environment)
 
-    def test_cancel_does_not_open_entrypoint(self):
+    def test_fresh_choice_runs_restart_handler_in_process(self):
         with tempfile.TemporaryDirectory() as directory:
             config = self.write_config(directory)
-            with patch("herdr_ai_memory.pane_actions.subprocess.run") as run:
+            environment = self.environment(config, directory)
+            with patch("herdr_ai_memory.palette.confirm_restart_fresh", return_value=0) as restart:
+                status = run_command_palette(
+                    environment, lambda commands: "restart-fresh-confirm",
+                )
+            self.assertEqual(status, 0)
+            restart.assert_called_once()
+            self.assertEqual(restart.call_args.args[0], environment)
+
+    def test_cancel_does_not_dispatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.write_config(directory)
+            with patch("herdr_ai_memory.palette.confirm_switch_agent") as switch, \
+                 patch("herdr_ai_memory.palette.confirm_restart_fresh") as restart:
                 status = run_command_palette(self.environment(config, directory), lambda commands: None)
             self.assertEqual(status, 0)
-            run.assert_not_called()
+            switch.assert_not_called()
+            restart.assert_not_called()
 
-    def test_open_failure_keeps_popup_and_reports(self):
+    def test_handler_status_is_propagated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.write_config(directory)
+            with patch("herdr_ai_memory.palette.confirm_switch_agent", return_value=1):
+                status = run_command_palette(
+                    self.environment(config, directory), lambda commands: "switch-agent-confirm",
+                )
+            self.assertEqual(status, 1)
+
+    def test_unknown_command_reports_and_fails(self):
         with tempfile.TemporaryDirectory() as directory:
             config = self.write_config(directory)
             reporter = Mock()
-            with patch("herdr_ai_memory.pane_actions.subprocess.run") as run:
-                run.return_value.returncode = 1
-                run.return_value.stderr = "popup denied"
-                status = run_command_palette(
-                    self.environment(config, directory),
-                    lambda commands: "restart-fresh-confirm",
-                    Mock(return_value=""), reporter,
-                )
+            status = run_command_palette(
+                self.environment(config, directory), lambda commands: "unknown", Mock(), reporter,
+            )
             self.assertEqual(status, 1)
             self.assertIn("Paleta de comandos falhou", reporter.call_args.args[0])
