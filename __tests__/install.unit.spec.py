@@ -4,6 +4,8 @@ import importlib.util
 import tempfile
 import unittest
 
+from herdr_ai_memory.models import PluginConfig
+
 
 def load_installer():
     """Load executable installer as module for contract tests.
@@ -35,6 +37,24 @@ class InstallerTests(unittest.TestCase):
                              installer.ROOT / "scripts/herdr-ai-memory-restart-fresh-action")
             self.assertEqual((destination / "herdr-ai-memory-restart-fresh-confirm").resolve(),
                              installer.ROOT / "scripts/herdr-ai-memory-restart-fresh-confirm")
+            self.assertEqual((destination / "herdr-ai-memory-switch-agent-action").resolve(),
+                             installer.ROOT / "scripts/herdr-ai-memory-switch-agent-action")
+            self.assertEqual((destination / "herdr-ai-memory-switch-agent-confirm").resolve(),
+                             installer.ROOT / "scripts/herdr-ai-memory-switch-agent-confirm")
+            self.assertEqual((destination / "herdr-ai-memory-palette-action").resolve(),
+                             installer.ROOT / "scripts/herdr-ai-memory-palette-action")
+            self.assertEqual((destination / "herdr-ai-memory-palette").resolve(),
+                             installer.ROOT / "scripts/herdr-ai-memory-palette")
+
+    def test_enabled_bindings_follow_config_flags(self):
+        installer = load_installer()
+        disabled = PluginConfig(Path("/memory.sqlite"), restart_fresh_action_enabled=False,
+                                switch_agent_action_enabled=False)
+        self.assertEqual(installer._enabled_bindings(disabled), {
+            "restart-fresh-action": False,
+            "switch-agent-action": False,
+            "command-palette-action": True,
+        })
 
     def test_entrypoint_link_is_idempotent_and_never_overwrites(self):
         installer = load_installer()

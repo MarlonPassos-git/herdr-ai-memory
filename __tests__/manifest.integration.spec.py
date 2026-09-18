@@ -19,9 +19,21 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(manifest["panes"][1]["id"], "restart-fresh-confirm")
         self.assertEqual(manifest["panes"][1]["placement"], "popup")
         self.assertEqual(manifest["panes"][1]["title"], "Restart AI Agent Fresh")
+        self.assertEqual(manifest["panes"][2]["id"], "switch-agent-confirm")
+        self.assertEqual(manifest["panes"][2]["placement"], "popup")
+        self.assertEqual(manifest["panes"][2]["command"], ["herdr-ai-memory-switch-agent-confirm"])
+        self.assertEqual(manifest["panes"][3]["id"], "command-palette")
+        self.assertEqual(manifest["panes"][3]["placement"], "popup")
+        self.assertEqual(manifest["panes"][3]["command"], ["herdr-ai-memory-palette"])
         self.assertEqual(manifest["actions"][0]["id"], "restart-codex-fresh")
         self.assertEqual(manifest["actions"][0]["title"], "Restart AI Agent Fresh")
         self.assertEqual(manifest["actions"][0]["contexts"], ["pane"])
+        self.assertEqual(manifest["actions"][1]["id"], "switch-agent")
+        self.assertEqual(manifest["actions"][1]["contexts"], ["pane"])
+        self.assertEqual(manifest["actions"][1]["command"], ["herdr-ai-memory-switch-agent-action"])
+        self.assertEqual(manifest["actions"][2]["id"], "command-palette")
+        self.assertEqual(manifest["actions"][2]["contexts"], ["pane"])
+        self.assertEqual(manifest["actions"][2]["command"], ["herdr-ai-memory-palette-action"])
         self.assertEqual(manifest["events"], [{"on": "workspace.closed", "command": ["herdr-ai-memory-workspace-closed"]}])
 
     def test_entrypoints_are_executable(self):
@@ -31,5 +43,9 @@ class ManifestTests(unittest.TestCase):
                          "scripts/herdr-ai-memory-workspace-closed",
                          "scripts/herdr-ai-memory-restart-fresh-action",
                          "scripts/herdr-ai-memory-restart-fresh-confirm",
+                         "scripts/herdr-ai-memory-switch-agent-action",
+                         "scripts/herdr-ai-memory-switch-agent-confirm",
+                         "scripts/herdr-ai-memory-palette-action",
+                         "scripts/herdr-ai-memory-palette",
                          "scripts/install-local", "scripts/run_tests.py"):
             self.assertTrue((root / relative).stat().st_mode & 0o111, relative)
