@@ -14,8 +14,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from herdr_ai_memory.config import ensure_config, ensure_restart_fresh_option, load_config
-from herdr_ai_memory.keybindings import herdr_config_path, sync_restart_fresh_binding
+from herdr_ai_memory.config import (
+    ensure_config, ensure_restart_fresh_option, ensure_switch_agent_option, load_config,
+)
+from herdr_ai_memory.keybindings import herdr_config_path, sync_managed_bindings
 
 PLUGIN_ID = "marlonpassos.herdr-ai-memory"
 
@@ -43,11 +45,21 @@ def _install_local(herdr: str) -> int:
     config_path = Path(config_dir) / "config.toml"
     ensure_config(config_path)
     ensure_restart_fresh_option(config_path)
+    ensure_switch_agent_option(config_path)
     config = load_config(config_path)
-    sync_restart_fresh_binding(herdr_config_path(), config.restart_fresh_action_enabled)
+    sync_managed_bindings(herdr_config_path(), _enabled_bindings(config))
     status = install_entrypoints(Path.home() / ".local/bin")
     _reload_config(herdr)
     return status
+
+
+def _enabled_bindings(config) -> dict[str, bool]:
+    """Return binding id to enabled map; example: ``_enabled_bindings(config)``."""
+    return {
+        "restart-fresh-action": config.restart_fresh_action_enabled,
+        "switch-agent-action": config.switch_agent_action_enabled,
+        "command-palette-action": True,
+    }
 
 
 def _argument_parser() -> argparse.ArgumentParser:
@@ -79,6 +91,14 @@ def _entrypoint_pairs(destination_dir: Path) -> tuple[tuple[Path, Path], ...]:
          destination_dir / "herdr-ai-memory-restart-fresh-action"),
         (ROOT / "scripts/herdr-ai-memory-restart-fresh-confirm",
          destination_dir / "herdr-ai-memory-restart-fresh-confirm"),
+        (ROOT / "scripts/herdr-ai-memory-switch-agent-action",
+         destination_dir / "herdr-ai-memory-switch-agent-action"),
+        (ROOT / "scripts/herdr-ai-memory-switch-agent-confirm",
+         destination_dir / "herdr-ai-memory-switch-agent-confirm"),
+        (ROOT / "scripts/herdr-ai-memory-palette-action",
+         destination_dir / "herdr-ai-memory-palette-action"),
+        (ROOT / "scripts/herdr-ai-memory-palette",
+         destination_dir / "herdr-ai-memory-palette"),
     )
 
 
@@ -98,7 +118,7 @@ def install_entrypoint(source: Path, destination: Path) -> int:
 
 def uninstall_local(herdr: str) -> int:
     """Remove only locally managed artifacts; example: ``uninstall_local('herdr')``."""
-    sync_restart_fresh_binding(herdr_config_path(), False)
+    sync_managed_bindings(herdr_config_path(), {})
     remove_entrypoints(Path.home() / ".local/bin")
     subprocess.run([herdr, "plugin", "unlink", PLUGIN_ID], check=False)
     _reload_config(herdr)

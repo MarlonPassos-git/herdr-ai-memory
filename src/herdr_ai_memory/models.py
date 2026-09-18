@@ -16,6 +16,7 @@ class PluginConfig:
     default_agent: str = "codex"
     configured_agents: tuple[str, ...] = ()
     auto_detect_agents: bool = True
+    switch_agent_action_enabled: bool = True
 
 
 @dataclass(frozen=True)

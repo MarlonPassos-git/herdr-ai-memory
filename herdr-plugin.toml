@@ -1,6 +1,6 @@
 id = "marlonpassos.herdr-ai-memory"
 name = "Herdr AI Memory"
-version = "0.5.0"
+version = "0.7.0"
 min_herdr_version = "0.8.0"
 description = "Launch AI Memory workstreams in current or new Herdr worktrees"
 platforms = ["linux"]
@@ -21,12 +21,42 @@ width = 48
 height = 5
 command = ["herdr-ai-memory-restart-fresh-confirm"]
 
+[[panes]]
+id = "switch-agent-confirm"
+title = "Trocar agente"
+placement = "popup"
+width = 60
+height = 14
+command = ["herdr-ai-memory-switch-agent-confirm"]
+
+[[panes]]
+id = "command-palette"
+title = "Comandos do AI Memory"
+placement = "popup"
+width = 48
+height = 8
+command = ["herdr-ai-memory-palette"]
+
 [[actions]]
 id = "restart-codex-fresh"
 title = "Restart AI Agent Fresh"
 description = "Finalize the managed AI Memory run and restart its agent Fresh in the original pane"
 contexts = ["pane"]
 command = ["herdr-ai-memory-restart-fresh-action"]
+
+[[actions]]
+id = "switch-agent"
+title = "Trocar agente"
+description = "Finalize the managed AI Memory run and start another harness in the original pane"
+contexts = ["pane"]
+command = ["herdr-ai-memory-switch-agent-action"]
+
+[[actions]]
+id = "command-palette"
+title = "Comandos do AI Memory"
+description = "Run an enabled AI Memory pane command with the original pane context"
+contexts = ["pane"]
+command = ["herdr-ai-memory-palette-action"]
 
 [[events]]
 on = "workspace.closed"
