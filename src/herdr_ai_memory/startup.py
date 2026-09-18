@@ -131,4 +131,8 @@ def _is_idle_shell(process_info: dict) -> bool:
     foreground = process_info.get("foreground_processes")
     if not isinstance(shell_pid, int) or foreground_group not in {None, shell_pid}:
         return False
-    return isinstance(foreground, list) and not foreground
+    if not isinstance(foreground, list):
+        return False
+    # Herdr 0.8 reports the interactive shell itself as the foreground process
+    # of an idle pane; only that exact shell (or an empty list) means idle.
+    return all(isinstance(entry, dict) and entry.get("pid") == shell_pid for entry in foreground)
