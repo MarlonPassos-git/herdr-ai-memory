@@ -30,12 +30,38 @@ The pickers use Vim-style keys: `j`/`k` navigate, `l` opens, `h`/`q` cancel, and
 
 | Command | Purpose |
 |---|---|
-| `herdr-ai-memory` | Opens the picker with the configured default agent |
-| `herdr-ai-memory --agent claude` | Opens the picker with an explicit initial agent |
+| `herdr-ai-memory` | Opens the picker inside Herdr, or opens/reconnects Herdr in the calling terminal |
+| `herdr-ai-memory --agent claude` | Chooses the initial picker agent for a new launch; reconnection keeps the existing agent |
 | `herdr-ai-memory-close-workspace` | Finalizes the managed run and closes the workspace after success |
 | `python3 scripts/run_tests.py` | Runs the project's full suite |
 | `python3 scripts/run_e2e.py {list,build,<scenario>}` | Runs E2E scenarios with real Herdr and AI Memory in Docker (see `docs/e2e.md`) |
 | `python3 scripts/run_e2e.py <scenario> --sandbox native` | Runs the same scenarios without Docker, with the host binaries |
+
+## Standalone terminals
+
+Run `herdr-ai-memory` in an interactive terminal in the checkout. It opens the
+Herdr interface in that terminal, with the same picker, layout, Fresh, agent
+switching, palette, and worktree controls. Within an existing Herdr pane it
+opens the picker without nesting another interface.
+
+The first call without managed work opens one picker. Subsequent calls reconnect
+to the recorded work, preserving the run, panes, and agent even with `--agent`.
+Canonical Git checkout paths determine automatic session names; symlinks and
+subdirectories reconnect to the same checkout, while worktrees and homonymous
+directories stay distinct. A worktree already opened in a session reconnects
+there. If several recorded sessions or workspaces are valid, choose one in the
+terminal selector.
+
+Use Herdr's configured detach shortcut (`Ctrl+b`, then `q`, by default).
+Closing the terminal also leaves the server and agent running.
+Use `herdr-ai-memory-close-workspace` through the configured
+Herdr shortcut to finalize work deliberately. After a full server stop,
+reopening uses the plugin's certified startup restore.
+
+Partial pane context, unknown legacy ownership, unexpected topology, and
+bootstrap failures return an error while preserving existing work. Retry after
+correcting the reported cause. Legacy launches can be attributed while their
+original run is live; unassigned records are never resumed from guessed pane IDs.
 
 ## Workstream picker
 

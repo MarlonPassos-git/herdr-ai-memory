@@ -4,9 +4,10 @@ Opt-in suite that exercises **real Herdr and AI Memory** in an isolated sandbox,
 without replacing the current tests. Implemented in `scripts/run_e2e.py` with its
 own Docker image.
 
-Status: 17 scenarios implemented and green in Docker and on the host, covering
-every manifest entrypoint: launcher, picker and its menus, hooks, pane actions,
-palette, workspace close, and installer. Nothing here runs in
+Status: 23 plugin scenarios implemented, covering every manifest entrypoint:
+launcher, picker and its menus, hooks, pane actions, palette, workspace close,
+and installer. Six scenarios use a controlling terminal to verify standalone
+launch, reconnection, session ownership, and restoration. Nothing here runs in
 `python3 scripts/run_tests.py`.
 
 ## Goal
@@ -73,6 +74,7 @@ e2e/
 ├── registry.py       # @scenario decorator
 ├── sandbox.py        # isolated Sandbox (HOME/XDG, servers, waits, popup)
 ├── support.py        # fixtures and assertions for the launch scenarios
+├── terminal.py       # controlling PTY, UI capture, keyboard detach, terminal HUP
 └── scenarios/
     ├── doctor.py
     ├── launch.py     # launch-smoke, popup-smoke
@@ -80,6 +82,7 @@ e2e/
     ├── picker.py     # picker-agent, picker-fresh, picker-new
     ├── panes.py      # switch-agent, restart-fresh, palette, actions-disabled
     ├── worktree.py
+    ├── terminal.py   # standalone launch, reconnect, manual ownership, restore
     └── installer.py  # install-local
 ```
 
@@ -159,15 +162,39 @@ scenarios with the new image before merging the PR.
 | `picker-new` | Opens the picker, uses `n` to create `extra` in the current checkout | 3 panes, registry with `extra`, workstream listed by AI Memory |
 | `actions-disabled` | Configures both Actions as disabled and invokes each one | Logs `failed` with the configuration error, palette without enabled commands |
 | `install-local` | Installs and uninstalls the local wiring in an isolated HOME | Symlink entrypoints, `prefix+f/a/m` bindings marked in the Herdr config, plugin linked/unlinked |
+| `terminal-reconnect` | Starts the external launcher in a controlling PTY and attaches a second client while the picker is pending | One picker, three panes, stable run ID/PID/count through detach, subdirectory reconnection with another `--agent`, and terminal HUP |
+| `terminal-restore` | Stops an automatic server and reopens it through the launcher | Actual `startup` hook succeeds on the owning server; editor and exactly one new managed run are restored |
+| `terminal-manual` | Starts the real in-pane launcher from a subdirectory in a manual session, then reconnects by symlink | Canonical pane CWDs, certified live legacy migration, no nested server, and real cold startup on the same manual server |
+| `terminal-lifecycle` | Uses Fresh, palette switching, and explicit close in an automatic session | Declined confirmation preserves work; relaunch follows termination; panes/editor survive; close finalizes and removes provenance |
+| `session-isolation` | Opens homonymous checkouts in two servers with matching local workspace/pane IDs | Separate provenance, untouched first run during second-server bootstrap/restore, and session-scoped `workspace.closed` cleanup |
+| `terminal-worktree` | Calls the external launcher from a worktree already opened in another session | Existing parent session and worktree run are reused, without another server or process |
 
 The popup opens and runs the picker **even without an attached TUI client**: the
 `plugin pane open` returns `ok` and the entrypoint process runs. With a headless
-TUI client on a PTY the behavior is the same (verified in a probe with
-`pty.openpty`), but that is not required for the automated scenario. What is not
-asserted is the popup's visual interface, which has no pane ID and does not
-participate in the pane APIs.
+TUI client on a PTY the behavior is the same. `terminal-reconnect` additionally
+asserts the initial popup title in the calling terminal's rendered UI. The popup
+has no pane ID and does not participate in the pane APIs. Terminal scenarios
+use actual controlling PTYs and Herdr/AI Memory, with deterministic fzf/harness
+stand-ins; they explicitly disable Herdr onboarding in the throwaway config.
 
-Remaining roadmap: interactive scenario with real fzf/TUI and execution in CI.
+Run the terminal scenarios with the existing runner:
+
+```bash
+python3 scripts/run_e2e.py terminal-reconnect --sandbox native
+python3 scripts/run_e2e.py terminal-restore --sandbox native
+python3 scripts/run_e2e.py terminal-manual --sandbox native
+python3 scripts/run_e2e.py terminal-lifecycle --sandbox native
+python3 scripts/run_e2e.py session-isolation --sandbox native
+python3 scripts/run_e2e.py terminal-worktree --sandbox native
+```
+
+The same scenario names run in Docker by omitting `--sandbox native`. Remaining
+roadmap: interactive picker navigation with real fzf and execution in CI.
+
+Verified on 2026-10-10: all six terminal scenarios passed with Herdr 0.8.0 and
+0.8.2 plus AI Memory 2.6.1 natively. They also passed with Herdr 0.8.2 and AI
+Memory 2.2.2 in the existing local Docker image. Rebuild the image to use the
+current version pins.
 
 > The E2E already paid for itself: `startup-restore` revealed that Herdr 0.8
 > reports its own shell in `foreground_processes`, and the old idle-pane check
@@ -208,10 +235,10 @@ Herdr, git, PTYs, `/proc`, SQLite, and AI Memory HTTP remain real.
 ## Concurrency
 
 Parallel scenarios require distinct Herdr sessions, ports, data dirs, and
-`HOME`s: the session socket and the HTTP port are exclusive resources, and two
-workers sharing either one interfere with each other (including in the
-`launches.json` registry, which is per config dir). The runner executes one
-scenario at a time; parallelizing would be possible by creating a complete
+`HOME`s: the session socket and the HTTP port are exclusive resources. The
+plugin's registry supports concurrent updates across sessions; `session-isolation`
+deliberately shares one config/database to verify server ownership. The runner
+executes one scenario at a time; parallelizing would be possible by creating a complete
 sandbox per process, but there is no gain that justifies it now.
 
 ## Cleanup
@@ -222,18 +249,17 @@ sandbox per process, but there is no gain that justifies it now.
 - **Native**: the sandbox is removed in the `finally`; servers are stopped and
   child processes are signaled. `--keep` preserves the directory and prints the
   path.
-- The plugin `startup` hook also runs in the sandbox when the Herdr server
-  starts; old launch records do not exist, so it is a no-op.
+- The plugin `startup` hook runs whenever a sandbox server starts. It restores
+  recorded work in the cold-restore scenarios and otherwise has no owned launches.
 
 ## Limitations
 
-- It does not validate the real harness/LLM; it validates transport, layout,
-  popup, and lifecycle. AI Memory's real harness acceptance is another exercise.
-- The real TUI/popup keyboard is not covered: the Actions are validated by
+- The 23 plugin scenarios use fake harnesses and validate transport, layout,
+  popup, and lifecycle. Model output remains outside the suite.
+- The PTY scenarios cover actual UI attach and the detach keyboard chord. Actions are validated by
   opening through `plugin action invoke` (`succeeded` log) and the confirmation
   flow is executed directly in the entrypoint with `stdin="y"`. Typing inside the
-  popup and visual navigation with `j`/`k` are left for an interactive TTY
-  scenario.
+  popup and picker navigation with `j`/`k` remain outside these scenarios.
 - Embeddings stay disabled in the sandbox (`embedding_provider = "none"`) to
   avoid downloading the ~87 MB local model.
 - Platform: Linux (the plugin manifest is `linux` only).

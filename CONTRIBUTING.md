@@ -106,9 +106,9 @@ python3 scripts/run_e2e.py doctor    # validate the sandbox
 ### Fail-closed lifecycle
 
 The plugin records every launch it makes, binding the workstream, checkout,
-workspace, pane, and agent. A missing record from an older version is only
-rebuilt when the process and pane of the current workspace pass the complete
-validation. This enables fail-closed termination:
+Herdr server socket, workspace, pane, and agent. A missing record from an older
+version is only rebuilt when the process and pane of the current workspace pass
+the complete validation. This enables fail-closed termination:
 
 1. confirm the launch record and the full identity of the active run;
 2. validate the lease hostname/PID, `/proc`, CWD, argv, process group, the pane
@@ -157,6 +157,29 @@ active lease whose local PID has already disappeared is canceled through the
 official AI Memory API. On detach/reattach and live handoff, live processes make
 reconciliation a no-op. Old records without `editor_pane_id` are migrated by the
 spatial relationship of the `hdl` layout (pane to the left of the agent).
+
+### Terminal bootstrap and server ownership
+
+`bootstrap.py` resolves the canonical checkout, finds any recorded owning
+session, and otherwise uses a readable name with a stable path hash. It starts
+the named headless server with an explicit `--session`, waits for the official
+startup hook, verifies workspace topology, opens the initial plugin popup, and
+attaches the UI with the calling terminal's descriptors. It never synthesizes
+pane environment variables or starts AI Memory outside the picker.
+
+`sessions.py` centralizes socket precedence and discovery. `HerdrClient` carries
+the resolved server target, and `LaunchRegistry` keys records by canonical API
+socket, checkout, and workstream. Registry writes hold an independent Linux file
+lock across read/modify/atomic-replace; checkout locks serialize launch and
+lifecycle operations. Bootstrap has a separate lock so startup restore can
+acquire the checkout lock. A pending picker token prevents repeated attaches
+from opening another popup while the initial selection is still running.
+
+Old records remain unassigned until the original live process passes socket,
+lease, argv, checkout, ancestry, pane, and agent certification. A conditional
+migration preserves concurrent changes. Cold restore skips unassigned records;
+topology or local pane ID coincidence alone cannot certify a server. All close
+events and restores use a session-scoped registry view.
 
 ### Security and compatibility
 

@@ -13,6 +13,7 @@
 
 ## Features
 
+- Opens or reconnects Herdr in the calling terminal, keeping existing agents and panes.
 - Opens a TUI with the workstreams of the current checkout: search, keyboard navigation, and confirmations.
 - Vim-style navigation and actions: `j`/`k`, `l`/`Enter`, `h`/`q`, and `/` to search.
 - Switches the agent in the same pane, keeping the layout and the open Neovim instance.
@@ -65,19 +66,24 @@ The installer links the checkout with `herdr plugin link`, creates the
 
 ## Usage
 
-Inside a Herdr pane:
+From a terminal in your checkout, including a Herdr pane:
 
 ```bash
 herdr-ai-memory
 ```
 
-The launcher opens a popup with the workstreams of the current checkout.
+In a standalone terminal, the launcher opens Herdr there and shows the workstream
+picker. Run it again to reconnect to the existing session and agent. Inside a
+Herdr pane, it opens the picker directly. Use Herdr's configured detach shortcut
+to leave the interface and keep the work running. Closing the terminal also
+preserves it. To finalize the run and close the workspace, use
+`herdr-ai-memory-close-workspace` from a Herdr shell pane or its configured shortcut.
 Controls, agent selection, Fresh, and worktree creation are in
 [Commands and shortcuts](docs/commands.md).
 
 ## Roadmap
 
-- [ ] Fix layout and workstream rehydration after reboot.
+- [x] Restore managed layout and workstreams after a full Herdr server restart.
 - [ ] Forward native harness parameters, including YOLO mode (`--yolo`).
 - [ ] Deepen the integration with the official AI Memory CLI/API.
 

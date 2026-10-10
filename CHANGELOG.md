@@ -7,10 +7,22 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- Launch from a standalone terminal into a checkout-specific Herdr session in
+  that same terminal. Repeated calls reconnect to existing panes and agents,
+  including worktrees already opened in another Herdr session. Detaching or
+  closing the terminal keeps managed work running in the background.
+
 ### Changed
 
 - Standardized all project text in English: documentation, plugin UI strings,
   test expectations, and managed keybinding descriptions.
+- Bind launch provenance, actions, close hooks, and cold restore to the owning
+  Herdr server. Legacy records require live certification before attribution;
+  unknown ownership remains preserved and is skipped by cold restore.
+- Serialize bootstrap and checkout mutations, and lock atomic registry updates
+  so simultaneous calls cannot duplicate initial pickers or lose other launches.
 
 ### Known issues
 

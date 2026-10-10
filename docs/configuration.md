@@ -57,6 +57,16 @@ installer in `~/.config/herdr/config.toml`, in blocks marked
 
 ## Environment
 
+Automatic sessions use the existing Herdr global configuration and plugin
+configuration. They share the configured AI Memory database and credentials;
+no additional Git checkout or memory database is created by reconnecting.
+
+Inside Herdr, the authoritative `HERDR_SOCKET_PATH` selects the server ahead of
+`HERDR_SESSION`. External bootstrap discards inherited server selectors and
+chooses the checkout's recorded session or its stable automatic name. Agent and
+AI Memory environment variables are preserved. Session configuration directory
+names and sockets are obtained through the official Herdr CLI.
+
 The AI Memory URL and bearer use `AI_MEMORY_*` environment variables first (for
 example, `AI_MEMORY_SERVER_URL`), then the `config.toml` next to the data dir.
 In v2, the bearer can also come from `<data-dir>/auth-token`, with lower
