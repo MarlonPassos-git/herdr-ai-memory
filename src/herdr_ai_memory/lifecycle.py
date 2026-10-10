@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from dataclasses import replace
 import time
 
 from .ai_memory_api import AiMemoryRunClient
@@ -61,7 +62,23 @@ class RunTerminator:
         if record is None:
             return self._recover_record(workstream, checkout, workspace_id, identity, wrapper)
         self._verify_record(record, workstream, checkout, workspace_id)
+        if self.registry.session and record.herdr_session is None:
+            if wrapper is None:
+                raise PluginError("legacy launch: cannot certify its Herdr session without a live process")
+            record = self.certify_legacy(record, workstream, wrapper)
         return record
+
+    def certify_legacy(self, record: LaunchRecord, workstream: Workstream,
+                       wrapper: ProcessSnapshot) -> LaunchRecord:
+        """Migrate provenance after full live run/pane/session certification, without signals."""
+        identity = _require_active_identity(workstream)
+        self._verify_record(record, workstream, Path(record.checkout_root), record.workspace_id)
+        _verify_checkout_ownership(identity, Path(record.checkout_root))
+        if wrapper.pid != parse_local_lease_pid(identity.lease_owner):
+            raise PluginError("legacy launch: expected the lease owner's live process")
+        candidate = replace(record, herdr_session=self.registry.session_id)
+        self._certify(identity, candidate, wrapper)
+        return self.registry.claim_legacy(record)
 
     def _verify_record(self, record: LaunchRecord, workstream: Workstream,
                        checkout: Path, workspace_id: str) -> None:
@@ -69,12 +86,18 @@ class RunTerminator:
         actual = (record.workspace_id, record.agent, record.checkout_root)
         if actual != expected:
             raise PluginError(f"launch ownership {actual!r}: expected workspace, agent, checkout {expected!r}")
+        if self.registry.session and record.herdr_session not in {None, self.registry.session_id}:
+            raise PluginError("launch ownership: expected current Herdr session")
+        if record.ai_memory_workspace and record.ai_memory_workspace != workstream.workspace_name:
+            raise PluginError(f"launch AI Memory workspace {record.ai_memory_workspace!r}: "
+                              f"expected {workstream.workspace_name!r}")
 
     def _recover_record(self, workstream: Workstream, checkout: Path, workspace_id: str,
                         identity: ActiveRunIdentity, wrapper: ProcessSnapshot) -> LaunchRecord:
         pane = self._recovery_pane(workspace_id, wrapper)
         record = LaunchRecord(workstream.name, identity.agent, workspace_id,
-                              pane["pane_id"], str(checkout), workstream.workspace_name)
+                              pane["pane_id"], str(checkout), workstream.workspace_name,
+                              herdr_session=self.registry.session_id)
         self._certify(identity, record, wrapper)
         self.registry.save(record)
         return record
@@ -151,6 +174,10 @@ class RunTerminator:
     def _certify_wrapper_pane(self, identity: ActiveRunIdentity, record: LaunchRecord,
                               wrapper: ProcessSnapshot) -> dict:
         _verify_wrapper(wrapper, identity, record)
+        if record.herdr_session:
+            socket_path = wrapper.environment.get("HERDR_SOCKET_PATH")
+            if not socket_path or str(Path(socket_path).resolve()) != record.herdr_session:
+                raise PluginError(f"process {wrapper.pid}: expected launch's certified Herdr socket")
         panes = self.herdr.list_panes(record.workspace_id)
         if not any(pane.get("pane_id") == record.pane_id for pane in panes):
             raise PluginError(f"pane {record.pane_id!r}: expected inside workspace {record.workspace_id!r}")

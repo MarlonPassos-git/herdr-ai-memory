@@ -17,6 +17,8 @@ from .pane_actions import (
 )
 from .preflight import require_database, require_runtime_context
 from .registry import LaunchRegistry
+from .locking import file_lock
+from .sessions import checkout_lock_path, session_context
 
 ENTRYPOINT = "switch-agent-confirm"
 FzfExecutor = Callable[..., subprocess.CompletedProcess[str]]
@@ -100,7 +102,13 @@ def _switch_confirmed_run(environment: dict[str, str], chooser, reader, reporter
     if not config.switch_agent_action_enabled:
         raise PluginError("switch_agent_action.enabled false: expected true")
     require_database(config)
-    registry = LaunchRegistry(config_path.parent / "launches.json")
+    herdr = herdr_executable(environment)
+    registry = LaunchRegistry(config_path.parent / "launches.json", session_context(herdr, environment))
+    with file_lock(checkout_lock_path(config_path.parent, checkout)):
+        _switch_locked(registry, workspace_id, pane_id, checkout, config, herdr, chooser, reader, reporter)
+
+
+def _switch_locked(registry, workspace_id, pane_id, checkout, config, herdr, chooser, reader, reporter):
     record = workspace_record(registry, workspace_id, pane_id, checkout)
     repository = WorkstreamRepository(config.database_path)
     active_runs = repository.active_for_checkout(checkout)
@@ -120,7 +128,6 @@ def _switch_confirmed_run(environment: dict[str, str], chooser, reader, reporter
             return
     if record is None and not candidates:
         raise PluginError(f"pane {pane_id!r}: expected recorded or certified managed launch")
-    herdr = herdr_executable(environment)
     if candidates:
         record = finalize_active_run(record, active_runs, checkout, config.database_path,
                                      workspace_id, pane_id, registry, herdr, reporter)

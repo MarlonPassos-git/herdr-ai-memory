@@ -13,6 +13,8 @@ from .pane_actions import (
     open_source_popup, resume_in_pane, workspace_record,
 )
 from .registry import LaunchRegistry
+from .locking import file_lock
+from .sessions import checkout_lock_path, session_context
 
 
 def open_restart_confirmation(environment: dict[str, str] | None = None) -> int:
@@ -56,13 +58,17 @@ def _restart_confirmed_run(environment: dict[str, str], reporter) -> None:
     config = load_config(config_path)
     if not config.restart_fresh_action_enabled:
         raise PluginError("restart_fresh_action.enabled false: expected true")
-    registry = LaunchRegistry(config_path.parent / "launches.json")
+    herdr = herdr_executable(environment)
+    registry = LaunchRegistry(config_path.parent / "launches.json", session_context(herdr, environment))
+    with file_lock(checkout_lock_path(config_path.parent, checkout)):
+        _restart_locked(registry, workspace_id, pane_id, checkout, config, herdr, reporter)
+
+
+def _restart_locked(registry, workspace_id, pane_id, checkout, config, herdr, reporter) -> None:
     record = workspace_record(registry, workspace_id, pane_id, checkout)
     repository = WorkstreamRepository(config.database_path)
-    herdr = herdr_executable(environment)
     active_runs = repository.active_for_checkout(checkout)
     if not active_runs and record is not None:
-        registry.remove(checkout, record.workstream_name)
         reporter("Run already terminated; starting a Fresh session…")
     else:
         record = finalize_active_run(record, active_runs, checkout, config.database_path,

@@ -14,6 +14,9 @@ from .lifecycle import RunTerminator
 from .models import Workstream
 from .processes import ProcfsInspector, parse_local_lease_pid
 from .registry import LaunchRecord, LaunchRegistry
+from .sessions import session_context
+from .scope import resolve_checkout_root
+from .startup import _is_idle_shell, _require_pane
 
 
 def action_context(environment: dict[str, str]) -> tuple[str, str, str, str]:
@@ -56,7 +59,7 @@ def confirmation_context(environment: dict[str, str]) -> tuple[str, str, str, Pa
     if not workspace_id or not tab_id or not pane_id or not raw_cwd:
         found = (workspace_id, tab_id, pane_id, raw_cwd)
         raise PluginError(f"popup context {found!r}: expected workspace, tab, pane, and cwd")
-    return workspace_id, tab_id, pane_id, Path(raw_cwd).resolve(strict=True)
+    return workspace_id, tab_id, pane_id, resolve_checkout_root(Path(raw_cwd).resolve(strict=True))
 
 
 def open_source_popup(environment: dict[str, str], entrypoint: str, workspace_id: str,
@@ -74,7 +77,9 @@ def open_source_popup(environment: dict[str, str], entrypoint: str, workspace_id
     context = (workspace_id, tab_id, pane_id, cwd)
     for name, value in zip(("WORKSPACE", "TAB", "PANE", "CWD"), context, strict=True):
         arguments.extend(["--env", f"HERDR_AI_MEMORY_SOURCE_{name}={value}"])
-    result = subprocess.run(arguments, check=False, capture_output=True, text=True)
+    session = session_context(herdr, environment)
+    result = subprocess.run(arguments, check=False, capture_output=True, text=True,
+                            env=session.environment(environment))
     if result.returncode != 0:
         raise PluginError(f"popup {entrypoint!r} {result.stderr.strip()!r}: expected successful open")
 
@@ -137,7 +142,7 @@ def finalize_active_run(record: LaunchRecord | None, active_runs: list[Workstrea
     Usage example: ``finalize_active_run(record, runs, root, db, "w1", "p1", registry, "herdr")``.
     """
     candidates = record_candidates(record, active_runs)
-    client, procfs = HerdrClient(herdr), ProcfsInspector()
+    client, procfs = HerdrClient(herdr, session=registry.session), ProcfsInspector()
     workstream = (_recorded_workstream(record, candidates) if record is not None
                   else _active_workspace_workstream(candidates, workspace_id, checkout,
                                                     client, procfs))
@@ -212,6 +217,8 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
 
     Usage example: ``resume_in_pane(record, "claude", False, registry, "herdr")``.
     """
+    client = HerdrClient(herdr, session=registry.session)
+    require_idle_launch(record, registry, client)
     try:
         command, recreated = resume_command(record, agent, fresh)
     except PluginError as error:
@@ -227,10 +234,20 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
             f"Workstream '{record.workstream_name}' left the scope of this checkout "
             "(repository identity changed); recreating with --new…",
         )
-    HerdrClient(herdr).run(record.pane_id, command)
+    client.run(record.pane_id, command)
     replacement = replace(record, agent=agent)
     registry.save(replacement)
     return replacement
+
+
+def require_idle_launch(record: LaunchRecord, registry: LaunchRegistry, client: HerdrClient) -> None:
+    """Refuse an unowned or occupied pane before relaunching an inactive run."""
+    if registry.session and record.herdr_session != registry.session_id:
+        raise PluginError("legacy launch: expected live session certification before relaunch")
+    checkout = Path(record.checkout_root).resolve(strict=True)
+    _require_pane(client.list_panes(record.workspace_id), record.pane_id, checkout)
+    if not _is_idle_shell(client.process_info(record.pane_id)):
+        raise PluginError(f"pane {record.pane_id!r}: expected idle shell before relaunch")
 
 
 def _recorded_workstream(record: LaunchRecord, candidates: list[Workstream]) -> Workstream:

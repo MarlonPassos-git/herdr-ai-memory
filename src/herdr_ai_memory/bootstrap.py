@@ -1,0 +1,297 @@
+"""Open or reconnect a checkout's Herdr UI in the calling terminal."""
+
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+import uuid
+
+from .ai_memory_api import AiMemoryRunClient
+from .commands import HerdrClient
+from .config import PLUGIN_ID, ensure_config, load_config, plugin_config_dir
+from .database import WorkstreamRepository
+from .errors import PluginError
+from .lifecycle import RunTerminator
+from .locking import file_lock
+from .preflight import require_database, require_executables
+from .processes import ProcfsInspector, parse_local_lease_pid
+from .registry import LaunchRegistry
+from .scope import resolve_checkout_root
+from .sessions import (
+    HerdrSession, automatic_session_name, checkout_lock_path, list_sessions, session_from_row,
+)
+from .startup import _is_idle_shell, _require_pane
+
+STARTUP_TIMEOUT = 30
+
+
+@dataclass(frozen=True)
+class WorkspaceTarget:
+    workspace_id: str
+    tab_id: str
+    pane_id: str
+
+
+def launch_terminal(herdr: str, cwd: Path, agent: str | None,
+                    environment: dict[str, str], runner=subprocess.run,
+                    spawner=subprocess.Popen) -> int:
+    """Bootstrap via official CLI, then attach with inherited terminal descriptors.
+
+    Selection and mutations finish before attach. The background server is never
+    stopped when this client exits, including attach errors and terminal HUP.
+    """
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise PluginError("terminal bootstrap: expected an interactive terminal on stdin and stdout")
+    checkout = resolve_checkout_root(cwd)
+    config_dir = plugin_config_dir(herdr, runner)
+    with file_lock(config_dir / "locks" / "config.lock"):
+        ensure_config(config_dir / "config.toml")
+        config = load_config(config_dir / "config.toml")
+    # Never allow an inherited socket to redirect the new headless server.
+    env = {key: value for key, value in environment.items()
+           if key not in {"HERDR_SOCKET_PATH", "HERDR_SESSION"}}
+    with file_lock(config_dir / "locks" / f"bootstrap-{automatic_session_name(checkout)}.lock"):
+        rows = list_sessions(herdr, env, runner)
+        _migrate_legacy(herdr, checkout, config_dir, config.database_path, env, rows)
+        session = _associated_session(checkout, config_dir, rows, runner)
+        if session is None:
+            from .app import _picker_harnesses
+            _, initial_agent = _picker_harnesses(
+                {**env, **({"HERDR_AI_MEMORY_AGENT": agent} if agent else {})}, config,
+            )
+            require_executables(initial_agent, herdr)
+            require_database(config)
+            name = automatic_session_name(checkout)
+            existing = [row for row in rows if row["name"] == name]
+            if existing:
+                session = session_from_row(existing[0])
+                if not existing[0]["running"]:
+                    session = _start_session(herdr, name, checkout, config_dir, env, runner, spawner)
+            else:
+                # Let Herdr own directory/socket naming. Discover its new
+                # session after starting it rather than guessing socket paths.
+                session = _start_session(herdr, name, checkout, config_dir, env, runner, spawner)
+        elif not any(row["running"] and session_from_row(row) == session for row in rows):
+            session = _start_session(herdr, session.name, checkout, config_dir, env, runner, spawner)
+        client = HerdrClient(herdr, runner, session, env)
+        _wait_ready(client)
+        registry = LaunchRegistry(config_dir / "launches.json", session)
+        with file_lock(checkout_lock_path(config_dir, checkout)):
+            _prepare_workspace(client, checkout, registry, agent, env, runner, cwd)
+    result = runner([herdr, "--session", session.name], cwd=checkout,
+                    env=session.environment(env), check=False)
+    if result.returncode:
+        raise PluginError(f"Herdr attach to {session.name!r} failed (exit {result.returncode}); retry to reconnect")
+    return 0
+
+
+def _start_session(herdr, name, checkout, config_dir, environment, runner, spawner) -> HerdrSession:
+    log_path = config_dir / f"bootstrap-{name}.log"
+    with log_path.open("ab") as log:
+        try:
+            process = spawner([herdr, "--session", name, "server"], cwd=checkout,
+                              env={**environment, "HERDR_SESSION": name},
+                              stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                              start_new_session=True)
+        except OSError as error:
+            raise PluginError(f"Herdr server start for {name!r} failed: {error}") from error
+    deadline = time.monotonic() + STARTUP_TIMEOUT
+    while time.monotonic() < deadline:
+        rows = list_sessions(herdr, environment, runner)
+        ready = [row for row in rows if row["name"] == name and row["running"]]
+        if ready:
+            session = session_from_row(ready[0])
+            client = HerdrClient(herdr, runner, session, environment)
+            _wait_ready(client)
+            _wait_startup(client)
+            return session
+        if process.poll() is not None:
+            raise PluginError(f"Herdr server start for {name!r} exited {process.returncode}; see {log_path}")
+        time.sleep(0.1)
+    raise PluginError(f"Herdr server readiness for {name!r} timed out after {STARTUP_TIMEOUT}s; see {log_path}")
+
+
+def _wait_ready(client: HerdrClient) -> None:
+    deadline = time.monotonic() + STARTUP_TIMEOUT
+    detail = "server unavailable"
+    while time.monotonic() < deadline:
+        try:
+            client.invoke_json(["workspace", "list"])
+            return
+        except PluginError as error:
+            detail = str(error)
+            time.sleep(0.1)
+    raise PluginError(f"Herdr workspace readiness timed out after {STARTUP_TIMEOUT}s: {detail}")
+
+
+def _wait_startup(client: HerdrClient) -> None:
+    deadline = time.monotonic() + STARTUP_TIMEOUT
+    while time.monotonic() < deadline:
+        logs = client.invoke_json(["plugin", "log", "list", "--plugin", PLUGIN_ID, "--limit", "100"])
+        rows = logs.get("result", {}).get("logs", [])
+        startup = [row for row in rows if row.get("event") == "startup"]
+        if startup and all(row.get("status") == "succeeded" for row in startup):
+            return
+        failed = [row for row in startup if row.get("status") == "failed"]
+        if failed:
+            raise PluginError(f"Herdr startup restore failed: {failed[0].get('stderr', '').strip()}")
+        time.sleep(0.1)
+    raise PluginError("Herdr startup restore timed out; expected the enabled plugin's startup hook")
+
+
+def _associated_session(checkout, config_dir, rows, runner) -> HerdrSession | None:
+    records = [record for record in LaunchRegistry(config_dir / "launches.json").all()
+               if record.checkout_root == str(checkout)]
+    identities = {record.herdr_session for record in records}
+    if None in identities:
+        raise PluginError("legacy launch: cannot locate its Herdr session without a certified live run")
+    sessions = [session_from_row(row) for row in rows
+                if str(Path(row["socket_path"]).resolve()) in identities]
+    if len(sessions) != len(identities):
+        raise PluginError("recorded session: expected an existing Herdr session; preserving launch provenance")
+    if not sessions:
+        return None
+    return _choose(sessions, lambda item: item.name, "Herdr session> ", runner)
+
+
+def _choose(items, label, prompt, runner):
+    if len(items) == 1:
+        return items[0]
+    result = runner(["fzf", "--prompt=" + prompt, "--no-multi"],
+                    input="\n".join(label(item) for item in items) + "\n",
+                    text=True, capture_output=True, check=False)
+    if result.returncode in {1, 130}:
+        raise PluginError("Herdr connection selection canceled; existing work is preserved")
+    matches = [item for item in items if label(item) == result.stdout.strip()]
+    if result.returncode or len(matches) != 1:
+        raise PluginError("Herdr connection selection: expected exactly one listed target")
+    return matches[0]
+
+
+def _prepare_workspace(client, checkout, registry, agent, environment, runner, source_cwd=None):
+    records = [record for record in registry.all() if record.checkout_root == str(checkout)]
+    if records:
+        targets = {}
+        for record in records:
+            if record.herdr_session != registry.session_id:
+                raise PluginError("legacy launch: expected a certified Herdr session before reconnecting")
+            panes = client.list_panes(record.workspace_id)
+            _require_pane(panes, record.pane_id, checkout)
+            if record.editor_pane_id:
+                _require_pane(panes, record.editor_pane_id, checkout)
+            targets[record.workspace_id] = record.workspace_id
+        workspace_id = _choose(list(targets), str, "Herdr workspace> ", runner)
+        client.focus_workspace(workspace_id)
+        return
+    panes = client.list_all_panes()
+    candidates = [pane for pane in panes if isinstance(pane.get("cwd"), str)
+                  and Path(pane["cwd"]).resolve() == checkout]
+    workspace_ids = {pane.get("workspace_id") for pane in candidates}
+    if candidates:
+        workspace_id = _choose(sorted(workspace_ids), str, "Herdr workspace> ", runner)
+        owned = [pane for pane in panes if pane.get("workspace_id") == workspace_id]
+        if len(owned) != 1 or len([pane for pane in candidates if pane.get("workspace_id") == workspace_id]) != 1:
+            raise PluginError(f"workspace {workspace_id!r}: expected a managed launch or one checkout shell pane")
+        pane = owned[0]
+        target = WorkspaceTarget(workspace_id, pane.get("tab_id", ""), pane["pane_id"])
+    else:
+        # Preflight precedes workspace/layout mutations on the first launch.
+        config = load_config(registry.path.parent / "config.toml")
+        require_executables(agent or config.default_agent, client.executable)
+        require_database(config)
+        response = client.invoke_json(["workspace", "create", "--cwd", str(checkout),
+                                       "--label", checkout.name, "--no-focus"])
+        try:
+            result = response["result"]
+            target = WorkspaceTarget(result["workspace"]["workspace_id"],
+                                     result["tab"]["tab_id"], result["root_pane"]["pane_id"])
+        except (KeyError, TypeError) as error:
+            raise PluginError("Herdr workspace creation: expected workspace, tab, and root pane IDs") from error
+    if not all((target.workspace_id, target.tab_id, target.pane_id)):
+        raise PluginError(f"Herdr workspace topology {target!r}: expected workspace, tab, and pane IDs")
+    client.focus_workspace(target.workspace_id)
+    info = client.process_info(target.pane_id)
+    marker = _marker_path(registry.path.parent, checkout)
+    pending = _read_pending(marker)
+    if pending and pending.get("session") == registry.session_id and pending.get("shell_pid") == info.get("shell_pid"):
+        return
+    if not _is_idle_shell(info):
+        raise PluginError(f"pane {target.pane_id!r}: expected idle shell for the initial picker")
+    config = load_config(registry.path.parent / "config.toml")
+    require_executables(agent or config.default_agent, client.executable)
+    require_database(config)
+    token = uuid.uuid4().hex
+    marker.write_text(json.dumps({"session": registry.session_id, "shell_pid": info["shell_pid"],
+                                  "token": token}), encoding="utf-8")
+    from .app import _open_popup
+    popup_env = {**environment, "HERDR_AI_MEMORY_BOOTSTRAP_TOKEN": token}
+    try:
+        status = _open_popup(client.executable, target.pane_id, target.tab_id, target.workspace_id,
+                             source_cwd or checkout, agent, client.session, popup_env, runner)
+        if status:
+            raise PluginError(f"Herdr initial picker failed (exit {status}); retry to reconnect")
+    except (OSError, PluginError):
+        marker.unlink(missing_ok=True)
+        raise
+
+
+def _marker_path(config_dir: Path, checkout: Path) -> Path:
+    return config_dir / f"bootstrap-{automatic_session_name(checkout)}.json"
+
+
+def _read_pending(path: Path) -> dict | None:
+    if not path.exists():
+        return None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, dict) or not isinstance(value.get("token"), str):
+            raise ValueError("expected bootstrap marker with picker token")
+        return value
+    except (OSError, ValueError) as error:
+        raise PluginError(f"bootstrap marker {path}: expected valid pending picker: {error}") from error
+
+
+def finish_initial_picker(environment: dict[str, str]) -> None:
+    """Clear only this bootstrap's pending popup, including cancel/error exits."""
+    token = environment.get("HERDR_AI_MEMORY_BOOTSTRAP_TOKEN")
+    if not token:
+        return
+    checkout = resolve_checkout_root(Path(environment["HERDR_AI_MEMORY_SOURCE_CWD"]).resolve(strict=True))
+    config_dir = Path(environment["HERDR_PLUGIN_CONFIG_DIR"])
+    with file_lock(checkout_lock_path(config_dir, checkout)):
+        marker = _marker_path(config_dir, checkout)
+        pending = _read_pending(marker)
+        if pending and pending["token"] == token:
+            marker.unlink()
+
+
+def _migrate_legacy(herdr, checkout, config_dir, database_path, environment, rows):
+    records = [record for record in LaunchRegistry(config_dir / "launches.json").all()
+               if record.checkout_root == str(checkout) and record.herdr_session is None]
+    if not records:
+        return
+    repository = WorkstreamRepository(database_path)
+    procfs = ProcfsInspector()
+    for record in records:
+        candidates = [run for run in repository.active_for_checkout(checkout)
+                      if run.name == record.workstream_name and run.latest_agent == record.agent
+                      and (not record.ai_memory_workspace or run.workspace_name == record.ai_memory_workspace)]
+        if len(candidates) != 1 or candidates[0].active_run is None:
+            raise PluginError("legacy launch: expected exactly one live managed run for session certification")
+        workstream = candidates[0]
+        wrapper = procfs.snapshot(parse_local_lease_pid(workstream.active_run.lease_owner))
+        if wrapper is None:
+            raise PluginError("legacy launch: process is absent; preserving unassigned provenance")
+        socket_path = wrapper.environment.get("HERDR_SOCKET_PATH", "")
+        matches = [row for row in rows if row["running"]
+                   and str(Path(row["socket_path"]).resolve()) == str(Path(socket_path).resolve())]
+        if len(matches) != 1:
+            raise PluginError("legacy launch: expected the live process's unique local Herdr server")
+        session = session_from_row(matches[0])
+        registry = LaunchRegistry(config_dir / "launches.json", session)
+        terminator = RunTerminator(HerdrClient(herdr, session=session, environment=environment),
+                                  procfs, AiMemoryRunClient(database_path=database_path), registry)
+        with file_lock(checkout_lock_path(config_dir, checkout)):
+            terminator.certify_legacy(record, workstream, wrapper)

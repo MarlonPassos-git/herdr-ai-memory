@@ -1,10 +1,14 @@
 """Persist plugin-owned pane provenance without touching AI Memory storage."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import json
+import os
 from pathlib import Path
+import tempfile
 
 from .errors import PluginError
+from .locking import file_lock
+from .sessions import HerdrSession
 
 
 @dataclass(frozen=True)
@@ -22,6 +26,7 @@ class LaunchRecord:
     ai_memory_workspace: str | None = None
     ai_memory_project: str | None = None
     editor_pane_id: str | None = None
+    herdr_session: str | None = None
 
 
 class LaunchRegistry:
@@ -30,59 +35,128 @@ class LaunchRegistry:
     Usage example: ``LaunchRegistry(Path("launches.json")).save(record)``.
     """
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, session: HerdrSession | None = None):
         self.path = path
+        self.session = session
+
+    @property
+    def session_id(self) -> str | None:
+        """Return the canonical API socket identifying this registry view."""
+        return self.session.socket_path if self.session else None
 
     def save(self, record: LaunchRecord) -> None:
         """Replace one checkout-local launch record atomically.
 
         Usage example: ``registry.save(record)``.
         """
-        records = [item for item in self._read() if _record_key(item) != _record_key(record)]
-        records.append(record)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps([asdict(item) for item in records]), encoding="utf-8")
-        temporary.replace(self.path)
+        if self.session and record.herdr_session != self.session_id:
+            raise PluginError(f"launch session {record.herdr_session!r}: expected {self.session_id!r}")
+        with file_lock(self.path.with_suffix(".lock")):
+            records = [item for item in self._read() if _record_key(item) != _record_key(record)]
+            records.append(record)
+            self._write(records)
 
     def find(self, checkout_root: Path, workstream_name: str) -> LaunchRecord | None:
         """Return exact checkout/workstream provenance when recorded.
 
         Usage example: ``registry.find(Path.cwd(), "feature")``.
         """
-        expected = (str(checkout_root), workstream_name)
-        return next((item for item in self._read() if _record_key(item) == expected), None)
+        records = [item for item in self._read()
+                   if (item.checkout_root, item.workstream_name) == (str(checkout_root), workstream_name)]
+        if self.session:
+            local = [item for item in records if item.herdr_session == self.session_id]
+            legacy = [item for item in records if item.herdr_session is None]
+            if not local and not legacy and records:
+                raise PluginError(f"workstream {workstream_name!r}: launch belongs to another Herdr session")
+            records = local or legacy
+        if len(records) > 1:
+            raise PluginError(f"workstream {workstream_name!r}: expected one launch in an explicit Herdr session")
+        return records[0] if records else None
 
     def remove(self, checkout_root: Path, workstream_name: str) -> None:
         """Forget provenance after official run cancellation succeeds.
 
         Usage example: ``registry.remove(Path.cwd(), "feature")``.
         """
-        expected = (str(checkout_root), workstream_name)
-        records = [item for item in self._read() if _record_key(item) != expected]
-        if self.path.exists():
-            self.path.write_text(json.dumps([asdict(item) for item in records]), encoding="utf-8")
+        expected = (self.session_id, str(checkout_root), workstream_name)
+        with file_lock(self.path.with_suffix(".lock")):
+            current = self._read()
+            if self.session is None:
+                matches = [item for item in current if (item.checkout_root, item.workstream_name)
+                           == (str(checkout_root), workstream_name)]
+                if len(matches) > 1:
+                    raise PluginError("launch removal: expected an explicit Herdr session")
+                if matches:
+                    expected = _record_key(matches[0])
+            records = [item for item in current if _record_key(item) != expected]
+            if self.path.exists():
+                self._write(records)
 
     def for_workspace(self, workspace_id: str) -> list[LaunchRecord]:
         """Return plugin launches owned by one closed Herdr workspace.
 
         Usage example: ``registry.for_workspace("w1")``.
         """
-        return [item for item in self._read() if item.workspace_id == workspace_id]
+        return [item for item in self.all() if item.workspace_id == workspace_id]
 
     def all(self) -> list[LaunchRecord]:
         """Return every plugin-owned launch; example: ``registry.all()``."""
-        return self._read()
+        return [item for item in self._read() if self.session is None
+                or item.herdr_session in {None, self.session_id}]
+
+    def claim_legacy(self, record: LaunchRecord) -> LaunchRecord:
+        """Attribute a legacy record only after the caller certifies its live process.
+
+        Revalidate the exact old record under the write lock; never erase another
+        executor's replacement or overwrite a session's existing launch.
+        """
+        if self.session is None or record.herdr_session is not None:
+            raise PluginError("legacy migration: expected unscoped record and explicit session")
+        replacement = replace(record, herdr_session=self.session_id)
+        with file_lock(self.path.with_suffix(".lock")):
+            records = self._read()
+            if record not in records or any(_record_key(item) == _record_key(replacement) for item in records):
+                raise PluginError("legacy migration: launch changed during certification; retry")
+            self._write([replacement if item == record else item for item in records])
+        return replacement
+
+    def _write(self, records: list[LaunchRecord]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", dir=self.path.parent,
+                                         prefix="launches-", suffix=".tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            try:
+                json.dump([asdict(item) for item in records], handle)
+                handle.flush()
+                os.fsync(handle.fileno())
+                temporary.replace(self.path)
+            finally:
+                temporary.unlink(missing_ok=True)
 
     def _read(self) -> list[LaunchRecord]:
         if not self.path.exists():
             return []
         try:
             values = json.loads(self.path.read_text(encoding="utf-8"))
-            return [LaunchRecord(**value) for value in values]
+            if not isinstance(values, list):
+                raise ValueError("expected record array")
+            records = [LaunchRecord(**value) for value in values]
+            for record in records:
+                for field in ("workstream_name", "agent", "workspace_id", "pane_id", "checkout_root"):
+                    if not isinstance(getattr(record, field), str) or not getattr(record, field):
+                        raise ValueError(f"{field} {getattr(record, field)!r}: expected non-empty string")
+                for field in ("ai_memory_workspace", "ai_memory_project", "editor_pane_id", "herdr_session"):
+                    value = getattr(record, field)
+                    if value is not None and (not isinstance(value, str) or not value):
+                        raise ValueError(f"{field} {value!r}: expected non-empty string or null")
+                if record.herdr_session and not Path(record.herdr_session).is_absolute():
+                    raise ValueError(f"herdr_session {record.herdr_session!r}: expected absolute API socket path")
+            if len({_record_key(item) for item in records}) != len(records):
+                raise ValueError("expected unique session/checkout/workstream records")
+            return records
         except (OSError, ValueError, TypeError) as error:
             raise PluginError(f"launch registry {self.path}: expected valid record list: {error}") from error
 
 
-def _record_key(record: LaunchRecord) -> tuple[str, str]:
-    return record.checkout_root, record.workstream_name
+def _record_key(record: LaunchRecord) -> tuple[str | None, str, str]:
+    return record.herdr_session, record.checkout_root, record.workstream_name

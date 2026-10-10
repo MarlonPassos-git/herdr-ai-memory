@@ -11,9 +11,12 @@ from .config import load_config, plugin_config_dir
 from .database import WorkstreamRepository
 from .errors import PluginError
 from .lifecycle import RunTerminator
+from .models import ProjectScope
 from .processes import ProcfsInspector
 from .registry import LaunchRecord, LaunchRegistry
 from .scope import resolve_scope
+from .locking import file_lock
+from .sessions import checkout_lock_path, session_context
 
 
 def close_active_workspace(environment: dict[str, str] | None = None) -> int:
@@ -36,15 +39,21 @@ def _close_workspace(environment: dict[str, str]) -> None:
     config_dir = plugin_config_dir(herdr)
     config = load_config(config_dir / "config.toml")
     repository = WorkstreamRepository(config.database_path)
-    registry = LaunchRegistry(config_dir / "launches.json")
+    session = session_context(herdr, environment)
+    registry = LaunchRegistry(config_dir / "launches.json", session)
     scope = resolve_scope(pane_cwd)
     checkout = scope.checkout_root
-    record = _current_launch(registry, workspace_id, checkout)
-    if record is not None:
-        workstreams = repository.list_for(scope)
-        _terminate_record(record, workstreams, checkout, workspace_id, herdr,
-                          registry, config.database_path)
-    HerdrClient(herdr).close_workspace(workspace_id)
+    with file_lock(checkout_lock_path(config_dir, checkout)):
+        record = _current_launch(registry, workspace_id, checkout)
+        if record is not None:
+            if record.ai_memory_workspace and record.ai_memory_project:
+                recorded_scope = ProjectScope(record.ai_memory_workspace, record.ai_memory_project, checkout)
+                workstreams = repository.list_for(recorded_scope)
+            else:
+                workstreams = repository.list_for(scope)
+            _terminate_record(record, workstreams, checkout, workspace_id, herdr,
+                              registry, config.database_path)
+        HerdrClient(herdr, session=session).close_workspace(workspace_id)
 
 
 def _close_context(environment: dict[str, str]) -> tuple[str, Path, str]:
@@ -70,9 +79,15 @@ def _current_launch(registry: LaunchRegistry, workspace_id: str,
 def _terminate_record(record: LaunchRecord, workstreams, checkout: Path,
                       workspace_id: str, herdr: str, registry: LaunchRegistry,
                       database_path: Path) -> None:
-    selected = next((row for row in workstreams if row.name == record.workstream_name), None)
+    matches = [row for row in workstreams if row.name == record.workstream_name
+               and (not record.ai_memory_workspace or row.workspace_name == record.ai_memory_workspace)]
+    if len(matches) > 1:
+        raise PluginError(f"workstream {record.workstream_name!r}: expected one identity before workspace close")
+    selected = matches[0] if matches else None
     if selected is None or not selected.active:
+        if registry.session and record.herdr_session != registry.session_id:
+            raise PluginError("legacy launch: expected certified session before workspace close")
         return
-    terminator = RunTerminator(HerdrClient(herdr), ProcfsInspector(),
+    terminator = RunTerminator(HerdrClient(herdr, session=registry.session), ProcfsInspector(),
                                AiMemoryRunClient(database_path=database_path), registry)
     terminator.terminate(selected, checkout, workspace_id)

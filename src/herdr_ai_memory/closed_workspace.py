@@ -13,6 +13,9 @@ from .errors import PluginError
 from .processes import ProcfsInspector, parse_local_lease_pid
 from .registry import LaunchRecord, LaunchRegistry
 from .scope import resolve_scope
+from .models import ProjectScope
+from .locking import file_lock
+from .sessions import checkout_lock_path, session_context
 
 
 def handle_workspace_closed(environment: dict[str, str] | None = None) -> int:
@@ -25,7 +28,8 @@ def handle_workspace_closed(environment: dict[str, str] | None = None) -> int:
         workspace_id = _closed_workspace_id(env)
         config_dir = Path(env["HERDR_PLUGIN_CONFIG_DIR"])
         config = load_config(config_dir / "config.toml")
-        registry = LaunchRegistry(config_dir / "launches.json")
+        registry = LaunchRegistry(config_dir / "launches.json",
+                                  session_context(env.get("HERDR_BIN_PATH", "herdr"), env))
         return _release_workspace_records(workspace_id, config.database_path, registry, env)
     except (KeyError, OSError, PluginError) as error:
         print(f"herdr-ai-memory lease recovery hook: {error}", file=sys.stderr)
@@ -56,7 +60,10 @@ def _release_workspace_records(workspace_id: str, database_path: Path, registry:
     failures = 0
     for record in registry.for_workspace(workspace_id):
         try:
-            _release_record(record, database_path, registry, environment)
+            with file_lock(checkout_lock_path(registry.path.parent, Path(record.checkout_root))):
+                current = registry.find(Path(record.checkout_root), record.workstream_name)
+                if current is not None and current.workspace_id == workspace_id:
+                    _release_record(current, database_path, registry, environment)
         except PluginError as error:
             failures += 1
             print(f"herdr-ai-memory lease recovery hook: {error}", file=sys.stderr)
@@ -66,7 +73,10 @@ def _release_workspace_records(workspace_id: str, database_path: Path, registry:
 def _release_record(record: LaunchRecord, database_path: Path, registry: LaunchRegistry,
                     environment: dict[str, str]) -> None:
     checkout = Path(record.checkout_root).resolve(strict=True)
-    scope = resolve_scope(checkout)
+    if registry.session and record.herdr_session != registry.session_id:
+        raise PluginError("legacy launch: cannot certify session after workspace teardown")
+    scope = (ProjectScope(record.ai_memory_workspace, record.ai_memory_project, checkout)
+             if record.ai_memory_workspace and record.ai_memory_project else resolve_scope(checkout))
     rows = WorkstreamRepository(database_path).list_for(scope)
     workstream = next((item for item in rows if item.name == record.workstream_name), None)
     if workstream is None or workstream.active_run is None:

@@ -2,12 +2,14 @@
 
 from collections.abc import Callable
 import json
+import os
 from pathlib import Path
 import shlex
 import subprocess
 
 from .errors import PluginError
 from .models import WorktreeTarget
+from .sessions import HerdrSession
 
 CommandExecutor = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -24,22 +26,30 @@ class HerdrClient:
     Usage example: ``HerdrClient("herdr").focus("pane-1")``.
     """
 
-    def __init__(self, executable: str, executor: CommandExecutor = subprocess.run):
+    def __init__(self, executable: str, executor: CommandExecutor = subprocess.run,
+                 session: HerdrSession | None = None, environment: dict[str, str] | None = None):
         """Inject Herdr executable and subprocess boundary.
 
         Usage example: ``HerdrClient("herdr", subprocess.run)``.
         """
         self.executable = executable
         self.executor = executor
+        self.session = session
+        self.environment = dict(os.environ) if environment is None else dict(environment)
 
     def invoke(self, arguments: list[str]) -> subprocess.CompletedProcess[str]:
         """Run one command that may have no successful output.
 
         Usage example: ``client.invoke(["pane", "run", "p1", "nvim ."])``.
         """
-        result = self.executor(
-            [self.executable, *arguments], check=False, capture_output=True, text=True,
-        )
+        options = {"env": self.session.environment(self.environment)} if self.session else {}
+        try:
+            result = self.executor(
+                [self.executable, *arguments], check=False, capture_output=True, text=True,
+                **options, timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise PluginError(f"Herdr command {shlex.join(arguments)!r} failed: {error}") from error
         if result.returncode != 0:
             joined = shlex.join(arguments)
             raise PluginError(f"herdr command {joined!r} failed: {result.stderr.strip()}")
@@ -52,9 +62,12 @@ class HerdrClient:
         """
         result = self.invoke(arguments)
         try:
-            return json.loads(result.stdout)
+            response = json.loads(result.stdout)
         except json.JSONDecodeError as error:
             raise PluginError(f"herdr output {result.stdout!r}: expected JSON object") from error
+        if not isinstance(response, dict):
+            raise PluginError(f"herdr output {response!r}: expected JSON object")
+        return response
 
     def split(self, pane_id: str, direction: str, ratio: float, cwd: Path) -> str:
         """Split pane and return created pane ID.
@@ -208,7 +221,9 @@ class LayoutBuilder:
             process_started = True
             self.client.run(agent_pane, agent_command)
             after_agent_start(agent_pane)
-            self.client.run(source_pane, "nvim .")
+            # The launcher may have been called from a checkout subdirectory.
+            # Keep editor CWD, restored topology, and recorded checkout aligned.
+            self.client.run(source_pane, f"cd {shlex.quote(str(cwd))} && nvim .")
             return agent_pane
         except PluginError:
             if not process_started:

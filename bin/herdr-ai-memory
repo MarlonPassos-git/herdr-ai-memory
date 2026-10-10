@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Launch Herdr AI Memory from a Herdr pane.
+"""Launch Herdr AI Memory in the calling terminal or an existing Herdr pane.
 
 Usage example: ``herdr-ai-memory --agent codex``.
 """

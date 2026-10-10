@@ -1,6 +1,7 @@
 """Rehydrate plugin-owned editor and managed-agent panes after cold restore."""
 
 import os
+from dataclasses import replace
 from pathlib import Path
 import sys
 
@@ -12,6 +13,8 @@ from .errors import PluginError
 from .models import ProjectScope
 from .processes import ProcfsInspector, parse_local_lease_pid
 from .registry import LaunchRecord, LaunchRegistry
+from .locking import file_lock
+from .sessions import checkout_lock_path, session_context
 
 
 def restore_startup(environment: dict[str, str] | None = None) -> int:
@@ -31,8 +34,10 @@ def restore_startup(environment: dict[str, str] | None = None) -> int:
             )
         config_dir = Path(raw_config_dir).resolve(strict=True)
         config = load_config(config_dir / "config.toml")
-        client = HerdrClient(env.get("HERDR_BIN_PATH", "herdr"))
-        registry = LaunchRegistry(config_dir / "launches.json")
+        herdr = env.get("HERDR_BIN_PATH", "herdr")
+        session = session_context(herdr, env)
+        client = HerdrClient(herdr, session=session, environment=env)
+        registry = LaunchRegistry(config_dir / "launches.json", session)
         restorer = StartupRestorer(
             client, WorkstreamRepository(config.database_path),
             AiMemoryRunClient(environment=env, database_path=config.database_path),
@@ -59,8 +64,15 @@ class StartupRestorer:
         """Restore every safe record and return human-readable failures."""
         failures: list[str] = []
         for record in self.registry.all():
+            if self.registry.session and record.herdr_session is None:
+                print(f"herdr-ai-memory restore: {record.workstream_name}: unassigned legacy launch; "
+                      "restore skipped until live session ownership can be certified", file=sys.stderr)
+                continue
             try:
-                self._restore(record)
+                with file_lock(checkout_lock_path(self.registry.path.parent, Path(record.checkout_root))):
+                    current = self.registry.find(Path(record.checkout_root), record.workstream_name)
+                    if current is not None:
+                        self._restore(current)
             except (OSError, PluginError) as error:
                 message = f"{record.workstream_name}: {error}"
                 failures.append(message)
@@ -68,17 +80,15 @@ class StartupRestorer:
         return failures
 
     def _restore(self, record: LaunchRecord) -> None:
+        if self.registry.session and record.herdr_session != self.registry.session_id:
+            raise PluginError("legacy launch: cannot certify session ownership during cold restore")
         checkout = Path(record.checkout_root).resolve(strict=True)
         panes = self.herdr.list_panes(record.workspace_id)
         agent_pane = _require_pane(panes, record.pane_id, checkout)
         editor_pane_id = record.editor_pane_id or self.herdr.neighbor(record.pane_id, "left")
         editor_pane = _require_pane(panes, editor_pane_id, checkout)
         if editor_pane_id != record.editor_pane_id:
-            record = LaunchRecord(
-                record.workstream_name, record.agent, record.workspace_id, record.pane_id,
-                record.checkout_root, record.ai_memory_workspace, record.ai_memory_project,
-                editor_pane_id,
-            )
+            record = replace(record, editor_pane_id=editor_pane_id)
             self.registry.save(record)
 
         if _is_idle_shell(self.herdr.process_info(agent_pane["pane_id"])):
@@ -92,12 +102,16 @@ class StartupRestorer:
             self.herdr.run(editor_pane["pane_id"], "nvim .")
 
     def _release_stale_run(self, record: LaunchRecord, checkout: Path) -> None:
-        if not record.ai_memory_workspace or not record.ai_memory_project:
-            return
-        scope = ProjectScope(record.ai_memory_workspace, record.ai_memory_project, checkout)
-        rows = [row for row in self.repository.list_for(scope)
-                if row.name == record.workstream_name]
-        if len(rows) != 1 or rows[0].active_run is None:
+        if record.ai_memory_workspace and record.ai_memory_project:
+            scope = ProjectScope(record.ai_memory_workspace, record.ai_memory_project, checkout)
+            candidates = self.repository.list_for(scope)
+        else:
+            candidates = self.repository.active_for_checkout(checkout)
+        rows = [row for row in candidates if row.name == record.workstream_name
+                and (not record.ai_memory_workspace or row.workspace_name == record.ai_memory_workspace)]
+        if len(rows) > 1:
+            raise PluginError(f"workstream {record.workstream_name!r}: expected one run identity before restore")
+        if not rows or rows[0].active_run is None:
             return
         identity = rows[0].active_run
         wrapper_pid = parse_local_lease_pid(identity.lease_owner)

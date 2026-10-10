@@ -17,13 +17,19 @@ def plugin_config_dir(herdr: str, runner=subprocess.run) -> Path:
 
     Usage example: ``plugin_config_dir("herdr")``.
     """
-    result = runner(
-        [herdr, "plugin", "config-dir", PLUGIN_ID], check=False,
-        capture_output=True, text=True,
-    )
+    try:
+        result = runner(
+            [herdr, "plugin", "config-dir", PLUGIN_ID], check=False,
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise PluginError(f"Herdr plugin config directory discovery failed: {error}") from error
     if result.returncode != 0:
         raise PluginError(f"herdr config-dir failed: {result.stderr.strip()}")
-    return Path(result.stdout.strip()).resolve()
+    raw_path = result.stdout.strip()
+    if not raw_path or not Path(raw_path).is_absolute():
+        raise PluginError(f"Herdr plugin config directory {raw_path!r}: expected absolute directory path")
+    return Path(raw_path).resolve()
 
 
 def ensure_config(config_path: Path) -> None:
