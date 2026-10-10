@@ -62,6 +62,17 @@ selectors; E2E_FZF_PICK is the fixed fallback.
 """
 import os
 import sys
+import time
+
+call_log = os.environ.get("E2E_FZF_CALL_LOG", "")
+if call_log:
+    with open(call_log, "a", encoding="utf-8") as handle:
+        handle.write(str(os.getpid()) + "\\n")
+gate = os.environ.get("E2E_FZF_GATE", "")
+if gate:
+    print("E2E picker ready", file=sys.stderr, flush=True)
+    while not os.path.exists(gate):
+        time.sleep(0.05)
 
 lines = [line.rstrip("\\n") for line in sys.stdin if line.strip()]
 want = os.environ.get("E2E_FZF_PICK", "")

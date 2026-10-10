@@ -13,8 +13,11 @@ from herdr_ai_memory.restart_fresh import confirm_restart_fresh
 
 class RecordingHerdrClient:
     runs = []
+    checkout = None
+    pane_id = "p1"
+    busy = False
 
-    def __init__(self, executable):
+    def __init__(self, executable, session=None):
         self.executable = executable
 
     def run(self, pane_id, command):
@@ -22,10 +25,11 @@ class RecordingHerdrClient:
 
     def process_info(self, pane_id):
         return {"pane_id": pane_id, "shell_pid": 100,
-                "foreground_process_group_id": 10, "foreground_processes": [{"pid": 11}]}
+                "foreground_process_group_id": 10 if self.busy else 100,
+                "foreground_processes": [{"pid": 11 if self.busy else 100}]}
 
     def list_panes(self, workspace_id):
-        return [{"pane_id": "p1", "workspace_id": workspace_id}]
+        return [{"pane_id": self.pane_id, "workspace_id": workspace_id, "cwd": str(self.checkout)}]
 
 
 class RecoverableProcfs:
@@ -45,6 +49,7 @@ class RestartFreshFlowTests(unittest.TestCase):
 
     def environment(self, config_dir: str, checkout: Path) -> dict[str, str]:
         return {
+            "HERDR_SOCKET_PATH": "/tmp/herdr-tests.sock",
             "HERDR_PLUGIN_CONFIG_DIR": config_dir, "HERDR_BIN_PATH": "herdr-test",
             "HERDR_AI_MEMORY_SOURCE_WORKSPACE": "w1", "HERDR_AI_MEMORY_SOURCE_TAB": "t1",
             "HERDR_AI_MEMORY_SOURCE_PANE": "p1",
@@ -55,7 +60,7 @@ class RestartFreshFlowTests(unittest.TestCase):
         config_dir = root / "config"
         config_dir.mkdir()
         (config_dir / "config.toml").write_text(f'database_path = "{root / "memory.sqlite"}"\n')
-        record = LaunchRecord("feature", "codex", "w1", "p1", str(root))
+        record = LaunchRecord("feature", "codex", "w1", "p1", str(root), herdr_session="/tmp/herdr-tests.sock")
         LaunchRegistry(config_dir / "launches.json").save(record)
         owner = f"{socket.gethostname()}:10"
         identity = ActiveRunIdentity("run", "stream", "codex", owner, root, "repo", "tree")
@@ -154,7 +159,7 @@ class RestartFreshFlowTests(unittest.TestCase):
                 config_dir, workstream = self.fixtures(root)
                 registry = LaunchRegistry(config_dir / "launches.json")
                 registry.remove(root, "feature")
-                registry.save(LaunchRecord("feature", agent, "w1", "agent-pane", str(root)))
+                registry.save(LaunchRecord("feature", agent, "w1", "agent-pane", str(root), herdr_session="/tmp/herdr-tests.sock"))
                 identity = ActiveRunIdentity(
                     workstream.active_run.run_id, workstream.active_run.workstream_id,
                     agent, workstream.active_run.lease_owner, root, "repo", "tree",
@@ -177,8 +182,8 @@ class RestartFreshFlowTests(unittest.TestCase):
             config_dir, workstream = self.fixtures(root)
             registry = LaunchRegistry(config_dir / "launches.json")
             registry.remove(root, "feature")
-            registry.save(LaunchRecord("feature", "codex", "w1", "agent-pane", str(root)))
-            registry.save(LaunchRecord("other", "claude", "w1", "other-pane", str(root)))
+            registry.save(LaunchRecord("feature", "codex", "w1", "agent-pane", str(root), herdr_session="/tmp/herdr-tests.sock"))
+            registry.save(LaunchRecord("other", "claude", "w1", "other-pane", str(root), herdr_session="/tmp/herdr-tests.sock"))
             terminator = Mock()
             reporter = Mock()
             patches = self.flow_patches(root, workstream, terminator)
@@ -194,12 +199,20 @@ class RestartFreshFlowTests(unittest.TestCase):
 
     def flow_patches(self, root, workstream, terminator, procfs=None, target_pane="p1",
                      selectable=frozenset({"feature", "default"})):
+        RecordingHerdrClient.checkout = root
+        RecordingHerdrClient.pane_id = target_pane
+        RecordingHerdrClient.busy = not LaunchRegistry(root / "config" / "launches.json").find(root, "feature")
         active_runs = [workstream] if workstream.active else []
         repository = Mock(return_value=Mock(active_for_checkout=Mock(return_value=active_runs)))
         terminator.terminate.return_value = LaunchRecord(
             workstream.name, workstream.latest_agent or "codex", "w1", target_pane,
             str(root), workstream.workspace_name,
-        )
+         herdr_session="/tmp/herdr-tests.sock")
+        if terminator.terminate.side_effect is None:
+            def terminate(*args):
+                RecordingHerdrClient.busy = False
+                return terminator.terminate.return_value
+            terminator.terminate.side_effect = terminate
         return (
             patch("herdr_ai_memory.restart_fresh.WorkstreamRepository", repository),
             patch("herdr_ai_memory.pane_actions.RunTerminator", return_value=terminator),

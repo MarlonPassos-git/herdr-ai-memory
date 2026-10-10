@@ -1,4 +1,5 @@
 from pathlib import Path
+from dataclasses import replace
 import signal
 import socket
 import tempfile
@@ -10,6 +11,7 @@ from herdr_ai_memory.lifecycle import RunTerminator
 from herdr_ai_memory.models import ActiveRunIdentity, Workstream
 from herdr_ai_memory.processes import ProcessSnapshot, parse_local_lease_pid
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
+from herdr_ai_memory.sessions import HerdrSession
 
 
 class FakeProcfs:
@@ -302,6 +304,49 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(PluginError, "endpoint unavailable"):
             self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
         self.assertIsNotNone(self.registry.find(self.checkout, "feature"))
+
+    def test_legacy_launch_is_migrated_only_after_live_session_and_full_process_certification(self):
+        session = HerdrSession("first", "/tmp/first/herdr.sock")
+        self.registry = LaunchRegistry(self.registry.path, session)
+        procfs = FakeProcfs(self.checkout)
+        procfs.wrapper = replace(procfs.wrapper, environment={"HERDR_SOCKET_PATH": session.socket_path})
+        api = FakeApi()
+        recovered = self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+        self.assertEqual(recovered.herdr_session, session.socket_path)
+        self.assertEqual(len(api.calls), 1)
+        self.assertEqual(self.registry.all(), [])
+
+    def test_legacy_stale_lease_cannot_be_assigned_to_current_session(self):
+        self.registry = LaunchRegistry(self.registry.path, HerdrSession("first", "/tmp/first/herdr.sock"))
+        procfs = FakeProcfs(self.checkout)
+        procfs.alive = False
+        api = FakeApi()
+        with self.assertRaisesRegex(PluginError, "cannot certify.*without a live process"):
+            self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+        self.assertEqual(api.calls, [])
+        self.assertIsNone(self.registry.find(self.checkout, "feature").herdr_session)
+
+    def test_matching_pane_ids_cannot_certify_a_wrapper_from_another_server(self):
+        self.registry = LaunchRegistry(self.registry.path, HerdrSession("first", "/tmp/first/herdr.sock"))
+        procfs = FakeProcfs(self.checkout)
+        procfs.wrapper = replace(procfs.wrapper, environment={"HERDR_SOCKET_PATH": "/tmp/second/herdr.sock"})
+        api = FakeApi()
+        terminator = self.terminator(procfs, api)
+        with self.assertRaisesRegex(PluginError, "certified Herdr socket"):
+            terminator.terminate(self.row, self.checkout, "w1")
+        self.assertEqual((api.calls, procfs.signals, terminator.herdr.interrupts), ([], [], []))
+
+    def test_foreign_record_is_not_cancelled_even_when_its_process_disappeared(self):
+        self.registry.remove(self.checkout, "feature")
+        self.registry.save(LaunchRecord("feature", "codex", "w1", "w1:p2", str(self.checkout),
+                                       herdr_session="/tmp/second/herdr.sock"))
+        self.registry = LaunchRegistry(self.registry.path, HerdrSession("first", "/tmp/first/herdr.sock"))
+        procfs = FakeProcfs(self.checkout)
+        procfs.alive = False
+        api = FakeApi()
+        with self.assertRaisesRegex(PluginError, "another Herdr session"):
+            self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+        self.assertEqual(api.calls, [])
 
 
 class LeaseOwnerTests(unittest.TestCase):

@@ -52,7 +52,9 @@ class Sandbox:
     def __init__(self, keep: bool = False):
         """Create directories, fakes, and the isolated environment."""
         self.keep = keep
-        self.root = Path(tempfile.mkdtemp(prefix="herdr-ai-memory-e2e-"))
+        # Named sessions also have a longer control socket. Keep the complete
+        # throwaway path below Linux's AF_UNIX sun_path limit.
+        self.root = Path(tempfile.mkdtemp(prefix="ham-e2e-"))
         self.home = self.root / "home"
         self.bin = self.root / "bin"
         self.repo = self.root / "repo"
@@ -276,4 +278,4 @@ class Sandbox:
             lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
             print(f"--- {path.name} (last {min(len(lines), 30)} lines) ---", file=sys.stderr)
             for line in lines[-30:]:
-                print(line, file=sys.stderr)
+                print(line if len(line) < 2000 else "…" + line[-1000:], file=sys.stderr)

@@ -12,12 +12,20 @@ from herdr_ai_memory.switch_agent import confirm_switch_agent
 
 class RecordingHerdrClient:
     runs = []
+    checkout = None
 
-    def __init__(self, executable):
+    def __init__(self, executable, session=None):
         self.executable = executable
 
     def run(self, pane_id, command):
         self.runs.append((pane_id, command))
+
+    def list_panes(self, workspace_id):
+        return [{"pane_id": pane, "cwd": str(self.checkout)} for pane in ("p1", "agent-pane")]
+
+    def process_info(self, pane_id):
+        return {"shell_pid": 100, "foreground_process_group_id": 100,
+                "foreground_processes": [{"pid": 100}]}
 
 
 class SwitchAgentFlowTests(unittest.TestCase):
@@ -26,6 +34,7 @@ class SwitchAgentFlowTests(unittest.TestCase):
 
     def environment(self, config_dir: str, checkout: Path) -> dict[str, str]:
         return {
+            "HERDR_SOCKET_PATH": "/tmp/herdr-tests.sock",
             "HERDR_PLUGIN_CONFIG_DIR": config_dir, "HERDR_BIN_PATH": "herdr-test",
             "HERDR_AI_MEMORY_SOURCE_WORKSPACE": "w1", "HERDR_AI_MEMORY_SOURCE_TAB": "t1",
             "HERDR_AI_MEMORY_SOURCE_PANE": "p1",
@@ -33,11 +42,12 @@ class SwitchAgentFlowTests(unittest.TestCase):
         }
 
     def fixtures(self, root: Path):
+        RecordingHerdrClient.checkout = root
         config_dir = root / "config"
         config_dir.mkdir()
         (root / "memory.sqlite").touch()
         (config_dir / "config.toml").write_text(f'database_path = "{root / "memory.sqlite"}"\n')
-        record = LaunchRecord("feature", "codex", "w1", "p1", str(root))
+        record = LaunchRecord("feature", "codex", "w1", "p1", str(root), herdr_session="/tmp/herdr-tests.sock")
         LaunchRegistry(config_dir / "launches.json").save(record)
         return config_dir, record
 
@@ -172,7 +182,7 @@ class SwitchAgentFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config_dir, _ = self.fixtures(root)
-            agent_pane = LaunchRecord("feature", "codex", "w1", "agent-pane", str(root))
+            agent_pane = LaunchRecord("feature", "codex", "w1", "agent-pane", str(root), herdr_session="/tmp/herdr-tests.sock")
             LaunchRegistry(config_dir / "launches.json").save(agent_pane)
             terminator = Mock()
             terminator.terminate.return_value = agent_pane

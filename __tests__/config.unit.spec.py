@@ -126,3 +126,19 @@ class PluginConfigDirectoryTests(unittest.TestCase):
 
         with self.assertRaisesRegex(PluginError, "unknown plugin"):
             plugin_config_dir("herdr-test", runner)
+
+    def test_config_directory_rejects_empty_or_relative_paths(self):
+        for output in ("", "relative/plugin"):
+            with self.subTest(output=output):
+                def runner(command, **options):
+                    return subprocess.CompletedProcess(command, 0, output, "")
+
+                with self.assertRaisesRegex(PluginError, "expected absolute directory path"):
+                    plugin_config_dir("herdr-test", runner)
+
+    def test_config_directory_timeout_has_an_actionable_error(self):
+        def runner(command, **options):
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+
+        with self.assertRaisesRegex(PluginError, "config directory discovery failed.*timed out"):
+            plugin_config_dir("herdr-test", runner)

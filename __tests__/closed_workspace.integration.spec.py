@@ -15,15 +15,15 @@ class ClosedWorkspaceTests(unittest.TestCase):
         payload = {"event": "workspace_closed", "data": {
             "type": "workspace_closed", "workspace_id": workspace_id,
         }}
-        return {"HERDR_PLUGIN_EVENT": event, "HERDR_PLUGIN_EVENT_JSON": json.dumps(payload),
+        return {"HERDR_SOCKET_PATH": "/tmp/herdr-tests.sock", "HERDR_PLUGIN_EVENT": event, "HERDR_PLUGIN_EVENT_JSON": json.dumps(payload),
                 "HERDR_PLUGIN_CONFIG_DIR": directory}
 
     def test_explicit_workspace_close_releases_only_matching_records(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             registry = LaunchRegistry(root / "launches.json")
-            registry.save(LaunchRecord("one", "codex", "w1", "w1:p1", "/one"))
-            registry.save(LaunchRecord("two", "codex", "w2", "w2:p1", "/two"))
+            registry.save(LaunchRecord("one", "codex", "w1", "w1:p1", "/one", herdr_session="/tmp/herdr-tests.sock"))
+            registry.save(LaunchRecord("two", "codex", "w2", "w2:p1", "/two", herdr_session="/tmp/herdr-tests.sock"))
             released = []
             with patch("herdr_ai_memory.closed_workspace.load_config", return_value=PluginConfig(root / "memory.sqlite")), \
                  patch("herdr_ai_memory.closed_workspace._release_record", side_effect=lambda record, *args: released.append(record.workstream_name)):

@@ -4,6 +4,7 @@ import unittest
 
 from herdr_ai_memory.models import ActiveRunIdentity, Workstream
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
+from herdr_ai_memory.sessions import HerdrSession
 from herdr_ai_memory.startup import StartupRestorer, _is_idle_shell
 
 
@@ -137,3 +138,33 @@ class StartupRestoreTests(unittest.TestCase):
             self.assertEqual(len(failures), 1)
             self.assertIn("expected checkout", failures[0])
             self.assertEqual(herdr.runs, [])
+
+    def test_cold_restore_only_rehydrates_its_own_session_when_ids_collide(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = Path(directory)
+            first = HerdrSession("first", "/tmp/first/herdr.sock")
+            second = HerdrSession("second", "/tmp/second/herdr.sock")
+            path = checkout / "launches.json"
+            for session in (first, second):
+                LaunchRegistry(path, session).save(LaunchRecord(
+                    session.name, "codex", "w1", "w1:p3", str(checkout),
+                    "default", "project", "w1:p1", session.socket_path))
+            registry = LaunchRegistry(path, first)
+            herdr = FakeHerdr(checkout)
+            self.assertEqual(StartupRestorer(herdr, FakeRepository([]), FakeApi(), FakeProcfs(), registry).restore_all(), [])
+            self.assertEqual(len(herdr.runs), 2)
+            self.assertIn("--workstream first", herdr.runs[0][1])
+            self.assertEqual(len(LaunchRegistry(path).all()), 2)
+
+    def test_cold_restore_preserves_unassigned_legacy_records_without_launching(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = Path(directory)
+            path = checkout / "launches.json"
+            old = LaunchRecord("feature", "codex", "w1", "w1:p3", str(checkout))
+            LaunchRegistry(path).save(old)
+            registry = LaunchRegistry(path, HerdrSession("first", "/tmp/first/herdr.sock"))
+            herdr = FakeHerdr(checkout)
+            failures = StartupRestorer(herdr, FakeRepository([]), FakeApi(), FakeProcfs(), registry).restore_all()
+            self.assertEqual(failures, [])
+            self.assertEqual(herdr.runs, [])
+            self.assertEqual(LaunchRegistry(path).all(), [old])

@@ -8,4 +8,5 @@ from e2e.scenarios import (  # noqa: F401
     panes,
     worktree,
     installer,
+    terminal,
 )

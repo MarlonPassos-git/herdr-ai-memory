@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -40,7 +41,7 @@ class RecordingClient:
         self.events.append(("run", pane, command))
         if self.fail_at == "agent" and command == "agent":
             raise PluginError("agent response failed")
-        if self.fail_at == "editor" and command == "nvim .":
+        if self.fail_at == "editor" and command.endswith("&& nvim ."):
             raise PluginError("editor failed")
 
     def close(self, pane):
@@ -162,7 +163,14 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(client.events[0][2:4], ("down", 0.85))
         self.assertEqual(client.events[1][2:4], ("right", 0.70))
         self.assertIn(("run", "right-pane", "agent command"), client.events)
-        self.assertEqual(client.events[-1], ("run", "source", "nvim ."))
+        self.assertEqual(client.events[-1], ("run", "source", "cd /repo && nvim ."))
+
+    def test_editor_changes_to_the_canonical_checkout_with_shell_quoting(self):
+        client = RecordingClient()
+        checkout = Path("/repo with spaces/$(unexpected)")
+        LayoutBuilder(client).apply("source", "tab", checkout, "agent")
+        self.assertEqual(shlex.split(client.events[-1][2]),
+                         ["cd", str(checkout), "&&", "nvim", "."])
 
     def test_failure_before_process_rolls_back_reverse_order(self):
         client = RecordingClient("rename")

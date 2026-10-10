@@ -12,8 +12,9 @@ from herdr_ai_memory.registry import LaunchRecord
 class FakeRegistry:
     records = []
 
-    def __init__(self, path):
+    def __init__(self, path, session=None):
         self.path = path
+        self.session = session
 
     def for_workspace(self, workspace_id):
         return [record for record in self.records if record.workspace_id == workspace_id]
@@ -33,7 +34,7 @@ class RecordingHerdr:
     closed = []
     events = []
 
-    def __init__(self, executable):
+    def __init__(self, executable, session=None):
         self.executable = executable
 
     def close_workspace(self, workspace_id):
@@ -43,7 +44,7 @@ class RecordingHerdr:
 
 class CloseWorkspaceCommandTests(unittest.TestCase):
     def environment(self, directory):
-        return {"HERDR_ACTIVE_WORKSPACE_ID": "w1", "HERDR_ACTIVE_PANE_CWD": directory,
+        return {"HERDR_SOCKET_PATH": "/tmp/herdr-tests.sock", "HERDR_ACTIVE_WORKSPACE_ID": "w1", "HERDR_ACTIVE_PANE_CWD": directory,
                 "HERDR_BIN_PATH": "herdr"}
 
     def run_close(self, directory, terminate):
@@ -61,7 +62,7 @@ class CloseWorkspaceCommandTests(unittest.TestCase):
 
     def test_managed_workspace_terminates_before_close(self):
         with tempfile.TemporaryDirectory() as directory:
-            FakeRegistry.records = [LaunchRecord("feature", "codex", "w1", "p1", directory)]
+            FakeRegistry.records = [LaunchRecord("feature", "codex", "w1", "p1", directory, herdr_session="/tmp/herdr-tests.sock")]
             FakeRepository.rows = [Workstream("feature", "codex", 1, True, Mock())]
             RecordingHerdr.closed = []
             RecordingHerdr.events = []
@@ -79,9 +80,24 @@ class CloseWorkspaceCommandTests(unittest.TestCase):
             self.assertEqual((status, RecordingHerdr.closed), (0, ["w1"]))
             terminate.assert_not_called()
 
+    def test_subdirectory_launch_closes_using_its_recorded_memory_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            FakeRegistry.records = [LaunchRecord(
+                "feature", "codex", "w1", "p1", directory, "custom", "pinned-project",
+                herdr_session="/tmp/herdr-tests.sock")]
+            workstream = Workstream("feature", "codex", 1, True, Mock(), "custom")
+            expected_scope = ProjectScope("custom", "pinned-project", Path(directory))
+            RecordingHerdr.closed = []
+            terminate = Mock()
+            with patch.object(FakeRepository, "list_for", autospec=True,
+                              side_effect=lambda repository, scope: [workstream] if scope == expected_scope else []):
+                status = self.run_close(directory, terminate)
+            self.assertEqual((status, RecordingHerdr.closed), (0, ["w1"]))
+            self.assertEqual(terminate.call_args.args[0], workstream)
+
     def test_termination_failure_keeps_workspace_open(self):
         with tempfile.TemporaryDirectory() as directory:
-            FakeRegistry.records = [LaunchRecord("feature", "codex", "w1", "p1", directory)]
+            FakeRegistry.records = [LaunchRecord("feature", "codex", "w1", "p1", directory, herdr_session="/tmp/herdr-tests.sock")]
             FakeRepository.rows = [Workstream("feature", "codex", 1, True, Mock())]
             RecordingHerdr.closed = []
             status = self.run_close(directory, Mock(side_effect=PluginError("unsafe target")))

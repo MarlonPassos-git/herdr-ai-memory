@@ -1,4 +1,6 @@
 import json
+from dataclasses import replace
+from pathlib import Path
 import subprocess
 import unittest
 from unittest.mock import Mock, patch
@@ -6,6 +8,7 @@ from unittest.mock import Mock, patch
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.pane_actions import resume_command, resume_in_pane, selectable_workstreams
 from herdr_ai_memory.registry import LaunchRecord
+from herdr_ai_memory.sessions import HerdrSession
 
 
 class RecordingRunner:
@@ -90,8 +93,14 @@ class ResumeInPaneTests(unittest.TestCase):
         runs = self.runs
 
         class Client:
-            def __init__(self, executable):
+            def __init__(self, executable, session=None):
                 self.executable = executable
+
+            def list_panes(self, workspace_id):
+                return [{"pane_id": "p1", "cwd": str(Path.cwd())}]
+
+            def process_info(self, pane_id):
+                return {"shell_pid": 100, "foreground_process_group_id": 100, "foreground_processes": []}
 
             def run(self, pane_id, command):
                 runs.append((pane_id, command))
@@ -103,7 +112,9 @@ class ResumeInPaneTests(unittest.TestCase):
         with patch("herdr_ai_memory.pane_actions.selectable_workstreams",
                    return_value=frozenset()), \
              patch("herdr_ai_memory.pane_actions.HerdrClient", self.fake_client()):
-            resume_in_pane(record(), "codex", True, Mock(), "herdr", reporter)
+            resume_in_pane(replace(record(), checkout_root=str(Path.cwd()), herdr_session="/tmp/herdr-tests.sock"),
+                           "codex", True, Mock(session=HerdrSession("test", "/tmp/herdr-tests.sock"),
+                                               session_id="/tmp/herdr-tests.sock"), "herdr", reporter)
         self.assertIn("--new feature codex", self.runs[0][1])
         self.assertIn("recreating with --new", reporter.call_args.args[0])
 
@@ -112,6 +123,8 @@ class ResumeInPaneTests(unittest.TestCase):
         with patch("herdr_ai_memory.pane_actions.selectable_workstreams",
                    side_effect=PluginError("server offline")), \
              patch("herdr_ai_memory.pane_actions.HerdrClient", self.fake_client()):
-            resume_in_pane(record(), "codex", True, Mock(), "herdr", reporter)
+            resume_in_pane(replace(record(), checkout_root=str(Path.cwd()), herdr_session="/tmp/herdr-tests.sock"),
+                           "codex", True, Mock(session=HerdrSession("test", "/tmp/herdr-tests.sock"),
+                                               session_id="/tmp/herdr-tests.sock"), "herdr", reporter)
         self.assertIn("--workstream feature --fresh codex", self.runs[0][1])
         self.assertIn("relaunching with --workstream", reporter.call_args.args[0])

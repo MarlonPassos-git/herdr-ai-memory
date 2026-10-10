@@ -69,7 +69,7 @@ class RestartThenCancelSelector(FakeSelector):
 class RecordingWorkspaceClient:
     runs = []
 
-    def __init__(self, executable):
+    def __init__(self, executable, session=None):
         """Accept Herdr executable and reset through class fixture."""
         self.executable = executable
 
@@ -84,7 +84,7 @@ class RecordingWorktreeClient:
     focused = []
     target = None
 
-    def __init__(self, executable):
+    def __init__(self, executable, session=None):
         """Accept same Herdr boundary used by production flow."""
         self.executable = executable
 
@@ -132,6 +132,7 @@ class FailingWorktreeLayout:
 class AppFlowTests(unittest.TestCase):
     def picker_environment(self, directory):
         return {
+            "HERDR_SOCKET_PATH": "/tmp/herdr-tests.sock",
             "HERDR_AI_MEMORY_AGENT": "codex",
             "HERDR_AI_MEMORY_SOURCE_PANE": "pane-1",
             "HERDR_AI_MEMORY_SOURCE_TAB": "tab-1",
@@ -160,7 +161,7 @@ class AppFlowTests(unittest.TestCase):
 
     def test_popup_launcher_opens_without_targeting_active_pane(self):
         with tempfile.TemporaryDirectory() as directory:
-            environment = {"HERDR_ENV": "1", "HERDR_PANE_ID": "p1", "HERDR_TAB_ID": "t1", "HERDR_WORKSPACE_ID": "w1"}
+            environment = {"HERDR_SOCKET_PATH": "/tmp/herdr-tests.sock", "HERDR_ENV": "1", "HERDR_PANE_ID": "p1", "HERDR_TAB_ID": "t1", "HERDR_WORKSPACE_ID": "w1"}
             opened = subprocess.CompletedProcess([], 0, "", "")
             with patch("herdr_ai_memory.app.Path.cwd", return_value=Path(directory)), \
                  patch("herdr_ai_memory.app.shutil.which", return_value="herdr"), \
@@ -176,7 +177,7 @@ class AppFlowTests(unittest.TestCase):
 
     def test_popup_launcher_omits_agent_override_by_default(self):
         with tempfile.TemporaryDirectory() as directory:
-            environment = {"HERDR_ENV": "1", "HERDR_PANE_ID": "p1",
+            environment = {"HERDR_SOCKET_PATH": "/tmp/herdr-tests.sock", "HERDR_ENV": "1", "HERDR_PANE_ID": "p1",
                            "HERDR_TAB_ID": "t1", "HERDR_WORKSPACE_ID": "w1"}
             with patch("herdr_ai_memory.app.Path.cwd", return_value=Path(directory)), \
                  patch("herdr_ai_memory.app.shutil.which", return_value="herdr"), \
@@ -201,6 +202,34 @@ class AppFlowTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("--workstream feature codex", resume_calls[0][3])
         self.assertEqual(FakeSelector.settings["agents"], ("codex", "claude"))
+
+    def test_launch_from_subdirectory_keeps_marker_scope_and_records_checkout_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            nested = root / "nested"
+            nested.mkdir()
+            (nested / ".ai-memory.toml").write_text(
+                'workspace = "custom"\nproject = "pinned-project"\n', encoding="utf-8")
+            database = root / "memory.sqlite"
+            database.touch()
+            FakeSelector.selection = Selection("resume", "feature")
+            FakeLayout.calls = []
+            environment = self.picker_environment(directory)
+            environment["HERDR_AI_MEMORY_SOURCE_CWD"] = str(nested)
+            with patch.multiple(
+                "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
+                require_executables=Mock(), require_database=Mock(),
+                resolve_picker_harnesses=Mock(return_value=("codex",)),
+                WorkstreamRepository=FakeRepository, WorkstreamSelector=FakeSelector,
+                LayoutBuilder=FakeLayout,
+            ):
+                self.assertEqual(run_picker(environment), 0)
+            record = LaunchRegistry(root / "launches.json").find(root, "feature")
+            self.assertEqual(FakeLayout.calls[0][2], root)
+            self.assertEqual((record.ai_memory_workspace, record.ai_memory_project),
+                             ("custom", "pinned-project"))
+            self.assertIn("--workspace custom --project pinned-project", FakeLayout.calls[0][3])
 
     def test_fresh_selection_reaches_agent_launch_command(self):
         status, calls = self.run_selection(Selection("resume", "feature", True))
@@ -299,7 +328,7 @@ class AppFlowTests(unittest.TestCase):
             FakeLayout.calls = []
             RecordingWorkspaceClient.runs = []
             record = LaunchRecord("feature", "codex", "workspace-1",
-                                  "workspace-1:agent", directory, "eengs-6426")
+                                  "workspace-1:agent", directory, "eengs-6426", herdr_session="/tmp/herdr-tests.sock")
             terminate = Mock(return_value=record)
             with patch.multiple(
                 "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
@@ -377,7 +406,7 @@ class AppFlowTests(unittest.TestCase):
             self.assertEqual(status, 0)
             self.assertTrue(any("unsafe target" in str(call) for call in printer.call_args_list))
 
-    def test_outside_herdr_fails_without_opening_popup(self):
+    def test_partial_herdr_context_fails_without_opening_popup(self):
         with patch("herdr_ai_memory.app.subprocess.run") as runner:
-            self.assertEqual(launch_popup([], {}), 1)
+            self.assertEqual(launch_popup([], {"HERDR_ENV": "1"}), 1)
         runner.assert_not_called()

@@ -57,6 +57,7 @@ class SwitchAgentChoiceTests(unittest.TestCase):
 class SwitchAgentActionTests(unittest.TestCase):
     def action_environment(self, config_dir: str) -> dict[str, str]:
         return {
+            "HERDR_SOCKET_PATH": "/tmp/herdr-tests.sock",
             "HERDR_WORKSPACE_ID": "w1", "HERDR_TAB_ID": "t1", "HERDR_PANE_ID": "p1",
             "HERDR_PLUGIN_ID": "marlonpassos.herdr-ai-memory",
             "HERDR_PLUGIN_CONFIG_DIR": config_dir,
