@@ -33,9 +33,11 @@ class RunTerminator:
         self.reporter = reporter
 
     def terminate(self, workstream: Workstream, checkout: Path,
-                  workspace_id: str) -> LaunchRecord | None:
+                  workspace_id: str, *, retain_launch: bool = False) -> LaunchRecord | None:
         """Terminate only a run whose launch and live identity both verify.
 
+        Keep certified pane provenance when a caller intends to relaunch, so
+        a failed command submission can be retried without guessing ownership.
         Usage example: ``terminator.terminate(row, Path.cwd(), "w1")``.
         """
         identity = _require_active_identity(workstream)
@@ -49,7 +51,8 @@ class RunTerminator:
         else:
             self.reporter("Process missing; releasing stale lease…")
         self.api.cancel(identity, endpoint, token)
-        self.registry.remove(checkout, workstream.name)
+        if not retain_launch:
+            self.registry.remove(checkout, workstream.name)
         self.reporter("Run terminated.")
         return record
 

@@ -159,11 +159,14 @@ class HerdrClient:
         result = response.get("result")
         if not isinstance(result, dict):
             raise PluginError(f"herdr neighbor output {response!r}: expected result object")
-        pane = result.get("pane") or result.get("neighbor")
-        if isinstance(pane, dict) and isinstance(pane.get("pane_id"), str):
-            return pane["pane_id"]
-        pane_id_value = result.get("pane_id") or result.get("neighbor_pane_id")
-        if isinstance(pane_id_value, str) and pane_id_value:
+        neighbor = result.get("neighbor", result.get("pane", result))
+        # Herdr returns both the source pane_id and the destination's
+        # neighbor_pane_id. An explicit null destination means no neighbor.
+        pane_id_value = None
+        if isinstance(neighbor, dict):
+            key = "neighbor_pane_id" if "neighbor_pane_id" in neighbor else "pane_id"
+            pane_id_value = neighbor.get(key)
+        if isinstance(pane_id_value, str) and pane_id_value and pane_id_value != pane_id:
             return pane_id_value
         raise PluginError(f"herdr neighbor output {response!r}: expected adjacent pane id")
 

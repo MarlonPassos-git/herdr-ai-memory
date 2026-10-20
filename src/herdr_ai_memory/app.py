@@ -18,6 +18,7 @@ from .lifecycle import RunTerminator
 from .locking import file_lock
 from .models import PluginConfig, ProjectScope, Selection
 from .processes import ProcfsInspector
+from .pane_actions import SHELL_READY_ATTEMPTS, require_idle_launch
 from .preflight import require_database, require_executables, require_runtime_context
 from .registry import LaunchRecord, LaunchRegistry
 from .scope import resolve_scope
@@ -165,7 +166,7 @@ def _restart_fresh(selection: Selection, workstreams, registry: LaunchRegistry,
                    agent: str, herdr: str, database_path: Path) -> bool:
     name = selection.workstream_name or ""
     terminated, record = _termination_result(name, workstreams, cwd, workspace_id,
-                                             herdr, registry, database_path)
+                                             herdr, registry, database_path, retain_launch=True)
     if not terminated:
         return False
     target_agent = selection.agent or agent
@@ -186,10 +187,11 @@ def _attempt_termination(name: str, workstreams, cwd: Path, workspace_id: str,
 
 def _termination_result(name: str, workstreams, cwd: Path, workspace_id: str,
                         herdr: str, registry: LaunchRegistry,
-                        database_path: Path) -> tuple[bool, LaunchRecord | None]:
+                        database_path: Path, *, retain_launch: bool = False
+                        ) -> tuple[bool, LaunchRecord | None]:
     try:
         record = _terminate_selection(name, workstreams, cwd, workspace_id,
-                                      herdr, registry, database_path)
+                                      herdr, registry, database_path, retain_launch=retain_launch)
         return True, record
     except PluginError as error:
         print(f"Termination failed: {error}")
@@ -244,7 +246,9 @@ def _restart_agent_pane(selection: Selection, record: LaunchRecord,
                                   record.ai_memory_workspace, record.ai_memory_project)
     replacement = replace(record, agent=agent)
     try:
-        HerdrClient(herdr, session=registry.session).run(record.pane_id, command)
+        client = HerdrClient(herdr, session=registry.session)
+        require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS)
+        client.run(record.pane_id, command)
         registry.save(replacement)
         return True
     except PluginError as error:
@@ -255,7 +259,7 @@ def _restart_agent_pane(selection: Selection, record: LaunchRecord,
 
 def _terminate_selection(name: str, workstreams, cwd: Path, workspace_id: str,
                          herdr: str, registry: LaunchRegistry,
-                         database_path: Path) -> LaunchRecord | None:
+                         database_path: Path, *, retain_launch: bool = False) -> LaunchRecord | None:
     named = [item for item in workstreams if item.name == name]
     selected = next((item for item in named if item.checkout_root == cwd), None)
     if selected is None and len(named) == 1:
@@ -264,7 +268,7 @@ def _terminate_selection(name: str, workstreams, cwd: Path, workspace_id: str,
         raise PluginError(f"workstream {(name, str(cwd))!r}: expected selected checkout row")
     terminator = RunTerminator(HerdrClient(herdr, session=registry.session), ProcfsInspector(),
                                AiMemoryRunClient(database_path=database_path), registry)
-    return terminator.terminate(selected, cwd, workspace_id)
+    return terminator.terminate(selected, cwd, workspace_id, retain_launch=retain_launch)
 
 
 def _argument_parser() -> argparse.ArgumentParser:

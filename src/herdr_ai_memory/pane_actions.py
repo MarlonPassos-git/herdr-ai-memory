@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import time
 
 from .ai_memory_api import AiMemoryRunClient
 from .commands import HerdrClient, build_agent_command
@@ -17,6 +18,9 @@ from .registry import LaunchRecord, LaunchRegistry
 from .sessions import session_context
 from .scope import resolve_checkout_root
 from .startup import _is_idle_shell, _require_pane
+
+SHELL_READY_ATTEMPTS = 50
+SHELL_READY_POLL_SECONDS = 0.1
 
 
 def action_context(environment: dict[str, str]) -> tuple[str, str, str, str]:
@@ -147,9 +151,11 @@ def finalize_active_run(record: LaunchRecord | None, active_runs: list[Workstrea
                   else _active_workspace_workstream(candidates, workspace_id, checkout,
                                                     client, procfs))
     terminator = _run_terminator(client, procfs, database_path, registry, reporter)
-    recovered = terminator.terminate(workstream, checkout, workspace_id)
+    recovered = terminator.terminate(workstream, checkout, workspace_id, retain_launch=True)
     if recovered is None:
         raise PluginError(f"pane {pane_id!r}: expected recoverable managed launch")
+    reporter("Waiting for the agent pane to return to its shell…")
+    require_idle_launch(recovered, registry, client, idle_attempts=SHELL_READY_ATTEMPTS)
     return recovered
 
 
@@ -240,14 +246,35 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
     return replacement
 
 
-def require_idle_launch(record: LaunchRecord, registry: LaunchRegistry, client: HerdrClient) -> None:
-    """Refuse an unowned or occupied pane before relaunching an inactive run."""
+def require_idle_launch(record: LaunchRecord, registry: LaunchRegistry, client: HerdrClient,
+                         *, idle_attempts: int = 1, sleeper=None) -> None:
+    """Require an owned idle shell; certified handoffs may wait for prompt hooks."""
     if registry.session and record.herdr_session != registry.session_id:
         raise PluginError("legacy launch: expected live session certification before relaunch")
     checkout = Path(record.checkout_root).resolve(strict=True)
-    _require_pane(client.list_panes(record.workspace_id), record.pane_id, checkout)
-    if not _is_idle_shell(client.process_info(record.pane_id)):
-        raise PluginError(f"pane {record.pane_id!r}: expected idle shell before relaunch")
+    require_idle_pane(client, record.workspace_id, record.pane_id, checkout,
+                      idle_attempts=idle_attempts, sleeper=sleeper)
+
+
+def require_idle_pane(client: HerdrClient, workspace_id: str, pane_id: str, checkout: Path,
+                       *, idle_attempts: int = 1, sleeper=None) -> None:
+    """Validate the pane on every poll, refusing shell replacement during a handoff."""
+    if not isinstance(idle_attempts, int) or idle_attempts < 1:
+        raise PluginError(f"idle_attempts {idle_attempts!r}: expected positive integer")
+    sleep = time.sleep if sleeper is None else sleeper
+    shell_pid = None
+    for attempt in range(idle_attempts):
+        _require_pane(client.list_panes(workspace_id), pane_id, checkout)
+        info = client.process_info(pane_id)
+        current_shell = info.get("shell_pid")
+        if not isinstance(current_shell, int) or (shell_pid is not None and current_shell != shell_pid):
+            raise PluginError(f"pane {pane_id!r} shell {current_shell!r}: expected unchanged shell {shell_pid!r}")
+        shell_pid = current_shell
+        if _is_idle_shell(info):
+            return
+        if attempt + 1 < idle_attempts:
+            sleep(SHELL_READY_POLL_SECONDS)
+    raise PluginError(f"pane {pane_id!r}: expected idle shell before relaunch after {idle_attempts} check(s)")
 
 
 def _recorded_workstream(record: LaunchRecord, candidates: list[Workstream]) -> Workstream:

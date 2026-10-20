@@ -10,7 +10,7 @@ from .database import WorkstreamRepository
 from .errors import PluginError
 from .pane_actions import (
     action_context, confirmation_context, finalize_active_run, herdr_executable,
-    open_source_popup, resume_in_pane, workspace_record,
+    open_source_popup, record_candidates, resume_in_pane, workspace_record,
 )
 from .registry import LaunchRegistry
 from .locking import file_lock
@@ -68,7 +68,7 @@ def _restart_locked(registry, workspace_id, pane_id, checkout, config, herdr, re
     record = workspace_record(registry, workspace_id, pane_id, checkout)
     repository = WorkstreamRepository(config.database_path)
     active_runs = repository.active_for_checkout(checkout)
-    if not active_runs and record is not None:
+    if not record_candidates(record, active_runs) and record is not None:
         reporter("Run already terminated; starting a Fresh session…")
     else:
         record = finalize_active_run(record, active_runs, checkout, config.database_path,
