@@ -168,6 +168,17 @@ class LifecycleTests(unittest.TestCase):
         self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
         self.assertEqual((procfs.alive, len(api.calls)), (False, 1))
 
+    def test_relaunch_termination_retains_certified_pane_provenance(self):
+        procfs = FakeProcfs(self.checkout)
+        api = FakeApi()
+        expected = self.registry.find(self.checkout, "feature")
+        terminator = self.terminator(procfs, api)
+        record = terminator.terminate(self.row, self.checkout, "w1", retain_launch=True)
+        self.assertEqual(record, expected)
+        self.assertEqual(self.registry.find(self.checkout, "feature"), expected)
+        self.assertEqual((procfs.alive, len(api.calls)), (False, 1))
+        self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
+
     def test_scoped_new_worktree_process_is_verified_and_terminated(self):
         self.registry.save(LaunchRecord(
             "feature", "codex", "w1", "w1:p2", str(self.checkout),

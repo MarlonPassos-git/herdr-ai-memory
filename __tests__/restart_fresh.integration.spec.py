@@ -3,6 +3,7 @@ from unittest.mock import Mock, patch
 import socket
 import tempfile
 import unittest
+from dataclasses import replace
 
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.agents import HARNESS_EXECUTABLES
@@ -123,6 +124,55 @@ class RestartFreshFlowTests(unittest.TestCase):
             terminator.terminate.assert_not_called()
             self.assertIn("--fresh codex", RecordingHerdrClient.runs[0][1])
 
+    def test_finished_source_restarts_while_another_workspace_run_is_active(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir, source = self.fixtures(root)
+            other = replace(source, name="other")
+            terminator = Mock()
+            patches = self.flow_patches(root, other, terminator)
+            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+                status = confirm_restart_fresh(
+                    self.environment(str(config_dir), root), lambda _: "y", Mock(), Mock(),
+                )
+            self.assertEqual(status, 0)
+            terminator.terminate.assert_not_called()
+            self.assertIn("--workstream feature --fresh codex", RecordingHerdrClient.runs[0][1])
+
+    def test_submission_failure_keeps_finalized_launch_for_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir, workstream = self.fixtures(root)
+            registry = LaunchRegistry(config_dir / "launches.json")
+            record = registry.find(root, "feature")
+            terminator = Mock()
+
+            def terminate(row, checkout, workspace_id, *, retain_launch=False):
+                if not retain_launch:
+                    registry.remove(checkout, row.name)
+                return record
+
+            terminator.terminate.side_effect = terminate
+            patches = self.flow_patches(root, workstream, terminator)
+            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], \
+                 patch.object(RecordingHerdrClient, "run", side_effect=PluginError("command failed")):
+                status = confirm_restart_fresh(
+                    self.environment(str(config_dir), root), lambda _: "y", Mock(), Mock(),
+                )
+            self.assertEqual(status, 1)
+            self.assertEqual(registry.find(root, "feature"), record)
+            self.assertEqual(RecordingHerdrClient.runs, [])
+
+            finished = replace(workstream, active=False, active_run=None)
+            patches = self.flow_patches(root, finished, terminator)
+            terminator.terminate.reset_mock()
+            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+                self.assertEqual(confirm_restart_fresh(
+                    self.environment(str(config_dir), root), lambda _: "y", Mock(), Mock(),
+                ), 0)
+            terminator.terminate.assert_not_called()
+            self.assertEqual(RecordingHerdrClient.runs[0][0], "p1")
+
     def test_recorded_stale_lease_relaunches_when_wrapper_is_already_gone(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -209,7 +259,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             str(root), workstream.workspace_name,
          herdr_session="/tmp/herdr-tests.sock")
         if terminator.terminate.side_effect is None:
-            def terminate(*args):
+            def terminate(*args, **kwargs):
                 RecordingHerdrClient.busy = False
                 return terminator.terminate.return_value
             terminator.terminate.side_effect = terminate

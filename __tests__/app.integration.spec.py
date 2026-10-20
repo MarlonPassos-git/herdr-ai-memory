@@ -68,6 +68,7 @@ class RestartThenCancelSelector(FakeSelector):
 
 class RecordingWorkspaceClient:
     runs = []
+    checkout = None
 
     def __init__(self, executable, session=None):
         """Accept Herdr executable and reset through class fixture."""
@@ -76,6 +77,13 @@ class RecordingWorkspaceClient:
     def run(self, pane_id, command):
         """Record command submitted to an existing verified agent pane."""
         self.runs.append((pane_id, command))
+
+    def list_panes(self, workspace_id):
+        return [{"pane_id": "workspace-1:agent", "cwd": str(self.checkout)}]
+
+    def process_info(self, pane_id):
+        return {"shell_pid": 100, "foreground_process_group_id": 100,
+                "foreground_processes": [{"pid": 100}]}
 
 
 class RecordingWorktreeClient:
@@ -327,6 +335,7 @@ class AppFlowTests(unittest.TestCase):
             FakeSelector.selection = Selection("restart_fresh", "feature", True, "claude")
             FakeLayout.calls = []
             RecordingWorkspaceClient.runs = []
+            RecordingWorkspaceClient.checkout = Path(directory)
             record = LaunchRecord("feature", "codex", "workspace-1",
                                   "workspace-1:agent", directory, "eengs-6426", herdr_session="/tmp/herdr-tests.sock")
             terminate = Mock(return_value=record)

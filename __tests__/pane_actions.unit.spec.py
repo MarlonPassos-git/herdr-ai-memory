@@ -6,7 +6,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from herdr_ai_memory.errors import PluginError
-from herdr_ai_memory.pane_actions import resume_command, resume_in_pane, selectable_workstreams
+from herdr_ai_memory.pane_actions import (
+    require_idle_launch, resume_command, resume_in_pane, selectable_workstreams,
+)
 from herdr_ai_memory.registry import LaunchRecord
 from herdr_ai_memory.sessions import HerdrSession
 
@@ -128,3 +130,47 @@ class ResumeInPaneTests(unittest.TestCase):
                                                session_id="/tmp/herdr-tests.sock"), "herdr", reporter)
         self.assertIn("--workstream feature --fresh codex", self.runs[0][1])
         self.assertIn("relaunching with --workstream", reporter.call_args.args[0])
+
+
+class ShellHandoffTests(unittest.TestCase):
+    def setUp(self):
+        self.checkout = Path.cwd()
+        self.record = replace(record(), checkout_root=str(self.checkout),
+                              herdr_session="/tmp/herdr-tests.sock")
+        self.registry = Mock(session=HerdrSession("test", "/tmp/herdr-tests.sock"),
+                             session_id="/tmp/herdr-tests.sock")
+        self.client = Mock()
+        self.client.list_panes.return_value = [{"pane_id": "p1", "cwd": str(self.checkout)}]
+        self.idle = {"shell_pid": 100, "foreground_process_group_id": 100,
+                     "foreground_processes": [{"pid": 100}]}
+        self.preparing_prompt = {**self.idle, "foreground_processes": [{"pid": 100}, {"pid": 101}]}
+        self.sleeper = Mock()
+
+    def test_certified_handoff_waits_for_prompt_subprocess_to_finish(self):
+        self.client.process_info.side_effect = [self.preparing_prompt, self.idle]
+        require_idle_launch(self.record, self.registry, self.client,
+                             idle_attempts=3, sleeper=self.sleeper)
+        self.sleeper.assert_called_once()
+
+    def test_occupied_shell_is_refused_after_bounded_wait(self):
+        self.client.process_info.return_value = self.preparing_prompt
+        with self.assertRaisesRegex(PluginError, "expected idle shell"):
+            require_idle_launch(self.record, self.registry, self.client,
+                                 idle_attempts=3, sleeper=self.sleeper)
+        self.assertEqual(self.client.process_info.call_count, 3)
+
+    def test_shell_replacement_is_refused_during_wait(self):
+        self.client.process_info.side_effect = [self.preparing_prompt, {**self.idle, "shell_pid": 200}]
+        with self.assertRaisesRegex(PluginError, "expected unchanged shell"):
+            require_idle_launch(self.record, self.registry, self.client,
+                                 idle_attempts=3, sleeper=self.sleeper)
+
+    def test_checkout_change_is_refused_during_wait(self):
+        self.client.process_info.return_value = self.preparing_prompt
+        self.client.list_panes.side_effect = [
+            [{"pane_id": "p1", "cwd": str(self.checkout)}],
+            [{"pane_id": "p1", "cwd": str(self.checkout.parent)}],
+        ]
+        with self.assertRaisesRegex(PluginError, "expected checkout"):
+            require_idle_launch(self.record, self.registry, self.client,
+                                 idle_attempts=3, sleeper=self.sleeper)

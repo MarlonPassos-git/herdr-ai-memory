@@ -135,7 +135,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual((panes, executor.commands[0]),
                          ([{"pane_id": "w2:p2"}], ["herdr", "pane", "list"]))
 
-    def test_neighbor_returns_adjacent_pane_from_official_response(self):
+    def test_neighbor_accepts_compact_response(self):
         response = subprocess.CompletedProcess(
             [], 0, '{"result":{"neighbor":{"pane_id":"w1:p1"}}}', "",
         )
@@ -148,6 +148,22 @@ class CommandTests(unittest.TestCase):
             executor.commands[0],
             ["herdr", "pane", "neighbor", "--pane", "w1:p3", "--direction", "left"],
         )
+
+    def test_neighbor_returns_destination_instead_of_source_from_official_response(self):
+        payload = {"result": {"neighbor": {
+            "pane_id": "w1:p3", "neighbor_pane_id": "w1:p1", "direction": "left",
+        }}}
+        response = subprocess.CompletedProcess([], 0, json.dumps(payload), "")
+        self.assertEqual(HerdrClient("herdr", JsonExecutor([response])).neighbor("w1:p3", "left"),
+                         "w1:p1")
+
+    def test_absent_neighbor_never_falls_back_to_source_pane(self):
+        payload = {"result": {"neighbor": {
+            "pane_id": "w1:p3", "neighbor_pane_id": None, "direction": "left",
+        }}}
+        response = subprocess.CompletedProcess([], 0, json.dumps(payload), "")
+        with self.assertRaisesRegex(PluginError, "expected adjacent pane id"):
+            HerdrClient("herdr", JsonExecutor([response])).neighbor("w1:p3", "left")
 
     def test_herdr_client_reports_failed_and_malformed_commands(self):
         failed = subprocess.CompletedProcess([], 1, "", "bad")
