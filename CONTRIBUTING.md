@@ -186,6 +186,10 @@ events and restores use a session-scoped registry view.
 - SQLite opens with the URI `mode=ro` and `PRAGMA query_only`.
 - The expected schema is validated before the query; an incompatible change
   fails explicitly.
+- Project lookup accepts the current name and AI Memory's optional
+  `canonical_name` and `legacy_name` keys within the selected workspace.
+  Ambiguous keys fail closed; checkout filtering still applies to every row.
+  Older schemas without these keys keep exact-name lookup.
 - Queries use parameters and no mutable statement.
 - A new name must match `^[a-z0-9][a-z0-9._-]{0,63}$` and be unique in the
   checkout.

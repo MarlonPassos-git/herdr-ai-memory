@@ -24,6 +24,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Serialize bootstrap and checkout mutations, and lock atomic registry updates
   so simultaneous calls cannot duplicate initial pickers or lose other launches.
 
+### Fixed
+
+- Keep workstreams visible when reopening the picker from another terminal
+  after AI Memory stores the project under its repository-derived name.
+  Resolve its recorded canonical and legacy names within the same workspace.
+
 ### Known issues
 
 - The README demo GIF (`docs/assets/picker.gif`) still shows the Portuguese UI
