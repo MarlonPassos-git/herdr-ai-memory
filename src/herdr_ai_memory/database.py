@@ -23,7 +23,7 @@ EXPECTED_COLUMNS = {
 
 
 class WorkstreamRepository:
-    """Query the managed-workstream schema shared by AI Memory 1.32.2 and 2.x.
+    """Query AI Memory workstreams, including optional project coordinate keys.
 
     Usage example: ``WorkstreamRepository(Path("memory.sqlite")).list_for(scope)``.
     """
@@ -41,19 +41,19 @@ class WorkstreamRepository:
 
         Usage example: ``repository.list_for(scope)``.
         """
-        rows = self._query(_WORKSTREAM_QUERY, (scope.workspace, scope.project))
+        rows = self._query(_WORKSTREAM_QUERY, scope)
         return self._map_current_checkout(rows, scope.checkout_root)
 
     def list_for_roots(self, scope: ProjectScope, checkout_roots: tuple[Path, ...]) -> list[Workstream]:
         """Return project rows from linked checkouts; example: ``repository.list_for_roots(scope, roots)``."""
-        rows = self._query(_WORKSTREAM_QUERY, (scope.workspace, scope.project))
+        rows = self._query(_WORKSTREAM_QUERY, scope)
         workstreams = [self._map_current_checkout(rows, root) for root in checkout_roots]
         return sorted((item for group in workstreams for item in group),
                       key=lambda item: item.last_activity, reverse=True)
 
     def active_for_checkout(self, checkout_root: Path) -> list[Workstream]:
         """Return active runs across workspaces; example: ``repository.active_for_checkout(root)``."""
-        rows = self._query(_ACTIVE_CHECKOUT_QUERY, ())
+        rows = self._query(_ACTIVE_CHECKOUT_QUERY)
         matches = self._map_current_checkout(rows, checkout_root)
         return [workstream for workstream in matches if workstream.active]
 
@@ -74,10 +74,16 @@ class WorkstreamRepository:
             raise PluginError(f"database {self.database_path}: expected PRAGMA query_only = 1")
         return connection
 
-    def _query(self, query: str, parameters: tuple) -> list[tuple]:
+    def _query(self, query: str, scope: ProjectScope | None = None) -> list[tuple]:
         try:
             with self._connect() as connection:
                 self._validate_schema(connection)
+                parameters = ()
+                if scope is not None:
+                    project_id = _resolve_project_id(connection, scope)
+                    if project_id is None:
+                        return []
+                    parameters = (scope.workspace, project_id)
                 run_columns = _table_columns(connection, "managed_runs")
                 native_session = ("mr.native_session_id" if "native_session_id" in run_columns
                                   else "NULL")
@@ -139,6 +145,28 @@ def _table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
     return {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
 
 
+def _resolve_project_id(connection: sqlite3.Connection, scope: ProjectScope) -> bytes | str | None:
+    columns = _table_columns(connection, "projects")
+    matches = ["p.name = :project"]
+    # AI Memory V76 stores derived names after repository identity resolution
+    # (#1033). Older supported schemas only have the current project name.
+    for column in ("canonical_name", "legacy_name"):
+        if column in columns:
+            matches.append(f"(p.{column} = :project AND p.{column} <> '')")
+    query = f"""
+        SELECT p.id FROM projects p JOIN workspaces w ON w.id = p.workspace_id
+        WHERE w.name = :workspace AND ({' OR '.join(matches)})
+        LIMIT 2
+    """
+    projects = connection.execute(query, {"workspace": scope.workspace, "project": scope.project}).fetchall()
+    if len(projects) > 1:
+        raise PluginError(
+            f"project {scope.project!r} in workspace {scope.workspace!r}: "
+            "expected exactly one project matching the current, canonical, or legacy name",
+        )
+    return projects[0][0] if projects else None
+
+
 def _uuid_text(value: object, field: str) -> str:
     try:
         raw = bytes(value) if isinstance(value, (bytes, bytearray, memoryview)) else str(value)
@@ -179,7 +207,7 @@ LEFT JOIN managed_runs mr ON mr.id = (
 """
 
 _WORKSTREAM_QUERY = _WORKSTREAM_SELECT + """
-WHERE w.name = ? AND p.name = ?
+WHERE w.name = ? AND p.id = ?
 ORDER BY ws.selected_at DESC
 """
 
