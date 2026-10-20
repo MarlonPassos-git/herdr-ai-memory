@@ -127,6 +127,67 @@ class DatabaseTests(unittest.TestCase):
         )
         self.assertEqual((rows[0].name, rows[0].checkout_root), ("aaa", linked.resolve()))
 
+    def test_reopened_picker_finds_active_run_by_legacy_project_name(self):
+        now = 2_000_000
+        identifier = uuid.uuid4().bytes
+        self.insert_workstream(identifier, "footer", self.root, 10,
+                               run=("codex", "host:7", "active", now + 1, 1))
+        self.connection.execute("ALTER TABLE projects ADD COLUMN legacy_name TEXT NOT NULL DEFAULT ''")
+        self.connection.execute("UPDATE projects SET name = ?, legacy_name = ?",
+                                ("owner-project", "project"))
+        self.connection.commit()
+        scope = ProjectScope("default", "project", self.root.resolve())
+
+        for _ in range(2):
+            repository = WorkstreamRepository(self.database_path, clock=lambda: now * 1_000)
+            rows = repository.list_for(scope)
+            self.assertEqual([row.name for row in rows], ["footer"])
+            self.assertTrue(rows[0].active)
+            self.assertEqual(rows[0].active_run.workstream_id, str(uuid.UUID(bytes=identifier)))
+            self.assertTrue(repository.name_exists(scope, "footer"))
+
+    def test_current_canonical_and_legacy_project_names_share_checkout_filters(self):
+        linked = self.root / "linked"
+        unrelated = self.root / "unrelated"
+        linked.mkdir()
+        unrelated.mkdir()
+        self.insert_workstream(b"1", "local", self.root, 10)
+        self.insert_workstream(b"2", "linked", linked, 20)
+        self.insert_workstream(b"3", "hidden-checkout", unrelated, 30)
+        for column in ("canonical_name", "legacy_name"):
+            self.connection.execute(f"ALTER TABLE projects ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+        self.connection.execute("UPDATE projects SET name = ?, canonical_name = ?, legacy_name = ?",
+                                ("renamed-project", "owner-project", "project"))
+        self.connection.execute("INSERT INTO workspaces VALUES (?, ?)", (b"other-w", "other"))
+        self.connection.execute("INSERT INTO projects (id, workspace_id, name, legacy_name) VALUES (?, ?, ?, ?)",
+                                (b"other-p", b"other-w", "owner-project", "project"))
+        self.connection.execute("INSERT INTO projects (id, workspace_id, name) VALUES (?, ?, ?)",
+                                (b"unrelated-p", b"w", "unrelated"))
+        for project_id, workspace_id in ((b"other-p", b"other-w"), (b"unrelated-p", b"w")):
+            self.connection.execute("INSERT INTO workstreams VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                    (project_id, workspace_id, project_id, "repo", "tree",
+                                     "hidden-scope", str(self.root), 40, 40))
+        self.connection.commit()
+        repository = WorkstreamRepository(self.database_path)
+
+        for project in ("renamed-project", "owner-project", "project"):
+            with self.subTest(project=project):
+                scope = ProjectScope("default", project, self.root.resolve())
+                self.assertEqual([row.name for row in repository.list_for(scope)], ["local"])
+                rows = repository.list_for_roots(scope, (self.root.resolve(), linked.resolve()))
+                self.assertEqual([row.name for row in rows], ["linked", "local"])
+
+    def test_ambiguous_project_keys_fail_closed_even_with_an_exact_name(self):
+        self.insert_workstream(b"1", "feature", self.root, 10)
+        self.connection.execute("ALTER TABLE projects ADD COLUMN legacy_name TEXT NOT NULL DEFAULT ''")
+        self.connection.execute("INSERT INTO projects (id, workspace_id, name, legacy_name) VALUES (?, ?, ?, ?)",
+                                (b"other-p", b"w", "owner-project", "project"))
+        self.connection.commit()
+        scope = ProjectScope("default", "project", self.root.resolve())
+
+        with self.assertRaisesRegex(PluginError, "project 'project'.*expected exactly one"):
+            WorkstreamRepository(self.database_path).list_for(scope)
+
     def test_active_checkout_lookup_crosses_ai_memory_workspaces(self):
         workspace_id, project_id = b"other-w", b"other-p"
         identifier = uuid.uuid4().bytes
