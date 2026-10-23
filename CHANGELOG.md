@@ -26,6 +26,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- Reopen an inactive workstream selected from an idle terminal even when an
+  unassigned legacy launch record exists. Create a new session-scoped launch
+  without reusing the old pane, and keep picker errors visible until dismissed.
 - Keep workstreams visible when reopening the picker from another terminal
   after AI Memory stores the project under its repository-derived name.
   Resolve its recorded canonical and legacy names within the same workspace.
