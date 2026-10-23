@@ -5,9 +5,12 @@ import unittest
 from unittest.mock import Mock, patch
 
 from herdr_ai_memory.app import _picker_harnesses, launch_popup, run_picker
+from herdr_ai_memory.commands import HerdrClient
+from herdr_ai_memory.database import WorkstreamRepository
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.models import PluginConfig, ProjectScope, Selection, Workstream, WorktreeTarget
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
+from herdr_ai_memory.sessions import HerdrSession
 
 
 class FakeRepository:
@@ -135,6 +138,147 @@ class FailingWorktreeLayout:
     def apply(self, pane, tab, cwd, command, after_agent_start=lambda pane_id: None):
         """Model layout failure after worktree creation."""
         raise PluginError(f"worktree layout {cwd}: expected successful launch")
+
+
+class LegacyPickerFlowTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.database = self.root / "memory.sqlite"
+        self.session = HerdrSession("current", "/tmp/herdr-tests.sock")
+        self.registry = LaunchRegistry(self.root / "launches.json", self.session)
+        self.legacy = LaunchRecord("feature", "codex", "w15", "w15:p3",
+                                   str(self.root), "default", "project", "w15:p1")
+        LaunchRegistry(self.registry.path).save(self.legacy)
+        self.repository = Mock(spec=WorkstreamRepository)
+        self.repository.list_for_roots.return_value = [
+            Workstream("feature", "codex", 1, False, checkout_root=self.root),
+        ]
+        self.repository.active_for_checkout.return_value = []
+        self.client = Mock(spec=HerdrClient)
+        self.client.list_panes.return_value = [{"pane_id": "w2:p1", "cwd": str(self.root)}]
+        self.client.process_info.return_value = {
+            "shell_pid": 100, "foreground_process_group_id": 100,
+            "foreground_processes": [{"pid": 100}],
+        }
+        self.client.split.side_effect = ["w2:p2", "w2:p3"]
+        self.environment = {
+            "HERDR_SOCKET_PATH": self.session.socket_path,
+            "HERDR_AI_MEMORY_SOURCE_PANE": "w2:p1",
+            "HERDR_AI_MEMORY_SOURCE_TAB": "w2:t1",
+            "HERDR_AI_MEMORY_SOURCE_WORKSPACE": "w2",
+            "HERDR_AI_MEMORY_SOURCE_CWD": str(self.root),
+            "HERDR_PLUGIN_CONFIG_DIR": str(self.root),
+            "HERDR_BIN_PATH": "fake-herdr",
+        }
+
+    def run_selection(self, fresh=False):
+        selector = Mock()
+        selector.choose.return_value = Selection("resume", "feature", fresh, "codex",
+                                                  checkout_root=self.root)
+        with patch.multiple(
+            "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(self.database)),
+            require_executables=Mock(), require_database=Mock(),
+            resolve_picker_harnesses=Mock(return_value=("codex",)),
+            resolve_scope=Mock(return_value=ProjectScope("default", "project", self.root)),
+            WorkstreamRepository=Mock(return_value=self.repository),
+            WorkstreamSelector=Mock(return_value=selector),
+            HerdrClient=Mock(return_value=self.client),
+        ), patch("herdr_ai_memory.pane_actions.HerdrClient", return_value=self.client), \
+             patch("herdr_ai_memory.app.wait_for_enter") as waiter, \
+             patch("herdr_ai_memory.app.print") as printer:
+            status = run_picker(self.environment)
+        return status, waiter, printer
+
+    def assert_reopens_in_current_session(self, fresh):
+        status, waiter, _ = self.run_selection(fresh)
+        self.assertEqual(status, 0)
+        waiter.assert_not_called()
+        launches = self.client.run.call_args_list
+        self.assertEqual([call.args[0] for call in launches], ["w2:p3", "w2:p1"])
+        command = launches[0].args[1]
+        self.assertIn("--workspace default --project project --workstream feature", command)
+        self.assertEqual("--fresh" in command, fresh)
+        self.assertNotIn("--new", command)
+        self.client.list_panes.assert_called_with("w2")
+        self.client.process_info.assert_called_with("w2:p1")
+        records = LaunchRegistry(self.registry.path).all()
+        self.assertIn(self.legacy, records)
+        current = self.registry.find(self.root, "feature")
+        self.assertEqual((current.workspace_id, current.pane_id, current.herdr_session),
+                         ("w2", "w2:p3", self.session.socket_path))
+
+    def assert_refused_without_launch(self, expected_error):
+        original = self.registry.path.read_bytes()
+        status, waiter, printer = self.run_selection()
+        self.assertEqual(status, 1)
+        waiter.assert_called_once_with("Press Enter to close…")
+        self.assertTrue(any(expected_error in str(call) for call in printer.call_args_list))
+        self.client.run.assert_not_called()
+        self.client.split.assert_not_called()
+        self.assertEqual(self.registry.path.read_bytes(), original)
+
+    def test_inactive_legacy_workstream_resumes_in_current_terminal(self):
+        self.assert_reopens_in_current_session(False)
+
+    def test_inactive_legacy_workstream_opens_fresh_in_current_terminal(self):
+        self.assert_reopens_in_current_session(True)
+
+    def test_workstream_activated_after_selection_is_refused(self):
+        self.repository.list_for_roots.return_value = [
+            Workstream("feature", "codex", 1, True, checkout_root=self.root),
+        ]
+        self.assert_refused_without_launch("run is already active")
+
+    def test_live_checkout_run_blocks_legacy_reopening(self):
+        self.repository.active_for_checkout.return_value = [
+            Workstream("feature", "codex", 1, True, workspace_name="other"),
+        ]
+        self.assert_refused_without_launch("run is already active")
+
+    def test_occupied_source_terminal_is_refused(self):
+        self.client.process_info.return_value["foreground_process_group_id"] = 200
+        self.assert_refused_without_launch("expected idle shell")
+
+    def test_source_checkout_mismatch_is_refused(self):
+        self.client.list_panes.return_value[0]["cwd"] = str(self.root.parent)
+        self.assert_refused_without_launch("expected checkout")
+
+    def test_unavailable_source_pane_is_refused(self):
+        self.client.list_panes.return_value = []
+        self.assert_refused_without_launch("expected exactly one pane")
+
+    def test_failed_lease_lookup_keeps_error_visible_without_launching(self):
+        self.repository.active_for_checkout.side_effect = PluginError("unreadable run identity")
+        self.assert_refused_without_launch("unreadable run identity")
+
+    def test_workstream_removed_after_selection_is_refused(self):
+        self.repository.list_for_roots.return_value = []
+        self.assert_refused_without_launch("expected one explicitly selected inactive workstream")
+
+    def test_current_session_record_keeps_reusing_its_certified_pane(self):
+        self.registry.save(LaunchRecord("feature", "codex", "w2", "w2:p3", str(self.root),
+                                        "default", "project", herdr_session=self.session.socket_path))
+        self.client.list_panes.return_value.append({"pane_id": "w2:p3", "cwd": str(self.root)})
+        with patch("herdr_ai_memory.pane_actions.selectable_workstreams",
+                   return_value=frozenset({"feature"})):
+            status, waiter, _ = self.run_selection()
+        self.assertEqual(status, 0)
+        waiter.assert_not_called()
+        self.client.split.assert_not_called()
+        self.client.run.assert_called_once()
+        self.assertEqual(self.client.run.call_args.args[0], "w2:p3")
+        self.client.focus_workspace.assert_called_once_with("w2")
+
+    def test_assigned_launch_in_another_session_is_still_refused(self):
+        other = HerdrSession("other", "/tmp/other-herdr.sock")
+        LaunchRegistry(self.registry.path).remove(self.root, "feature")
+        LaunchRegistry(self.registry.path, other).save(LaunchRecord(
+            "feature", "codex", "w15", "w15:p3", str(self.root),
+            herdr_session=other.socket_path,
+        ))
+        self.assert_refused_without_launch("another Herdr session")
 
 
 class AppFlowTests(unittest.TestCase):
