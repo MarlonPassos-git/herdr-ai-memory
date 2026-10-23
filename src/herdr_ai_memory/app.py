@@ -11,6 +11,7 @@ import sys
 from .agents import HARNESS_EXECUTABLES, canonical_harness, resolve_picker_harnesses
 from .commands import HerdrClient, LayoutBuilder, build_agent_command
 from .config import PLUGIN_ID, ensure_config, load_config, plugin_config_dir
+from .confirmation import wait_for_enter
 from .database import WorkstreamRepository
 from .errors import PluginError
 from .ai_memory_api import AiMemoryRunClient
@@ -18,7 +19,7 @@ from .lifecycle import RunTerminator
 from .locking import file_lock
 from .models import PluginConfig, ProjectScope, Selection
 from .processes import ProcfsInspector
-from .pane_actions import SHELL_READY_ATTEMPTS, require_idle_launch
+from .pane_actions import SHELL_READY_ATTEMPTS, require_idle_launch, require_idle_pane
 from .preflight import require_database, require_executables, require_runtime_context
 from .registry import LaunchRecord, LaunchRegistry
 from .scope import resolve_scope
@@ -60,6 +61,7 @@ def run_picker(environment: dict[str, str] | None = None) -> int:
         return _execute_picker(env)
     except (PluginError, OSError) as error:
         print(f"herdr-ai-memory: {error}", file=sys.stderr)
+        wait_for_enter("Press Enter to close…")
         return 1
     finally:
         from .bootstrap import finish_initial_picker
@@ -144,6 +146,12 @@ def _execute_selection(selection, workstreams, scope, registry, pane_id: str, ta
     if any(row.name == selection.workstream_name and row.active
            and row.checkout_root in {None, target_cwd} for row in workstreams):
         raise PluginError(f"workstream {selection.workstream_name!r}: run is already active; reopen its session")
+    if record is not None and registry.session and record.herdr_session is None:
+        _require_inactive_legacy_selection(selection, workstreams, target_cwd, registry,
+                                           workspace_id, pane_id, cwd, herdr, database_path)
+        # An explicit inactive selection starts a new scoped launch. Preserve
+        # the legacy record without claiming or reusing its unknown server.
+        record = None
     if record is not None:
         from .pane_actions import resume_in_pane
         resume_in_pane(record, selection.agent or agent, selection.fresh, registry, herdr)
@@ -159,6 +167,22 @@ def _execute_selection(selection, workstreams, scope, registry, pane_id: str, ta
     _launch_selection(selection, registry, pane_id, tab_id, workspace_id, cwd,
                       scope, agent, herdr)
     return True
+
+
+def _require_inactive_legacy_selection(selection: Selection, workstreams, target_cwd: Path,
+                                        registry: LaunchRegistry, workspace_id: str,
+                                        pane_id: str, cwd: Path, herdr: str,
+                                        database_path: Path) -> None:
+    rows = [row for row in workstreams if row.name == selection.workstream_name
+            and row.checkout_root in {None, target_cwd}]
+    if selection.action != "resume" or len(rows) != 1 or rows[0].active:
+        raise PluginError("legacy launch: expected one explicitly selected inactive workstream")
+    repository = WorkstreamRepository(database_path)
+    if any(row.name == selection.workstream_name
+           for row in repository.active_for_checkout(target_cwd)):
+        raise PluginError(f"workstream {selection.workstream_name!r}: run is already active; reopen its session")
+    client = HerdrClient(herdr, session=registry.session)
+    require_idle_pane(client, workspace_id, pane_id, cwd)
 
 
 def _restart_fresh(selection: Selection, workstreams, registry: LaunchRegistry,

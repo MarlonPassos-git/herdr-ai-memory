@@ -35,7 +35,7 @@ def read_confirmation_key(prompt: str, stream=None, output=None) -> str:
     if not source.isatty():
         return _read_line_answer(source)
     try:
-        return _read_tty_answer(source.fileno(), sink)
+        return _read_tty_answer(source.fileno(), sink, {b"y": "y", b"Y": "y", b"n": "n", b"N": "n"})
     except (OSError, ValueError):
         return _read_line_answer(source)
 
@@ -49,8 +49,26 @@ def _read_line_answer(stream) -> str:
         return "esc"
 
 
-def _read_tty_answer(fd: int, sink) -> str:
-    """Read keys in cbreak mode until one y/n/Esc answer arrives."""
+def wait_for_enter(prompt: str, stream=None, output=None) -> str:
+    """Dismiss a notice with Enter or Esc without echoing terminal events.
+
+    Mouse, arrow, and focus escape sequences are consumed whole. Non-TTY
+    streams read one line. Usage example: ``wait_for_enter("Press Enter to close…")``.
+    """
+    source = sys.stdin if stream is None else stream
+    sink = sys.stdout if output is None else output
+    sink.write(prompt)
+    sink.flush()
+    if not source.isatty():
+        return _read_line_answer(source)
+    try:
+        return _read_tty_answer(source.fileno(), sink, {b"\r": "", b"\n": ""})
+    except (OSError, ValueError):
+        return "esc"
+
+
+def _read_tty_answer(fd: int, sink, answers: dict[bytes, str]) -> str:
+    """Read accepted keys in cbreak mode, ignoring terminal event sequences."""
 
     settings = termios.tcgetattr(fd)
     try:
@@ -61,12 +79,10 @@ def _read_tty_answer(fd: int, sink) -> str:
         termios.tcsetattr(fd, termios.TCSANOW, mode)
         while True:
             key = _read_keypress(fd)
-            if key in (b"y", b"Y"):
-                _echo(sink, "y")
-                return "y"
-            if key in (b"n", b"N"):
-                _echo(sink, "n")
-                return "n"
+            if key in answers:
+                answer = answers[key]
+                _echo(sink, answer)
+                return answer
             if key == ESCAPE:
                 return "esc"
     except KeyboardInterrupt:
