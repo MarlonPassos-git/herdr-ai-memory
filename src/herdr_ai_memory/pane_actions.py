@@ -224,7 +224,7 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
     Usage example: ``resume_in_pane(record, "claude", False, registry, "herdr")``.
     """
     client = HerdrClient(herdr, session=registry.session)
-    require_idle_launch(record, registry, client)
+    require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS)
     try:
         command, recreated = resume_command(record, agent, fresh)
     except PluginError as error:
