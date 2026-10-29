@@ -9,6 +9,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- `Switch workstream` in the command palette reuses the managed agent pane for
+  another existing or new workstream, preserving the editor and layout. Active
+  source runs require confirmed finalization; occupied destinations are refused.
 - Launch from a standalone terminal into a checkout-specific Herdr session in
   that same terminal. Repeated calls reconnect to existing panes and agents,
   including worktrees already opened in another Herdr session. Detaching or

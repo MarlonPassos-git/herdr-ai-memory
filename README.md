@@ -17,6 +17,7 @@
 - Opens a TUI with the workstreams of the current checkout: search, keyboard navigation, and confirmations.
 - Vim-style navigation and actions: `j`/`k`, `l`/`Enter`, `h`/`q`, and `/` to search.
 - Switches the agent in the same pane, keeping the layout and the open Neovim instance.
+- Reuses the agent pane for another existing or new workstream through `Switch workstream` in the command palette.
 - Starts a new agent session while keeping the workstream and the memory, with a Fresh command
   ([what is Fresh?](https://github.com/akitaonrails/ai-memory/blob/main/docs/managed-workstreams.md#first-managed-launch)).
 - Creates a worktree, branch, and Herdr workspace to run several workstreams in parallel.

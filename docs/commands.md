@@ -166,8 +166,35 @@ harness's native session or injects the workstream's portable history;
 ### Command palette
 
 `prefix+m` opens the palette with the enabled pane commands. `Enter` runs and
-`q`/`Esc` cancels. The palette has no flag of its own: it lists only enabled
-commands and shows a message when none is active.
+`q`/`Esc` cancels. It always offers `Switch workstream`; `Restart AI Agent Fresh`
+and `Switch agent` appear when their respective Actions are enabled.
+
+### Switch workstream
+
+Choose `Switch workstream` from `prefix+m` to reuse the managed agent pane for
+another task. Pick an inactive workstream from the current checkout or press
+`n` to create one. The current workstream is omitted. `a` chooses the agent,
+starting with the current one when available. Existing destinations resume with
+`Fresh: OFF` by default; `f` toggles a new native session. `h`/`q` cancels the
+picker, and Ctrl-C cancels a new-name prompt.
+
+When the source run is active, confirmation terminates and syncs it before
+starting the destination. An already finished run switches directly. The editor,
+terminal, layout, and Herdr workspace stay in place. Destinations with an active
+run or a launch registered in another pane are refused before terminating the
+source. Worktree creation and destination termination are unavailable here.
+
+The new workstream replaces the old pane assignment after its launch command
+is submitted successfully. The previous workstream remains in AI Memory and can
+be resumed later. This palette command is available independently of the Fresh
+and agent-switch Action toggles.
+
+If a failed restart has already lost the pane assignment, focus the empty agent
+pane and select `Switch workstream` to choose the workstream explicitly. The
+pane must be an idle shell beside a running Neovim pane in the same checkout.
+The command records this new selection and reuses the existing layout; active
+workstreams in other panes stay unavailable. Toggle `f` on before selecting to
+start Fresh.
 
 Fresh restart and agent switching retain their certified pane assignment after
 finalization, so a failed relaunch can be retried. Restarting a finished
@@ -181,7 +208,8 @@ refuses a changed checkout, a replaced shell, or a pane that stays occupied.
 The `[y/N]` prompt answers with a single key, without Enter: `y`/`Y` confirms,
 `n`/`N` cancels, and `Esc` cancels. Other keys and terminal combinations are
 ignored. Piped input keeps accepting one `y` line. It applies to the picker
-confirmations (Fresh and `x`), Restart AI Agent Fresh, and Switch agent.
+confirmations (Fresh and `x`), Restart AI Agent Fresh, Switch agent, and
+Switch workstream.
 
 ## Configuration
 

@@ -114,6 +114,11 @@ After termination, a bounded idle-shell poll allows prompt hooks to finish.
 Each poll rechecks the workspace pane and checkout; a changed shell PID aborts
 the handoff without submitting another command or signaling that shell.
 
+For an already inactive pane without a record, `Switch workstream` accepts a new
+explicit selection only in the focused idle shell beside a running Neovim pane
+in the same checkout. This starts a new managed launch with the selected scope;
+it does not infer a finished workstream's old ownership or signal other runs.
+
 Recovery preserves a live run's project scope from the read-only database.
 When the launch uses a project alias that differs from the stored name, the
 official `ai-memory workstreams --json` listing must confirm the exact active
