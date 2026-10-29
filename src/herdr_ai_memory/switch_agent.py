@@ -8,7 +8,7 @@ import sys
 
 from .agents import HARNESS_EXECUTABLES, canonical_harness, harness_label, resolve_picker_harnesses
 from .config import load_config
-from .confirmation import confirm, read_confirmation_key
+from .confirmation import confirm, read_confirmation_key, wait_for_enter
 from .database import WorkstreamRepository
 from .errors import PluginError
 from .pane_actions import (
@@ -40,7 +40,7 @@ def open_switch_agent(environment: dict[str, str] | None = None) -> int:
 def confirm_switch_agent(environment: dict[str, str] | None = None,
                          chooser: Callable[[tuple[str, ...], str | None],
                                            tuple[str, bool] | None] | None = None,
-                         reader=read_confirmation_key, reporter=print, waiter=input) -> int:
+                         reader=read_confirmation_key, reporter=print, waiter=wait_for_enter) -> int:
     """Choose and switch the managed harness; example: ``confirm_switch_agent(os.environ)``."""
     env = dict(os.environ) if environment is None else dict(environment)
     choose = choose_switch_agent if chooser is None else chooser

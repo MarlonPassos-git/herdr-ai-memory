@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from .config import load_config
-from .confirmation import read_confirmation_key
+from .confirmation import read_confirmation_key, wait_for_enter
 from .errors import PluginError
 from .models import PluginConfig
 from .pane_actions import action_context, open_source_popup
@@ -37,7 +37,7 @@ def open_command_palette(environment: dict[str, str] | None = None) -> int:
 
 def run_command_palette(environment: dict[str, str] | None = None,
                         chooser: Callable[[tuple[tuple[str, str], ...]], str | None] | None = None,
-                        reader=read_confirmation_key, reporter=print, waiter=input) -> int:
+                        reader=read_confirmation_key, reporter=print, waiter=wait_for_enter) -> int:
     """List enabled commands and run the chosen one in this popup.
 
     Usage example: ``run_command_palette(os.environ)``.
