@@ -107,20 +107,22 @@ class WorkstreamRepository:
         matches: list[Workstream] = []
         now_micros = self.clock() // 1_000
         for row in rows:
-            name, workspace_name, cwd, selected_at, updated_at, native_agent, *run_values = row
+            name, workspace_name, project_name, cwd, selected_at, updated_at, native_agent, *run_values = row
             if _saved_checkout_root(Path(cwd)) != root:
                 continue
             if not isinstance(name, str) or not NAME_PATTERN.fullmatch(name):
                 raise PluginError(f"invalid workstream name {name!r}: expected ^[a-z0-9][a-z0-9._-]{{0,63}}$")
             _validate_persisted_label("workstream name", name)
             _validate_persisted_label("workspace name", workspace_name)
+            _validate_persisted_label("project name", project_name)
             active_run = _map_active_run(run_values, Path(cwd), now_micros)
             agent = active_run.agent if active_run else native_agent
             if agent is not None:
                 _validate_persisted_label("agent kind", agent)
                 agent = harness_name(agent)
             matches.append(Workstream(name, agent, max(selected_at, updated_at),
-                                      active_run is not None, active_run, workspace_name, root))
+                                      active_run is not None, active_run, workspace_name, root,
+                                      project_name))
         return matches
 
 
@@ -190,7 +192,7 @@ def _validate_persisted_label(field: str, value: object) -> None:
 
 
 _WORKSTREAM_SELECT = """
-SELECT ws.name, w.name, ws.cwd, ws.selected_at, ws.updated_at,
+SELECT ws.name, w.name, p.name, ws.cwd, ws.selected_at, ws.updated_at,
        (SELECT ns.agent_kind FROM workstream_native_sessions ns
         WHERE ns.workstream_id = ws.id AND ns.is_current = 1
         ORDER BY ns.updated_at DESC LIMIT 1) AS latest_agent,

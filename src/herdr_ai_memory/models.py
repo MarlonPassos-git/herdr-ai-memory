@@ -62,6 +62,7 @@ class Workstream:
     active_run: ActiveRunIdentity | None = None
     workspace_name: str = "default"
     checkout_root: Path | None = None
+    project_name: str | None = None
 
 
 @dataclass(frozen=True)

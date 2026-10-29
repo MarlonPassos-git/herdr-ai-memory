@@ -1,9 +1,35 @@
 """Resolve AI Memory scope and checkout identity without mutations."""
 
 from pathlib import Path
+import json
 import subprocess
 
+from .errors import PluginError
 from .models import ProjectScope
+
+
+def project_contains_workstream(project: str, workspace: str, workstream_id: str,
+                               checkout: Path, runner=subprocess.run) -> bool:
+    """Certify a CLI project alias by exact workstream ID using read-only listing.
+
+    Usage example: ``project_contains_workstream("app", "default", run.workstream_id, root)``.
+    """
+    arguments = ["ai-memory", "workstreams", "--workspace", workspace, "--project", project,
+                 "--limit", "100", "--json"]
+    try:
+        result = runner(arguments, cwd=checkout, check=False, capture_output=True,
+                        text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise PluginError("project scope: expected readable AI Memory workstream listing") from error
+    if result.returncode != 0:
+        raise PluginError("project scope: expected successful AI Memory workstream listing")
+    try:
+        rows = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise PluginError("project scope: expected JSON workstream listing") from error
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise PluginError("project scope: expected JSON array of workstream objects")
+    return any(row.get("workstream_id") == workstream_id for row in rows)
 
 
 def resolve_scope(cwd: Path, home: Path | None = None) -> ProjectScope:

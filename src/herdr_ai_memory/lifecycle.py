@@ -13,6 +13,7 @@ from .processes import (
     FORCED_SIGNAL, GRACEFUL_SIGNAL, ProcfsInspector, ProcessSnapshot, parse_local_lease_pid,
 )
 from .registry import LaunchRecord, LaunchRegistry
+from .scope import project_contains_workstream
 
 GRACEFUL_EXIT_ATTEMPTS = 150
 ESCALATED_EXIT_ATTEMPTS = 20
@@ -25,13 +26,15 @@ class RunTerminator:
     """
 
     def __init__(self, herdr, procfs: ProcfsInspector, api: AiMemoryRunClient, registry: LaunchRegistry,
-                 sleeper: Callable[[float], None] = time.sleep, reporter: Callable[[str], None] = print):
+                 sleeper: Callable[[float], None] = time.sleep, reporter: Callable[[str], None] = print,
+                 project_verifier: Callable[[str, str, str, Path], bool] = project_contains_workstream):
         self.herdr = herdr
         self.procfs = procfs
         self.api = api
         self.registry = registry
         self.sleeper = sleeper
         self.reporter = reporter
+        self.project_verifier = project_verifier
 
     def terminate(self, workstream: Workstream, checkout: Path,
                   workspace_id: str, *, retain_launch: bool = False) -> LaunchRecord | None:
@@ -102,9 +105,26 @@ class RunTerminator:
         record = LaunchRecord(workstream.name, identity.agent, workspace_id,
                               pane["pane_id"], str(checkout), workstream.workspace_name,
                               herdr_session=self.registry.session_id)
+        if "--project" in wrapper.argv:
+            record = self._recover_project(record, workstream, wrapper, checkout)
         self._certify(identity, record, wrapper)
         self.registry.save(record)
         return record
+
+    def _recover_project(self, record: LaunchRecord, workstream: Workstream,
+                         wrapper: ProcessSnapshot, checkout: Path) -> LaunchRecord:
+        index = wrapper.argv.index("--project") + 1
+        if index >= len(wrapper.argv) or workstream.project_name is None:
+            raise PluginError("project scope: expected database project and ai-memory run arguments")
+        project = wrapper.argv[index]
+        candidate = replace(record, ai_memory_project=project)
+        # Verify the entire command before passing any recovered scope to the CLI.
+        _verify_wrapper(wrapper, workstream.active_run, candidate)
+        if project != workstream.project_name and not self.project_verifier(
+            project, workstream.workspace_name, workstream.active_run.workstream_id, checkout,
+        ):
+            raise PluginError(f"project scope {project!r}: expected active workstream's database project")
+        return candidate
 
     def _recovery_pane(self, workspace_id: str, wrapper: ProcessSnapshot) -> dict:
         current = self._verified_panes(self.herdr.list_panes(workspace_id), wrapper)
