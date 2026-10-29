@@ -117,14 +117,14 @@ def launch_picker(sandbox: Sandbox, fixture: LaunchFixture, **extra: str) -> Non
     )
 
 
-def active_run_row(sandbox: Sandbox) -> dict | None:
-    """Read the newest managed run for the smoke workstream from the sandbox SQLite."""
+def active_run_row(sandbox: Sandbox, workstream_name: str = "smoke") -> dict | None:
+    """Read the newest managed run for one workstream from the sandbox SQLite."""
     connection = sqlite3.connect(f"file:{sandbox.database_path()}?mode=ro", uri=True)
     try:
         row = connection.execute(
             "SELECT r.lease_owner, r.state FROM managed_runs r "
             "JOIN workstreams w ON w.id = r.workstream_id "
-            "WHERE w.name = 'smoke' ORDER BY r.started_at DESC LIMIT 1",
+            "WHERE w.name = ? ORDER BY r.started_at DESC LIMIT 1", (workstream_name,),
         ).fetchone()
     finally:
         connection.close()
@@ -141,14 +141,15 @@ def _run_without_state(sandbox: Sandbox, state: str) -> dict | None:
     return row if row is not None and row["state"] != state else None
 
 
-def launch_registry_rows(sandbox: Sandbox, fixture: LaunchFixture) -> list[dict]:
-    """Return current plugin launch records for the smoke workstream."""
+def launch_registry_rows(sandbox: Sandbox, fixture: LaunchFixture,
+                          workstream_name: str | None = "smoke") -> list[dict]:
+    """Return sandbox launch records for a name, or all names when None."""
     path = fixture.config_dir / "launches.json"
     if not path.exists():
         return []
     return [
         row for row in json.loads(path.read_text(encoding="utf-8"))
-        if row["workstream_name"] == "smoke"
+        if workstream_name is None or row["workstream_name"] == workstream_name
     ]
 
 
@@ -170,9 +171,9 @@ def wait_plugin_log(sandbox: Sandbox, predicate, description: str, timeout: floa
     return sandbox.wait_until(description, probe, timeout=timeout)
 
 
-def wrapper_argv(sandbox: Sandbox) -> tuple[str, ...] | None:
+def wrapper_argv(sandbox: Sandbox, workstream_name: str = "smoke") -> tuple[str, ...] | None:
     """Return the active managed-run wrapper argv from /proc, or None."""
-    row = active_run_row(sandbox)
+    row = active_run_row(sandbox, workstream_name)
     if row is None:
         return None
     pid = int(row["lease_owner"].rpartition(":")[2])
@@ -183,10 +184,11 @@ def wrapper_argv(sandbox: Sandbox) -> tuple[str, ...] | None:
     return tuple(part.decode(errors="replace") for part in raw.split(b"\0") if part)
 
 
-def wait_wrapper_argv(sandbox: Sandbox, *expected: str, timeout: float = 60) -> tuple[str, ...]:
+def wait_wrapper_argv(sandbox: Sandbox, *expected: str, timeout: float = 60,
+                       workstream_name: str = "smoke") -> tuple[str, ...]:
     """Wait until the active wrapper argv contains every expected argument."""
     def probe():
-        argv = wrapper_argv(sandbox)
+        argv = wrapper_argv(sandbox, workstream_name)
         if argv is not None and all(value in argv for value in expected):
             return argv
         return None
