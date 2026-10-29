@@ -1,6 +1,7 @@
 """Pane action scenarios: switch agent, restart fresh, palette, disabled."""
 
 import json
+import shlex
 import sys
 
 from e2e.config import PLUGIN_ID, ROOT
@@ -214,6 +215,37 @@ def scenario_switch_workstream(sandbox: Sandbox) -> None:
 
     require(_run_without_state(sandbox, "active"), "original source lease stayed active")
     print("switch-workstream: existing and new destinations reused the same agent pane, editor, and layout")
+
+
+@scenario("switch-workstream-delayed-shell")
+def scenario_switch_workstream_delayed_shell(sandbox: Sandbox) -> None:
+    """Create a workstream after the old agent exits while Bash is still preparing its prompt."""
+    gate = sandbox.root / "delay-next-prompt"
+    quoted = shlex.quote(str(gate))
+    prompt = f"if test -f {quoted}; then rm -f {quoted}; sleep 1; fi"
+    (sandbox.home / ".bashrc").write_text(f"PROMPT_COMMAND={shlex.quote(prompt)}\n", encoding="utf-8")
+    (sandbox.home / ".bash_profile").write_text("source ~/.bashrc\n", encoding="utf-8")
+    fixture = prepare_launch_sandbox(sandbox)
+    launch_picker(sandbox, fixture)
+    assert_launch_outcome(sandbox, fixture, "switch-workstream-delayed-shell")
+    wait_wrapper_argv(sandbox, "smoke")
+    before = launch_registry_rows(sandbox, fixture)[0]
+    gate.touch()
+    result = sandbox.run(
+        [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-palette")],
+        cwd=sandbox.repo,
+        env=picker_env(sandbox, fixture, E2E_FZF_PICKS="switch-workstream,__new__",
+                       E2E_FZF_KEYS="enter,enter",
+                       E2E_FZF_KEY_FILE=str(sandbox.root / "delayed-shell-keys")),
+        input="paid\ny\n", timeout=180, check=False,
+    )
+    require(not gate.exists(), "the shell prompt delay was not exercised")
+    require(result.returncode == 0, f"switch failed after source exit: {result.stdout}")
+    wait_wrapper_argv(sandbox, "--new", "paid", "codex", workstream_name="paid")
+    records = launch_registry_rows(sandbox, fixture, workstream_name=None)
+    require(records == [{**before, "workstream_name": "paid"}],
+            f"expected one replacement in the original pane: {records!r}")
+    print("switch-workstream-delayed-shell: waited for Bash and created paid in the same agent pane")
 
 
 @scenario("actions-disabled")
