@@ -1,7 +1,7 @@
 <div align="center">
   <h1>Herdr AI Memory</h1>
 
-  <p>Run several features in parallel with different agents sharing the same context, with easy worktree integration.</p>
+  <p>AI Memory and Herdr in the same workflow, with a TUI and Vim-style shortcuts.</p>
 
   <p>
     <img alt="Version" src="https://img.shields.io/badge/version-0.8.0-2088FF" />
