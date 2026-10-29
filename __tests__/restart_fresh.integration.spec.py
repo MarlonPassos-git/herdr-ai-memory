@@ -139,6 +139,66 @@ class RestartFreshFlowTests(unittest.TestCase):
             terminator.terminate.assert_not_called()
             self.assertIn("--workstream feature --fresh codex", RecordingHerdrClient.runs[0][1])
 
+    def test_finished_run_waits_for_prompt_before_relaunch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir, workstream = self.fixtures(root)
+            finished = replace(workstream, active=False, active_run=None)
+            terminator = Mock()
+            patches = self.flow_patches(root, finished, terminator)
+            idle = RecordingHerdrClient("herdr-test").process_info("p1")
+            preparing = {**idle, "foreground_processes": [{"pid": 100}, {"pid": 101}]}
+            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], \
+                 patch.object(RecordingHerdrClient, "process_info", side_effect=[preparing, idle]), \
+                 patch("herdr_ai_memory.pane_actions.time.sleep"):
+                status = confirm_restart_fresh(
+                    self.environment(str(config_dir), root), lambda _: "y", Mock(), Mock(),
+                )
+            self.assertEqual(status, 0)
+            terminator.terminate.assert_not_called()
+            self.assertEqual(len(RecordingHerdrClient.runs), 1)
+            self.assertIn("--workstream feature --fresh codex", RecordingHerdrClient.runs[0][1])
+
+    def test_relaunch_waits_when_prompt_becomes_busy_after_finalization(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir, workstream = self.fixtures(root)
+            terminator = Mock()
+            patches = self.flow_patches(root, workstream, terminator)
+            idle = RecordingHerdrClient("herdr-test").process_info("p1")
+            preparing = {**idle, "foreground_processes": [{"pid": 100}, {"pid": 101}]}
+            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], \
+                 patch.object(RecordingHerdrClient, "process_info", side_effect=[idle, preparing, idle]), \
+                 patch("herdr_ai_memory.pane_actions.time.sleep"):
+                status = confirm_restart_fresh(
+                    self.environment(str(config_dir), root), lambda _: "y", Mock(), Mock(),
+                )
+            self.assertEqual(status, 0)
+            terminator.terminate.assert_called_once()
+            self.assertEqual(len(RecordingHerdrClient.runs), 1)
+
+    def test_finished_run_keeps_occupied_pane_untouched_after_timeout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir, workstream = self.fixtures(root)
+            finished = replace(workstream, active=False, active_run=None)
+            terminator = Mock()
+            patches = self.flow_patches(root, finished, terminator)
+            busy = {"shell_pid": 100, "foreground_process_group_id": 200,
+                    "foreground_processes": [{"pid": 200}]}
+            reporter = Mock()
+            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], \
+                 patch.object(RecordingHerdrClient, "process_info", return_value=busy), \
+                 patch("herdr_ai_memory.pane_actions.time.sleep"):
+                status = confirm_restart_fresh(
+                    self.environment(str(config_dir), root), lambda _: "y", reporter, Mock(),
+                )
+            self.assertEqual(status, 1)
+            terminator.terminate.assert_not_called()
+            self.assertEqual(RecordingHerdrClient.runs, [])
+            self.assertIn("expected idle shell", reporter.call_args.args[0])
+            self.assertIsNotNone(LaunchRegistry(config_dir / "launches.json").find(root, "feature"))
+
     def test_submission_failure_keeps_finalized_launch_for_retry(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
