@@ -4,7 +4,7 @@ Opt-in suite that exercises **real Herdr and AI Memory** in an isolated sandbox,
 without replacing the current tests. Implemented in `scripts/run_e2e.py` with its
 own Docker image.
 
-Status: 23 plugin scenarios implemented, covering every manifest entrypoint:
+Status: 26 plugin scenarios implemented, covering every manifest entrypoint:
 launcher, picker and its menus, hooks, pane actions, palette, workspace close,
 and installer. Six scenarios use a controlling terminal to verify standalone
 launch, reconnection, session ownership, and restoration. Nothing here runs in
@@ -80,7 +80,7 @@ e2e/
     ├── launch.py     # launch-smoke, popup-smoke
     ├── lifecycle.py  # terminate-*, workspace-closed, startup-restore, close-workspace
     ├── picker.py     # picker-agent, picker-fresh, picker-new
-    ├── panes.py      # switch-agent, restart-fresh, palette, actions-disabled
+    ├── panes.py      # switch-agent, switch-workstream, restart-fresh, palette, actions-disabled
     ├── worktree.py
     ├── terminal.py   # standalone launch, reconnect, manual ownership, restore
     └── installer.py  # install-local
@@ -154,13 +154,16 @@ scenarios with the new image before merging the PR.
 | `startup-restore` | Restarts the Herdr server and verifies rehydration through the `startup` hook | 3 panes restored, `startup` hook successful, old lease canceled, harness reapplied (new `start` in the log) |
 | `worktree` | Creates a real Git worktree through the picker (`w` + new name) and launches on it | New workspace with 3 panes, checkout in `git worktree list`, registry with the new checkout, harness executed |
 | `switch-agent` | Invokes the `Switch agent` Action and runs the direct confirmation (`y`) | Action log `succeeded`, pane reused, wrapper argv with `claude`, registry with the new agent |
+| `switch-workstream` | Uses the palette to resume another workstream, then create a new one | Source finalized, one replacement launch record, same agent pane, editor process, and layout |
+| `switch-workstream-delayed-shell` | Creates a new workstream while Bash runs a delayed prompt hook after the source exits | Waits for the shell, starts the new run, and preserves the original agent pane |
+| `restart-recovery` | Restarts a finished run with another workstream active, then explicitly reopens a lost pane assignment | The other run stays unchanged; the same agent pane, editor, and layout are reused |
 | `restart-fresh` | Invokes the `Restart AI Agent Fresh` Action and runs the direct confirmation | Action log `succeeded`, relaunch in the same pane with `--fresh` in argv |
 | `palette` | Invokes the palette Action and dispatches `Restart AI Agent Fresh` through the palette entrypoint | Action log `succeeded`, enabled command executed (`--fresh` in argv) |
 | `close-workspace` | Runs `herdr-ai-memory-close-workspace` with the active workspace context | Workspace closed, run finalized, registry clean |
 | `picker-agent` | Opens the picker, uses `a` to choose `claude`, and resumes the workstream | Wrapper argv with `claude`, registry updated |
 | `picker-fresh` | Opens the picker, uses `f` to turn Fresh off, and resumes | Wrapper argv without `--fresh` |
 | `picker-new` | Opens the picker, uses `n` to create `extra` in the current checkout | 3 panes, registry with `extra`, workstream listed by AI Memory |
-| `actions-disabled` | Configures both Actions as disabled and invokes each one | Logs `failed` with the configuration error, palette without enabled commands |
+| `actions-disabled` | Configures both Actions as disabled and invokes each one | Logs `failed` with the configuration error; palette workstream switching still requires a managed source |
 | `install-local` | Installs and uninstalls the local wiring in an isolated HOME | Symlink entrypoints, `prefix+f/a/m` bindings marked in the Herdr config, plugin linked/unlinked |
 | `terminal-reconnect` | Starts the external launcher in a controlling PTY and attaches a second client while the picker is pending | One picker, three panes, stable run ID/PID/count through detach, subdirectory reconnection with another `--agent`, and terminal HUP |
 | `terminal-restore` | Stops an automatic server and reopens it through the launcher | Actual `startup` hook succeeds on the owning server; editor and exactly one new managed run are restored |
@@ -254,7 +257,7 @@ sandbox per process, but there is no gain that justifies it now.
 
 ## Limitations
 
-- The 23 plugin scenarios use fake harnesses and validate transport, layout,
+- The 26 plugin scenarios use fake harnesses and validate transport, layout,
   popup, and lifecycle. Model output remains outside the suite.
 - The PTY scenarios cover actual UI attach and the detach keyboard chord. Actions are validated by
   opening through `plugin action invoke` (`succeeded` log) and the confirmation
