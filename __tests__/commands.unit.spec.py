@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from herdr_ai_memory.commands import HerdrClient, LayoutBuilder, build_agent_command
+from herdr_ai_memory.agents import HARNESS_EXECUTABLES
 from herdr_ai_memory.errors import PluginError
 
 
@@ -54,18 +55,19 @@ class CommandTests(unittest.TestCase):
     def test_new_codex_launch_bypasses_shared_daemon(self):
         """Codex receives the workaround after the managed harness argument."""
         command = build_agent_command("new", "feature-1", "codex")
-        self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --new feature-1 codex --no-daemon")
+        self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --executable codex --new feature-1 codex --no-daemon")
 
     def test_fresh_codex_resume_bypasses_shared_daemon(self):
         """Fresh mode starts a new native session in the same workstream."""
         command = build_agent_command("resume", "feature-1", "codex", fresh=True)
-        self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --workstream feature-1 --fresh codex --no-daemon")
+        self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --executable codex --workstream feature-1 --fresh codex --no-daemon")
 
     def test_codex_resume_preserves_workstream_name_and_bypasses_daemon(self):
         name = "feature; echo unexpected"
         command = build_agent_command("resume", name, "codex")
         self.assertEqual(shlex.split(command), [
             "env", "HERDR_AGENT=codex", "ai-memory", "run",
+            "--executable", "codex",
             "--workstream", name, "codex", "--no-daemon",
         ])
 
@@ -75,6 +77,7 @@ class CommandTests(unittest.TestCase):
                 command = build_agent_command("resume", "feature", agent)
                 self.assertEqual(shlex.split(command), [
                     "env", f"HERDR_AGENT={agent}", "ai-memory", "run",
+                    "--executable", HARNESS_EXECUTABLES[agent],
                     "--workstream", "feature", agent,
                 ])
 
@@ -83,7 +86,7 @@ class CommandTests(unittest.TestCase):
                                       workspace="eengs-6426", project="herdr-ai-memory")
         self.assertEqual(
             command,
-            "env HERDR_AGENT=codex ai-memory run --workspace eengs-6426 "
+            "env HERDR_AGENT=codex ai-memory run --executable codex --workspace eengs-6426 "
             "--project herdr-ai-memory --workstream default --fresh codex --no-daemon",
         )
 

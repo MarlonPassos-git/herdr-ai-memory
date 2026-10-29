@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from herdr_ai_memory.agents import HARNESS_EXECUTABLES
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.commands import build_agent_command
 from herdr_ai_memory.lifecycle import RunTerminator
@@ -239,6 +240,51 @@ class LifecycleTests(unittest.TestCase):
 
         self.assertEqual(len(api.calls), 1)
         self.assertIsNone(self.registry.find(self.checkout, "feature"))
+
+
+    def test_each_harness_launch_with_explicit_executable_can_terminate(self):
+        for agent, executable in HARNESS_EXECUTABLES.items():
+            with self.subTest(agent=agent):
+                record = LaunchRecord("feature", agent, "w1", "w1:p2", str(self.checkout))
+                self.registry.save(record)
+                row = replace(self.row, latest_agent=agent,
+                              active_run=replace(self.row.active_run, agent=agent))
+                procfs = FakeProcfs(self.checkout)
+                command = build_agent_command("resume", "feature", agent, fresh=True)
+                procfs.wrapper = replace(procfs.wrapper, argv=tuple(shlex.split(command)[2:]))
+                procfs.child = replace(procfs.child, argv=(executable,))
+                api = FakeApi()
+                terminator = self.terminator(procfs, api)
+
+                terminator.terminate(row, self.checkout, "w1")
+
+                self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
+                self.assertEqual(len(api.calls), 1)
+                self.assertIsNone(self.registry.find(self.checkout, "feature"))
+
+
+    def test_explicit_executable_rejects_paths_wrong_harness_and_extra_arguments(self):
+        commands = (
+            ("run", "--executable", "/tmp/codex", "--workstream", "feature", "codex"),
+            ("run", "--executable", "claude", "--workstream", "feature", "codex"),
+            ("run", "--executable", "codex", "--executable", "codex", "--workstream", "feature", "codex"),
+            ("run", "--executable", "codex", "--workstream", "feature", "codex", "--unknown"),
+            ("run", "--executable", "codex", "--workstream", "other", "codex"),
+            ("run", "--workstream", "feature", "codex", "--executable", "codex"),
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                procfs = FakeProcfs(self.checkout)
+                procfs.wrapper = replace(procfs.wrapper, argv=("ai-memory", *command))
+                api = FakeApi()
+                terminator = self.terminator(procfs, api)
+
+                with self.assertRaisesRegex(PluginError, "expected ai-memory run"):
+                    terminator.terminate(self.row, self.checkout, "w1")
+
+                self.assertEqual((terminator.herdr.interrupts, procfs.signals, api.calls),
+                                 ([], [], []))
+                self.assertIsNotNone(self.registry.find(self.checkout, "feature"))
 
 
     def test_scoped_new_worktree_process_is_verified_and_terminated(self):
