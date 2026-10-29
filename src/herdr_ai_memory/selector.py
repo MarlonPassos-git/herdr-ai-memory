@@ -9,6 +9,7 @@ from .agents import canonical_harness, harness_label
 from .confirmation import confirm, read_confirmation_key
 from .errors import PluginError
 from .models import Selection, Workstream
+from .terminal_input import read_text
 
 NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 FzfExecutor = Callable[..., subprocess.CompletedProcess[str]]
@@ -28,13 +29,13 @@ class WorkstreamSelector:
     Usage example: ``WorkstreamSelector().choose(rows, duplicate_check)``.
     """
 
-    def __init__(self, executor: FzfExecutor = subprocess.run, input_reader=input,
+    def __init__(self, executor: FzfExecutor = subprocess.run, input_reader=read_text,
                  agents: tuple[str, ...] = ("codex",), initial_agent: str = "codex",
                  branch_validator: BranchValidator = _accept_branch,
                  confirm_reader: ConfirmationReader = read_confirmation_key):
         """Inject fzf process, interactive readers and branch validator.
 
-        Usage example: ``WorkstreamSelector(subprocess.run, input)``.
+        Usage example: ``WorkstreamSelector(input_reader=read_text)``.
         """
         if not agents or initial_agent not in agents:
             raise PluginError(f"picker agents {(agents, initial_agent)!r}: expected initial agent in non-empty list")
@@ -90,8 +91,11 @@ class WorkstreamSelector:
     def _new_selection(self, duplicate_check: Callable[[str], bool], agent: str,
                        worktree: bool) -> Selection:
         effective_duplicate_check = (lambda _name: False) if worktree else duplicate_check
-        name = self._read_new_name(effective_duplicate_check)
-        branch = self._read_worktree_branch(name) if worktree else None
+        try:
+            name = self._read_new_name(effective_duplicate_check)
+            branch = self._read_worktree_branch(name) if worktree else None
+        except (EOFError, KeyboardInterrupt):
+            return Selection("cancel")
         return Selection("new", name, agent=agent, worktree_branch=branch)
 
     def _fresh_restart_selection(self, key: str, selected: Workstream,
@@ -149,7 +153,7 @@ class WorkstreamSelector:
 
     def _read_new_name(self, duplicate_check: Callable[[str], bool]) -> str:
         while True:
-            candidate = self.input_reader("New workstream: ").strip()
+            candidate = self.input_reader("New workstream (Esc/Ctrl+C cancels): ").strip()
             error = validate_new_name(candidate, duplicate_check)
             if error is None:
                 return candidate
@@ -157,7 +161,7 @@ class WorkstreamSelector:
 
     def _read_worktree_branch(self, suggested: str) -> str:
         while True:
-            branch = self.input_reader(f"Branch da worktree [{suggested}]: ").strip() or suggested
+            branch = self.input_reader(f"Worktree branch [{suggested}] (Esc/Ctrl+C cancels): ").strip() or suggested
             error = self.branch_validator(branch)
             if error is None:
                 return branch

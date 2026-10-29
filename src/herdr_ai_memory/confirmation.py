@@ -1,15 +1,12 @@
 """Single-key y/n confirmation prompts shared by popups and the picker."""
 
 from collections.abc import Callable
-import os
-import select
 import sys
 import termios
 
+from .terminal_input import ESCAPE, read_keypress
+
 YES_KEYS = frozenset({"y", "Y"})
-ESCAPE = b"\x1b"
-_ESCAPE_TIMEOUT = 0.05
-_DRAIN_TIMEOUT = 0.02
 
 
 def confirm(prompt: str, reader: Callable[[str], str] | None = None) -> bool:
@@ -78,68 +75,19 @@ def _read_tty_answer(fd: int, sink, answers: dict[bytes, str]) -> str:
         mode[6][termios.VTIME] = 0
         termios.tcsetattr(fd, termios.TCSANOW, mode)
         while True:
-            key = _read_keypress(fd)
+            key = read_keypress(fd)
             if key in answers:
                 answer = answers[key]
                 _echo(sink, answer)
                 return answer
             if key == ESCAPE:
                 return "esc"
-    except KeyboardInterrupt:
+    except (EOFError, KeyboardInterrupt):
         return "esc"
     finally:
         # TCSAFLUSH drops type-ahead so the next tool (fzf, a relaunch) never
         # consumes a leftover key from the answered prompt.
         termios.tcsetattr(fd, termios.TCSAFLUSH, settings)
-
-
-def _read_keypress(fd: int) -> bytes:
-    """Return one logical key, consuming Esc combinations whole."""
-
-    key = os.read(fd, 1)
-    if key != ESCAPE:
-        return key
-    following = _read_byte(fd, _ESCAPE_TIMEOUT)
-    if following is None:
-        return key
-    _discard_escape_tail(fd, following)
-    return b""
-
-
-def _discard_escape_tail(fd: int, first: bytes) -> None:
-    """Consume one Esc combination after its first byte, ignoring it whole."""
-
-    if first == b"O":
-        _read_bytes(fd, 1)
-        return
-    if first != b"[":
-        return
-    previous = b"["
-    while True:
-        byte = _read_byte(fd, _DRAIN_TIMEOUT)
-        if byte is None:
-            return
-        if 0x40 <= byte[0] <= 0x7E:
-            if byte == b"M" and previous == b"[":
-                _read_bytes(fd, 3)
-            return
-        previous = byte
-
-
-def _read_bytes(fd: int, count: int) -> None:
-    """Read and discard the pending bytes of a terminal escape payload."""
-
-    for _ in range(count):
-        if _read_byte(fd, _DRAIN_TIMEOUT) is None:
-            return
-
-
-def _read_byte(fd: int, timeout: float) -> bytes | None:
-    """Read one byte when it arrives within the timeout."""
-
-    if not select.select([fd], [], [], timeout)[0]:
-        return None
-    return os.read(fd, 1) or None
 
 
 def _echo(sink, answer: str) -> None:
