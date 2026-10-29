@@ -235,6 +235,11 @@ current version pins.
 
 Herdr, git, PTYs, `/proc`, SQLite, and AI Memory HTTP remain real.
 
+The default image pins AI Memory 2.6.2, which includes the post-run harness
+menu introduced in 2.6.0. `restart-fresh` and `switch-agent` require graceful
+wrapper exit without signal escalation, so a menu that holds the pane open
+fails these scenarios even if a later SIGTERM would eventually release it.
+
 ## Concurrency
 
 Parallel scenarios require distinct Herdr sessions, ports, data dirs, and
