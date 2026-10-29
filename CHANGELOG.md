@@ -47,6 +47,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   its launch record, allowing Fresh restart without weakening process validation.
 - Ignore mouse, focus, and arrow escape sequences while dismissing action errors,
   preventing terminal events from appearing as raw text in the popup.
+- Temporarily launch Codex with `--no-daemon` so shared daemon hooks cannot
+  reuse a finished run's identity and skip AI Memory workstream context.
+- Accept the Codex `--no-daemon` launch option during lifecycle certification
+  so Fresh restart can terminate the verified run before relaunching it.
 
 ### Known issues
 

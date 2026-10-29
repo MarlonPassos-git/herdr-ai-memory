@@ -236,7 +236,11 @@ Resumption runs `ai-memory run --workspace <workspace> --project <project>
 with `--new <name>`. The chosen agent applies to new, resume, and Fresh,
 including a switch after confirmed termination of an active run. `--agent`
 defines the initial selection; without the argument, the configuration decides.
-The plugin does not forward native arguments or `--yolo`.
+The plugin does not accept arbitrary native arguments or `--yolo`. Codex
+launches temporarily append `--no-daemon` after `codex` for new, resumed, Fresh,
+and switched sessions. AI Memory 2.6.0 fixes shared-daemon continuity
+([#987](https://github.com/akitaonrails/ai-memory/pull/987)); the plugin keeps
+this isolation for compatibility with older supported installations.
 
 The layout reproduces `hdl`: 85% top, 15% bottom terminal, 70% editor of the top,
 and 30% agent. The original pane starts `nvim .`; the right pane receives
