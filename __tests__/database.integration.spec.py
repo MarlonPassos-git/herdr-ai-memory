@@ -207,6 +207,18 @@ class DatabaseTests(unittest.TestCase):
         rows = WorkstreamRepository(self.database_path, clock=lambda: now * 1_000).active_for_checkout(
             self.root.resolve())
         self.assertEqual([(row.workspace_name, row.name) for row in rows], [("eengs-6426", "default")])
+        self.assertEqual(rows[0].project_name, "project")
+
+    def test_active_checkout_rejects_project_names_with_terminal_controls(self):
+        now = 2_000_000
+        self.insert_workstream(uuid.uuid4().bytes, "feature", self.root, 10,
+                               run=("codex", "host:7", "active", now + 1, 1))
+        self.connection.execute("UPDATE projects SET name = ?", ("project\x1b[31m",))
+        self.connection.commit()
+        repository = WorkstreamRepository(self.database_path, clock=lambda: now * 1_000)
+
+        with self.assertRaisesRegex(PluginError, "invalid project name"):
+            repository.active_for_checkout(self.root.resolve())
 
     def test_missing_database_and_incompatible_schema_fail_explicitly(self):
         scope = ProjectScope("default", "project", self.root.resolve())

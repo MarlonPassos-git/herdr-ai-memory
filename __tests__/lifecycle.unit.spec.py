@@ -7,9 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from herdr_ai_memory.agents import HARNESS_EXECUTABLES
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.commands import build_agent_command
+from herdr_ai_memory.agents import HARNESS_EXECUTABLES
 from herdr_ai_memory.lifecycle import RunTerminator
 from herdr_ai_memory.models import ActiveRunIdentity, Workstream
 from herdr_ai_memory.processes import ProcessSnapshot, parse_local_lease_pid
@@ -147,9 +147,10 @@ class LifecycleTests(unittest.TestCase):
         """Remove registry fixture tree."""
         self.temporary.cleanup()
 
-    def terminator(self, procfs, api):
+    def terminator(self, procfs, api, project_verifier=lambda *args: False):
         """Build deterministic lifecycle orchestration."""
-        return RunTerminator(FakeHerdr(procfs), procfs, api, self.registry, lambda _: None, lambda _: None)
+        return RunTerminator(FakeHerdr(procfs), procfs, api, self.registry, lambda _: None,
+                             lambda _: None, project_verifier)
 
     def test_verified_active_process_exits_gracefully_and_releases_run(self):
         procfs = FakeProcfs(self.checkout)
@@ -204,7 +205,6 @@ class LifecycleTests(unittest.TestCase):
                 self.assertEqual(len(api.calls), 1)
                 self.assertIsNone(self.registry.find(self.checkout, "feature"))
 
-
     def test_no_daemon_does_not_allow_unverified_arguments_or_scope(self):
         commands = (
             ("run", "--workstream", "feature", "codex", "--no-daemon", "--unknown"),
@@ -230,18 +230,6 @@ class LifecycleTests(unittest.TestCase):
                                  ([], [], []))
                 self.assertIsNotNone(self.registry.find(self.checkout, "feature"))
 
-
-    def test_legacy_codex_launch_with_no_daemon_can_still_terminate(self):
-        procfs = FakeProcfs(self.checkout)
-        procfs.wrapper = replace(procfs.wrapper, argv=(*procfs.wrapper.argv, "--no-daemon"))
-        api = FakeApi()
-
-        self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
-
-        self.assertEqual(len(api.calls), 1)
-        self.assertIsNone(self.registry.find(self.checkout, "feature"))
-
-
     def test_each_harness_launch_with_explicit_executable_can_terminate(self):
         for agent, executable in HARNESS_EXECUTABLES.items():
             with self.subTest(agent=agent):
@@ -261,7 +249,6 @@ class LifecycleTests(unittest.TestCase):
                 self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
                 self.assertEqual(len(api.calls), 1)
                 self.assertIsNone(self.registry.find(self.checkout, "feature"))
-
 
     def test_explicit_executable_rejects_paths_wrong_harness_and_extra_arguments(self):
         commands = (
@@ -286,6 +273,15 @@ class LifecycleTests(unittest.TestCase):
                                  ([], [], []))
                 self.assertIsNotNone(self.registry.find(self.checkout, "feature"))
 
+    def test_legacy_codex_launch_with_no_daemon_can_still_terminate(self):
+        procfs = FakeProcfs(self.checkout)
+        procfs.wrapper = replace(procfs.wrapper, argv=(*procfs.wrapper.argv, "--no-daemon"))
+        api = FakeApi()
+
+        self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+
+        self.assertEqual(len(api.calls), 1)
+        self.assertIsNone(self.registry.find(self.checkout, "feature"))
 
     def test_scoped_new_worktree_process_is_verified_and_terminated(self):
         self.registry.save(LaunchRecord(
@@ -339,6 +335,91 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(PluginError, "belongs to workspace 'w2'.*herdr workspace focus w2"):
             terminator.terminate(self.row, self.checkout, "w1")
         self.assertEqual((terminator.herdr.interrupts, api.calls), ([], []))
+
+    def test_missing_record_recovers_database_project_scope_before_termination(self):
+        for explicit_executable in (False, True):
+            with self.subTest(explicit_executable=explicit_executable):
+                self.registry.remove(self.checkout, "feature")
+                procfs = FakeProcfs(self.checkout)
+                command = ("ai-memory", "run", "--workspace", "default", "--project",
+                           "project", "--workstream", "feature", "--fresh", "codex", "--no-daemon")
+                if explicit_executable:
+                    command = (*command[:2], "--executable", "codex", *command[2:])
+                procfs.wrapper = replace(procfs.wrapper, argv=command)
+                row = replace(self.row, project_name="project")
+                api = FakeApi()
+                terminator = self.terminator(procfs, api)
+
+                record = terminator.terminate(row, self.checkout, "w1")
+
+                self.assertEqual((record.ai_memory_workspace, record.ai_memory_project),
+                                 ("default", "project"))
+                self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
+                self.assertEqual(len(api.calls), 1)
+
+    def test_missing_record_refuses_unverified_project_without_side_effects(self):
+        for project in (None, "other"):
+            with self.subTest(project=project):
+                self.registry.remove(self.checkout, "feature")
+                procfs = FakeProcfs(self.checkout)
+                procfs.wrapper = replace(procfs.wrapper, argv=(
+                    "ai-memory", "run", "--workspace", "default", "--project", "project",
+                    "--workstream", "feature", "--fresh", "codex", "--no-daemon",
+                ))
+                row = replace(self.row, project_name=project)
+                api = FakeApi()
+                terminator = self.terminator(procfs, api)
+
+                with self.assertRaisesRegex(PluginError, "expected"):
+                    terminator.terminate(row, self.checkout, "w1")
+
+                self.assertEqual((terminator.herdr.interrupts, procfs.signals, api.calls),
+                                 ([], [], []))
+                self.assertIsNone(self.registry.find(self.checkout, "feature"))
+
+    def test_missing_record_certifies_cli_project_alias_by_exact_workstream_id(self):
+        self.registry.remove(self.checkout, "feature")
+        procfs = FakeProcfs(self.checkout)
+        procfs.wrapper = replace(procfs.wrapper, argv=(
+            "ai-memory", "run", "--executable", "codex", "--workspace", "default",
+            "--project", "project", "--workstream", "feature", "--fresh", "codex", "--no-daemon",
+        ))
+        row = replace(self.row, project_name="operator-project")
+        verified = []
+
+        def verify(project, workspace, workstream_id, checkout):
+            verified.append((project, workspace, workstream_id, checkout))
+            return True
+
+        api = FakeApi()
+        record = self.terminator(procfs, api, verify).terminate(row, self.checkout, "w1")
+
+        self.assertEqual(verified, [("project", "default", row.active_run.workstream_id, self.checkout)])
+        self.assertEqual(record.ai_memory_project, "project")
+        self.assertEqual(len(api.calls), 1)
+
+    def test_missing_record_rejects_invalid_command_before_project_alias_lookup(self):
+        self.registry.remove(self.checkout, "feature")
+        procfs = FakeProcfs(self.checkout)
+        procfs.wrapper = replace(procfs.wrapper, argv=(
+            "ai-memory", "run", "--workspace", "default", "--project", "project",
+            "--workstream", "feature", "codex", "--unknown",
+        ))
+        row = replace(self.row, project_name="operator-project")
+        api = FakeApi()
+        verified = []
+
+        def verify(*args):
+            verified.append(args)
+            return True
+
+        terminator = self.terminator(procfs, api, verify)
+        with self.assertRaisesRegex(PluginError, "expected ai-memory run"):
+            terminator.terminate(row, self.checkout, "w1")
+
+        self.assertEqual((verified, terminator.herdr.interrupts, procfs.signals, api.calls),
+                         ([], [], [], []))
+        self.assertIsNone(self.registry.find(self.checkout, "feature"))
 
     def test_missing_process_without_record_releases_stale_lease(self):
         self.registry.remove(self.checkout, "feature")
