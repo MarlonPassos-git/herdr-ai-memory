@@ -20,19 +20,20 @@ class PaletteFlowTests(unittest.TestCase):
         path.write_text(f'database_path = "/memory.sqlite"\n{extra}')
         return directory
 
-    def test_no_enabled_command_reports_without_dispatch(self):
+    def test_workstream_switch_remains_available_when_other_actions_are_disabled(self):
         with tempfile.TemporaryDirectory() as directory:
             config = self.write_config(
                 directory,
                 "[restart_fresh_action]\nenabled = false\n[switch_agent_action]\nenabled = false\n",
             )
-            chooser, reporter = Mock(), Mock()
-            with patch("herdr_ai_memory.palette.confirm_switch_agent") as switch:
-                status = run_command_palette(self.environment(config, directory), chooser, Mock(), reporter)
+            chooser = Mock(return_value="switch-workstream")
+            environment = self.environment(config, directory)
+            with patch("herdr_ai_memory.palette.confirm_switch_workstream", return_value=0) as switch:
+                status = run_command_palette(environment, chooser)
             self.assertEqual(status, 0)
-            chooser.assert_not_called()
-            switch.assert_not_called()
-            self.assertIn("No pane command", reporter.call_args.args[0])
+            chooser.assert_called_once_with((("switch-workstream", "Switch workstream"),))
+            switch.assert_called_once()
+            self.assertEqual(switch.call_args.args[0], environment)
 
     def test_switch_choice_runs_handler_in_process(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -63,11 +64,13 @@ class PaletteFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             config = self.write_config(directory)
             with patch("herdr_ai_memory.palette.confirm_switch_agent") as switch, \
-                 patch("herdr_ai_memory.palette.confirm_restart_fresh") as restart:
+                 patch("herdr_ai_memory.palette.confirm_restart_fresh") as restart, \
+                 patch("herdr_ai_memory.palette.confirm_switch_workstream") as workstream:
                 status = run_command_palette(self.environment(config, directory), lambda commands: None)
             self.assertEqual(status, 0)
             switch.assert_not_called()
             restart.assert_not_called()
+            workstream.assert_not_called()
 
     def test_handler_status_is_propagated(self):
         with tempfile.TemporaryDirectory() as directory:

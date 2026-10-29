@@ -30,12 +30,13 @@ class PaletteChoiceTests(unittest.TestCase):
     def test_enabled_commands_respect_feature_flags(self):
         both = PluginConfig(Path("/memory.sqlite"))
         self.assertEqual([item[0] for item in enabled_commands(both)],
-                         ["restart-fresh-confirm", "switch-agent-confirm"])
+                         ["restart-fresh-confirm", "switch-agent-confirm", "switch-workstream"])
         only_switch = PluginConfig(Path("/memory.sqlite"), restart_fresh_action_enabled=False)
-        self.assertEqual(enabled_commands(only_switch), (("switch-agent-confirm", "Switch agent"),))
+        self.assertEqual(enabled_commands(only_switch), (("switch-agent-confirm", "Switch agent"),
+                                                        ("switch-workstream", "Switch workstream")))
         none = PluginConfig(Path("/memory.sqlite"), restart_fresh_action_enabled=False,
                             switch_agent_action_enabled=False)
-        self.assertEqual(enabled_commands(none), ())
+        self.assertEqual(enabled_commands(none), (("switch-workstream", "Switch workstream"),))
 
     def test_choose_returns_selected_entrypoint(self):
         commands = (("restart-fresh-confirm", "Restart"), ("switch-agent-confirm", "Switch agent"))

@@ -216,3 +216,33 @@ class SelectorTests(unittest.TestCase):
         self.assertIn("start:pos(2)", " ".join(fzf_arguments(True, 2)))
         self.assertIn("--prompt=Agent>", " ".join(agent_fzf_arguments(2)))
         self.assertIn("start:pos(2)", " ".join(agent_fzf_arguments(2)))
+
+    def test_switch_mode_resumes_existing_session_by_default(self):
+        row = Workstream("next", "codex", 1_000_000, False)
+        selected = WorkstreamSelector(
+            QueueExecutor(["enter\nnext\tNext\n"]), switch_mode=True,
+        ).choose([row], lambda _: False)
+        self.assertEqual((selected.action, selected.workstream_name, selected.fresh),
+                         ("resume", "next", False))
+
+    def test_switch_mode_cannot_terminate_active_destination_or_create_worktree(self):
+        row = Workstream("busy", "codex", 1_000_000, True)
+        executor = QueueExecutor([
+            "w\nbusy\tBusy\n", "x\nbusy\tBusy\n", "f\nbusy\tBusy\n",
+            "enter\nbusy\tBusy\n", "n\n__new__\t+ New\n",
+        ])
+        reader = Mock()
+        selected = WorkstreamSelector(
+            executor, lambda _: "new-task", confirm_reader=reader, switch_mode=True,
+        ).choose([row], lambda _: False)
+        self.assertEqual((selected.action, selected.worktree_branch), ("new", None))
+        reader.assert_not_called()
+
+    def test_switch_mode_controls_describe_same_pane_without_lifecycle_keys(self):
+        arguments = " ".join(fzf_arguments(False, switch_mode=True))
+        self.assertIn("Same pane", arguments)
+        self.assertIn("--expect=enter,l,f,a,n,h,q", arguments)
+        self.assertIn("enable-search", arguments)
+        self.assertIn("disable-search", arguments)
+        self.assertNotIn("w toggles", arguments)
+        self.assertNotIn("x terminates", arguments)
