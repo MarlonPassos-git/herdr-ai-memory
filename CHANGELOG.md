@@ -45,6 +45,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   Resolve its recorded canonical and legacy names within the same workspace.
 - Recover the database-backed project scope when a live managed run has lost
   its launch record, allowing Fresh restart without weakening process validation.
+- Ignore mouse, focus, and arrow escape sequences while dismissing action errors,
+  preventing terminal events from appearing as raw text in the popup.
 
 ### Known issues
 

@@ -211,6 +211,9 @@ ignored. Piped input keeps accepting one `y` line. It applies to the picker
 confirmations (Fresh and `x`), Restart AI Agent Fresh, Switch agent, and
 Switch workstream.
 
+After an action fails, Enter or Esc closes the error notice. Mouse, focus,
+and arrow events are ignored without echoing their terminal escape sequences.
+
 ## Configuration
 
 The plugin's `config.toml` (database, agent, allowlist, and Action toggles) is
