@@ -32,12 +32,15 @@ def scenario_switch_agent(sandbox: Sandbox) -> None:
     )
     sandbox.close_popup()
 
-    sandbox.run(
+    result = sandbox.run(
         [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-switch-agent-confirm")],
         cwd=sandbox.repo,
         env=picker_env(sandbox, fixture, E2E_FZF_PICK="claude", E2E_FZF_KEYS="enter"),
         input="y\n", timeout=180,
     )
+    require("Run terminated." in result.stdout, "expected confirmed run termination")
+    require("Wrapper persisted" not in result.stdout,
+            f"expected graceful exit without a post-run menu: {result.stdout}")
     argv = wait_wrapper_argv(sandbox, "--workstream", "smoke", "claude", timeout=60)
     record = sandbox.wait_until(
         "registry agent change",
@@ -45,7 +48,6 @@ def scenario_switch_agent(sandbox: Sandbox) -> None:
         timeout=60,
     )
     print(f"switch-agent: {record['workstream_name']} now runs {record['agent']} ({' '.join(argv)})")
-
 
 @scenario("restart-fresh")
 def scenario_restart_fresh(sandbox: Sandbox) -> None:
@@ -63,15 +65,17 @@ def scenario_restart_fresh(sandbox: Sandbox) -> None:
     )
     sandbox.close_popup()
 
-    sandbox.run(
+    result = sandbox.run(
         [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-restart-fresh-confirm")],
         cwd=sandbox.repo,
         env=picker_env(sandbox, fixture),
         input="y\n", timeout=180,
     )
+    require("Run terminated." in result.stdout, "expected confirmed run termination")
+    require("Wrapper persisted" not in result.stdout,
+            f"expected graceful exit without a post-run menu: {result.stdout}")
     argv = wait_wrapper_argv(sandbox, "--workstream", "smoke", "--fresh", "codex", timeout=60)
     print(f"restart-fresh: relaunched with --fresh ({' '.join(argv)})")
-
 
 @scenario("palette")
 def scenario_palette(sandbox: Sandbox) -> None:
