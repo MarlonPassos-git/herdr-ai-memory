@@ -40,6 +40,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   finalizes a run but its relaunch fails. Finished workstreams can restart while
   other workstreams remain active. Already unassigned idle agent panes can be
   reused through an explicit `Switch workstream` selection beside Neovim.
+- Locate the adjacent editor during pane recovery and restore, instead of
+  mistaking the agent pane for its own neighbor.
 - Keep workstreams visible when reopening the picker from another terminal
   after AI Memory stores the project under its repository-derived name.
   Resolve its recorded canonical and legacy names within the same workspace.
