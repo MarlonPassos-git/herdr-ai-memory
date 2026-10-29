@@ -83,6 +83,68 @@ def scenario_restart_fresh(sandbox: Sandbox) -> None:
     print(f"restart-fresh: relaunched with --fresh ({' '.join(argv)})")
 
 
+@scenario("restart-recovery")
+def scenario_restart_recovery(sandbox: Sandbox) -> None:
+    """Restart a finished workstream beside another live run, then recover a lost pane assignment."""
+    fixture = prepare_launch_sandbox(sandbox)
+    launch_picker(sandbox, fixture)
+    assert_launch_outcome(sandbox, fixture, "restart-recovery")
+    wait_wrapper_argv(sandbox, "smoke")
+    record = launch_registry_rows(sandbox, fixture)[0]
+    panes = {row["pane_id"] for row in sandbox.list_panes(fixture.workspace_id)}
+    editor = sandbox.run_json([
+        "herdr", "pane", "process-info", "--pane", record["editor_pane_id"],
+    ])["result"]["process_info"]["foreground_process_group_id"]
+
+    sandbox.run(
+        ["ai-memory", "run", "--new", "other", "--executable", str(sandbox.bin / "codex"), "codex"],
+        cwd=sandbox.repo, env={"E2E_HARNESS_MODE": "exit"}, timeout=120,
+    )
+    other = LaunchFixture(fixture.config_dir, *sandbox.create_workspace("other"))
+    sandbox.run(
+        [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-picker")],
+        cwd=sandbox.repo, env=picker_env(sandbox, other, E2E_FZF_PICK="other"), timeout=120,
+    )
+    wait_wrapper_argv(sandbox, "other", workstream_name="other")
+    other_run = active_run_row(sandbox, "other")
+
+    sandbox.run(["herdr", "pane", "send-keys", record["pane_id"], "ctrl+c"])
+    sandbox.wait_until("finished source", lambda: _run_without_state(sandbox, "active"), timeout=60)
+    result = sandbox.run(
+        [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-restart-fresh-confirm")],
+        cwd=sandbox.repo, env=picker_env(sandbox, fixture), input="y\n", timeout=180,
+    )
+    require("Run already terminated" in result.stdout, f"expected direct restart: {result.stdout}")
+    wait_wrapper_argv(sandbox, "smoke", "--fresh")
+
+    sandbox.run(["herdr", "pane", "send-keys", record["pane_id"], "ctrl+c"])
+    sandbox.wait_until("source finished again", lambda: _run_without_state(sandbox, "active"), timeout=60)
+    path = fixture.config_dir / "launches.json"
+    # Reproduce the old failure after finalization had removed this assignment.
+    records = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps([row for row in records if row["workstream_name"] != "smoke"]),
+                    encoding="utf-8")
+    environment = picker_env(
+        sandbox, fixture, E2E_FZF_PICKS="switch-workstream,smoke,smoke",
+        E2E_FZF_KEYS="enter,f,enter", E2E_FZF_KEY_FILE=str(sandbox.root / "recover-keys"),
+    )
+    environment["HERDR_AI_MEMORY_SOURCE_PANE"] = record["pane_id"]
+    sandbox.run(
+        [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-palette")],
+        cwd=sandbox.repo, env=environment, timeout=180,
+    )
+    wait_wrapper_argv(sandbox, "smoke", "--fresh")
+    require(launch_registry_rows(sandbox, fixture) == [record], "recovery changed pane ownership")
+    require(active_run_row(sandbox, "other") == other_run, "restart/recovery affected the other run")
+    require({row["pane_id"] for row in sandbox.list_panes(fixture.workspace_id)} == panes,
+            "restart/recovery changed the layout")
+    current_editor = sandbox.run_json([
+        "herdr", "pane", "process-info", "--pane", record["editor_pane_id"],
+    ])["result"]["process_info"]["foreground_process_group_id"]
+    require(current_editor == editor, "restart/recovery replaced the editor")
+    print("restart-recovery: finished-run restart and explicit idle-pane recovery preserved the other run and layout")
+
+
 @scenario("palette")
 def scenario_palette(sandbox: Sandbox) -> None:
     """Run one enabled command from the command palette."""
