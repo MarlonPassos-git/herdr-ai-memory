@@ -4,7 +4,7 @@
 # Build:
 #   docker build -f docker/e2e/Dockerfile \
 #     --build-arg HERDR_VERSION=0.8.2 \
-#     --build-arg AI_MEMORY_VERSION=2.2.2 \
+#     --build-arg AI_MEMORY_VERSION=2.6.2 \
 #     -t herdr-ai-memory-e2e:local docker/e2e
 #
 # or: python3 scripts/run_e2e.py build
@@ -15,7 +15,7 @@
 FROM python:3.13-slim
 
 ARG HERDR_VERSION=0.8.2
-ARG AI_MEMORY_VERSION=2.2.2
+ARG AI_MEMORY_VERSION=2.6.2
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV LANG=C.UTF-8
