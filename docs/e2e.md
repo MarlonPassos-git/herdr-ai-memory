@@ -7,7 +7,8 @@ own Docker image.
 Status: 26 plugin scenarios implemented, covering every manifest entrypoint:
 launcher, picker and its menus, hooks, pane actions, palette, workspace close,
 and installer. Six scenarios use a controlling terminal to verify standalone
-launch, reconnection, session ownership, and restoration. Nothing here runs in
+launch, reconnection, session ownership, and restoration. An additional native
+scenario validates real Codex context recovery. Nothing here runs in
 `python3 scripts/run_tests.py`.
 
 ## Goal
@@ -31,6 +32,7 @@ real binaries:
 | Integration | Real modules with subprocess/DB fakes (`*.integration.spec.py`) | App composition, lifecycle, database, palette |
 | Process integration | `__tests__/processes.integration.spec.py` | `/proc` identity and signals on a real group |
 | **E2E** | Real Herdr + AI Memory, fake harness/fzf | CLI/socket/HTTP/PTY/popup contracts and lifecycle |
+| **Native Codex integration** | Real Codex app-server + AI Memory | Native SessionStart, stale daemon identity, correct workstream context |
 
 ## How to run
 
@@ -77,6 +79,7 @@ e2e/
 ├── terminal.py       # controlling PTY, UI capture, keyboard detach, terminal HUP
 └── scenarios/
     ├── doctor.py
+    ├── codex.py      # real native hooks and shared-backend context recovery
     ├── launch.py     # launch-smoke, popup-smoke
     ├── lifecycle.py  # terminate-*, workspace-closed, startup-restore, close-workspace
     ├── picker.py     # picker-agent, picker-fresh, picker-new
@@ -165,6 +168,7 @@ scenarios with the new image before merging the PR.
 | `picker-new` | Opens the picker, uses `n` to create `extra` in the current checkout | 3 panes, registry with `extra`, workstream listed by AI Memory |
 | `actions-disabled` | Configures both Actions as disabled and invokes each one | Logs `failed` with the configuration error; palette workstream switching still requires a managed source |
 | `install-local` | Installs and uninstalls the local wiring in an isolated HOME | Symlink entrypoints, `prefix+f/a/m` bindings marked in the Herdr config, plugin linked/unlinked |
+| `codex-daemon-context` | Opens two real Codex sessions in one persistent backend holding the first run's environment | Current native session linked, `context_delivered=true`, current context delivered, previous context excluded |
 | `terminal-reconnect` | Starts the external launcher in a controlling PTY and attaches a second client while the picker is pending | One picker, three panes, stable run ID/PID/count through detach, subdirectory reconnection with another `--agent`, and terminal HUP |
 | `terminal-restore` | Stops an automatic server and reopens it through the launcher | Actual `startup` hook succeeds on the owning server; editor and exactly one new managed run are restored |
 | `terminal-manual` | Starts the real in-pane launcher from a subdirectory in a manual session, then reconnects by symlink | Canonical pane CWDs, certified live legacy migration, no nested server, and real cold startup on the same manual server |
@@ -240,6 +244,43 @@ menu introduced in 2.6.0. `restart-fresh` and `switch-agent` require graceful
 wrapper exit without signal escalation, so a menu that holds the pane open
 fails these scenarios even if a later SIGTERM would eventually release it.
 
+## Codex shared-daemon context
+
+This opt-in scenario requires an installed Codex CLI with the app-server
+`hooks/list` API. The default Docker image does not include Codex; run it natively:
+
+```bash
+python3 scripts/run_e2e.py codex-daemon-context --sandbox native --keep
+```
+
+It installs the real AI Memory native hooks in the temporary HOME, trusts their
+exact hashes, and starts a persistent Codex app-server without `--no-daemon`.
+The first run finishes; a second workstream with a distinct portable context
+then opens a new native session in that same process. SessionStart still
+receives the first run's ID, reproducing the stale environment that caused the
+shared-daemon bug. Assertions check both the official run status and the
+native hook's context output. A successful hook alone is insufficient.
+
+The provider points to loopback with authentication disabled, and the sandbox
+has no account credentials. Starting a turn triggers SessionStart before the
+model request; no external model is contacted. This verifies the persistent
+backend and native hooks, not service autostart, TUI attachment, or model output.
+Logs include the tested binary versions and native hook evidence.
+
+Verified on 2026-10-09 with Codex 0.162.0:
+
+| AI Memory | Result |
+| --- | --- |
+| 2.2.2 | Expected negative control: second run has `context_delivered=false` and receives no portable context |
+| 2.6.1 | Pass: second native session linked and receives only its workstream context |
+| 2.6.2 | Pass: same recovery as 2.6.1 |
+
+These results validate the recovery introduced in 2.6.0 for one eligible live
+run in the authorized checkout/operator scope. They do not establish recovery
+when multiple runs are eligible; upstream deliberately fails closed in that
+case. The plugin retains `--no-daemon` because it still supports AI Memory
+versions older than 2.6.0.
+
 ## Concurrency
 
 Parallel scenarios require distinct Herdr sessions, ports, data dirs, and
@@ -263,7 +304,8 @@ sandbox per process, but there is no gain that justifies it now.
 ## Limitations
 
 - The 26 plugin scenarios use fake harnesses and validate transport, layout,
-  popup, and lifecycle. Model output remains outside the suite.
+  popup, and lifecycle. `codex-daemon-context` additionally validates the real
+  Codex backend and native hooks; model output remains outside the suite.
 - The PTY scenarios cover actual UI attach and the detach keyboard chord. Actions are validated by
   opening through `plugin action invoke` (`succeeded` log) and the confirmation
   flow is executed directly in the entrypoint with `stdin="y"`. Typing inside the
