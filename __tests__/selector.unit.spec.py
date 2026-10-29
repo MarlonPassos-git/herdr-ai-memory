@@ -1,7 +1,7 @@
 from pathlib import Path
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from herdr_ai_memory.models import Workstream
 from herdr_ai_memory.selector import (
@@ -55,6 +55,27 @@ class SelectorTests(unittest.TestCase):
                          ("resume", "feature", True))
         self.assertEqual(cancel.action, "cancel")
         self.assertEqual((create.action, create.workstream_name), ("new", "new-one"))
+
+    def test_new_workstream_interrupt_or_eof_cancels_without_validating_name(self):
+        for error in (KeyboardInterrupt, EOFError):
+            with self.subTest(error=error):
+                duplicate_check = Mock()
+                selector = WorkstreamSelector(
+                    QueueExecutor(["n\n__new__\t+ New\n"]),
+                    input_reader=Mock(side_effect=error),
+                )
+                self.assertEqual(selector.choose([], duplicate_check).action, "cancel")
+                duplicate_check.assert_not_called()
+
+    def test_worktree_branch_interrupt_cancels_creation(self):
+        validator = Mock()
+        selector = WorkstreamSelector(
+            QueueExecutor(["w\n__new__\t+ New\n", "n\n__new__\t+ New\n"]),
+            input_reader=Mock(side_effect=["new-one", KeyboardInterrupt]),
+            branch_validator=validator,
+        )
+        self.assertEqual(selector.choose([], lambda _: False).action, "cancel")
+        validator.assert_not_called()
 
     def test_f_toggles_default_fresh_mode_off_for_existing_workstream(self):
         row = Workstream("feature", "codex", 1_000_000, False)
