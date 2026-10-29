@@ -6,6 +6,7 @@ from dataclasses import replace
 import time
 
 from .ai_memory_api import AiMemoryRunClient
+from .agents import HARNESS_EXECUTABLES
 from .errors import PluginError
 from .models import ActiveRunIdentity, Workstream
 from .processes import (
@@ -233,6 +234,13 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
         # Accept the launcher's daemon workaround without allowing arbitrary
         # native arguments or changing the certified managed-run scope.
         expected_commands.update({(*argv, "--no-daemon") for argv in expected_commands})
+    executable = HARNESS_EXECUTABLES.get(identity.agent)
+    if executable is not None:
+        # Keep legacy launches certifiable, but only accept the canonical
+        # executable selected by the plugin; never allow arbitrary paths.
+        expected_commands.update({
+            ("run", "--executable", executable, *argv[1:]) for argv in expected_commands
+        })
     if tuple(command) not in expected_commands:
         raise PluginError(
             f"process {wrapper.pid} argv {wrapper.argv!r}: "

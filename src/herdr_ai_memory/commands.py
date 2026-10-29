@@ -7,6 +7,7 @@ from pathlib import Path
 import shlex
 import subprocess
 
+from .agents import HARNESS_EXECUTABLES
 from .errors import PluginError
 from .models import WorktreeTarget
 from .sessions import HerdrSession
@@ -248,7 +249,11 @@ def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
     Usage example: ``build_agent_command("resume", "feature", "codex")``.
     """
     flag = "--new" if action == "new" else "--workstream"
-    argv = ["env", f"HERDR_AGENT={agent}", "ai-memory", "run"]
+    # AI Memory 2.6+ offers a post-run harness menu unless --executable is
+    # explicit (akitaonrails/ai-memory#975). Herdr owns restart/switch, so
+    # the wrapper must exit.
+    argv = ["env", f"HERDR_AGENT={agent}", "ai-memory", "run",
+            "--executable", HARNESS_EXECUTABLES[agent]]
     if workspace is not None:
         argv.extend(["--workspace", workspace])
     if project is not None:
