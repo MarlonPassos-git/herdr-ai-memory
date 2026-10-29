@@ -1,12 +1,14 @@
 from pathlib import Path
 from dataclasses import replace
 import signal
+import shlex
 import socket
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from herdr_ai_memory.errors import PluginError
+from herdr_ai_memory.commands import build_agent_command
 from herdr_ai_memory.lifecycle import RunTerminator
 from herdr_ai_memory.models import ActiveRunIdentity, Workstream
 from herdr_ai_memory.processes import ProcessSnapshot, parse_local_lease_pid
@@ -178,6 +180,66 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.registry.find(self.checkout, "feature"), expected)
         self.assertEqual((procfs.alive, len(api.calls)), (False, 1))
         self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
+
+    def test_codex_launches_with_no_daemon_are_verified_and_terminated(self):
+        for action, fresh, scoped in (("new", False, False), ("resume", False, False),
+                                      ("resume", True, False), ("new", False, True),
+                                      ("resume", False, True), ("resume", True, True)):
+            with self.subTest(action=action, fresh=fresh, scoped=scoped):
+                record = LaunchRecord("feature", "codex", "w1", "w1:p2", str(self.checkout),
+                                      "default" if scoped else None,
+                                      "project" if scoped else None)
+                self.registry.save(record)
+                command = build_agent_command(action, "feature", "codex", fresh,
+                                              record.ai_memory_workspace, record.ai_memory_project)
+                procfs = FakeProcfs(self.checkout)
+                procfs.wrapper = ProcessSnapshot(
+                    700, 100, 700, "11", self.checkout, tuple(shlex.split(command)[2:]), {},
+                )
+                api = FakeApi()
+                terminator = self.terminator(procfs, api)
+                terminator.terminate(self.row, self.checkout, "w1")
+                self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
+                self.assertEqual(len(api.calls), 1)
+                self.assertIsNone(self.registry.find(self.checkout, "feature"))
+
+
+    def test_no_daemon_does_not_allow_unverified_arguments_or_scope(self):
+        commands = (
+            ("run", "--workstream", "feature", "codex", "--no-daemon", "--unknown"),
+            ("run", "--workstream", "feature", "codex", "--no-daemon", "--no-daemon"),
+            ("run", "--workstream", "feature", "--no-daemon", "codex"),
+            ("run", "--workstream", "other", "codex", "--no-daemon"),
+            ("run", "--workspace", "other", "--workstream", "feature", "codex", "--no-daemon"),
+            ("run", "--workspace", "default", "--project", "other", "--workstream",
+             "feature", "codex", "--no-daemon"),
+            ("run", "--workstream", "feature", "claude", "--no-daemon"),
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                procfs = FakeProcfs(self.checkout)
+                procfs.wrapper = ProcessSnapshot(
+                    700, 100, 700, "11", self.checkout, ("ai-memory", *command), {},
+                )
+                api = FakeApi()
+                terminator = self.terminator(procfs, api)
+                with self.assertRaisesRegex(PluginError, "expected ai-memory run"):
+                    terminator.terminate(self.row, self.checkout, "w1")
+                self.assertEqual((terminator.herdr.interrupts, procfs.signals, api.calls),
+                                 ([], [], []))
+                self.assertIsNotNone(self.registry.find(self.checkout, "feature"))
+
+
+    def test_legacy_codex_launch_with_no_daemon_can_still_terminate(self):
+        procfs = FakeProcfs(self.checkout)
+        procfs.wrapper = replace(procfs.wrapper, argv=(*procfs.wrapper.argv, "--no-daemon"))
+        api = FakeApi()
+
+        self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+
+        self.assertEqual(len(api.calls), 1)
+        self.assertIsNone(self.registry.find(self.checkout, "feature"))
+
 
     def test_scoped_new_worktree_process_is_verified_and_terminated(self):
         self.registry.save(LaunchRecord(
