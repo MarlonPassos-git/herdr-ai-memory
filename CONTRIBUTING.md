@@ -229,6 +229,32 @@ the active-run state/identity required by fail-closed termination; discovery and
 termination keep using the read-only SQLite and the official cancellation
 endpoint.
 
+### AI Memory 2.6 integration review
+
+Reviewed the installed 2.6.1 CLI and the 2.6.2 release on 2026-10-09. The
+plugin still supports AI Memory 2.0.1+; these findings do not raise that minimum.
+
+| Surface | Integration decision |
+| --- | --- |
+| Post-run harness menu ([#975](https://github.com/akitaonrails/ai-memory/pull/975)) | Launch with the canonical `--executable` from the existing harness map. This is the documented way to keep custom-executable runs from offering the menu, so the plugin can restart or switch without waiting and escalating. The option predates 2.6. |
+| Codex shared-daemon recovery ([#987](https://github.com/akitaonrails/ai-memory/pull/987)) | 2.6.0 recovers the sole eligible live run within the authorized checkout and operator scope. Keep `--no-daemon` for older supported installations; remove it when the minimum becomes 2.6.0+. |
+| `workstreams --json` / `POST /workstream/recent` | Keep the official CLI for selectable-name checks and SQLite for active-run discovery. The public summaries lack run IDs, lease owners, lease expiry, and checkout paths. Calling HTTP directly also requires repository/worktree fingerprints already owned by the CLI. |
+| `GET /workstream/runs/{id}` and `POST .../cancel` | Keep the official status-before-cancel flow. Cancellation releases a lease; it does not stop the local process or import its transcript. Process and pane certification remain necessary. |
+| `finalize-session --session-id` | Keep exact-ID finalization for recorded orphan recovery. It owns session scope, operator filtering, and synthetic SessionEnd delivery, avoiding a second implementation in the plugin. |
+| `--require-server` / `AI_MEMORY_RUN_REQUIRE_SERVER=true` | On 2.6, an unreachable server otherwise starts the harness without a managed lease. Use the opt-in environment setting when managed operation is mandatory; a future minimum-version change can make the CLI flag part of every plugin launch. |
+| Read-only `/api/v1`, `memory_briefing`, session observations, and named run profiles | Useful for a future memory-status pane or multiple-account configuration. They do not replace the current workstream lifecycle, and no new UI or credential configuration is needed for this fix. |
+
+Contracts and behavior are documented in the upstream
+[managed-workstream guide](https://github.com/akitaonrails/ai-memory/blob/v2.6.2/docs/managed-workstreams.md),
+[workstream HTTP types](https://github.com/akitaonrails/ai-memory/blob/v2.6.2/crates/ai-memory-core/src/workstream.rs),
+and [read-only API reference](https://github.com/akitaonrails/ai-memory/blob/v2.6.2/docs/frontend-api.md).
+
+The native `codex-daemon-context` scenario reproduces the stale environment in
+one real persistent Codex backend. With Codex 0.162.0 it passes on AI Memory
+2.6.1 and 2.6.2, while 2.2.2 fails to deliver the second workstream's context.
+See [the scenario and version matrix](docs/e2e.md#codex-shared-daemon-context)
+for the command, assertions, and limits of this validation.
+
 ## Publishing and releases
 
 1. Update the version in `herdr-plugin.toml`, in
