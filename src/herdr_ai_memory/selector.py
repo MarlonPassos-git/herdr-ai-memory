@@ -32,9 +32,12 @@ class WorkstreamSelector:
     def __init__(self, executor: FzfExecutor = subprocess.run, input_reader=read_text,
                  agents: tuple[str, ...] = ("codex",), initial_agent: str = "codex",
                  branch_validator: BranchValidator = _accept_branch,
-                 confirm_reader: ConfirmationReader = read_confirmation_key):
+                 confirm_reader: ConfirmationReader = read_confirmation_key,
+                 switch_mode: bool = False):
         """Inject fzf process, interactive readers and branch validator.
 
+        Switch mode resumes destinations by default and disables worktree and
+        destination lifecycle actions so the caller can reuse its own pane.
         Usage example: ``WorkstreamSelector(input_reader=read_text)``.
         """
         if not agents or initial_agent not in agents:
@@ -45,16 +48,19 @@ class WorkstreamSelector:
         self.selected_agent = initial_agent
         self.branch_validator = branch_validator
         self.confirm_reader = confirm_reader
+        self.switch_mode = switch_mode
 
     def choose(self, workstreams: list[Workstream], duplicate_check: Callable[[str], bool]) -> Selection:
         """Run picker until actionable; example: ``selector.choose([], lambda _: False)``."""
-        fresh, worktree, selected_id = True, False, None
+        fresh, worktree, selected_id = not self.switch_mode, False, None
         while True:
             key, row_id = self._run_fzf(
                 workstreams, fresh, worktree, selected_id, self.selected_agent,
             )
             if key in {"h", "q"} or row_id is None:
                 return Selection("cancel")
+            if self.switch_mode and key in {"w", "x"}:
+                continue
             if key == "f":
                 fresh, selected_id = not fresh, row_id
                 continue
@@ -81,6 +87,8 @@ class WorkstreamSelector:
         if worktree:
             return None
         selected = _selected_workstream(row_id, workstreams)
+        if self.switch_mode and selected.active:
+            return None
         if key == "x":
             return self._termination_selection(selected)
         if selected.active:
@@ -123,7 +131,8 @@ class WorkstreamSelector:
     def _run_fzf(self, workstreams: list[Workstream], fresh: bool, worktree: bool,
                  selected_id: str | None, agent: str) -> tuple[str, str | None]:
         lines = render_rows(workstreams)
-        arguments = fzf_arguments(fresh, _row_position(lines, selected_id), agent, worktree)
+        arguments = fzf_arguments(fresh, _row_position(lines, selected_id), agent, worktree,
+                                  self.switch_mode)
         output = self._invoke_fzf(arguments, lines)
         if not output:
             return "q", None
@@ -217,23 +226,31 @@ def _row_position(lines: list[str], selected_id: str | None) -> int | None:
 
 
 def fzf_arguments(fresh: bool = True, row_position: int | None = None,
-                  agent: str = "codex", worktree: bool = False) -> list[str]:
+                  agent: str = "codex", worktree: bool = False,
+                  switch_mode: bool = False) -> list[str]:
     """Return picker keyboard contract; example: ``fzf_arguments()[0] == "fzf"``."""
     fresh_state = "ON — new session" if fresh else "OFF — continue session"
     navigation = "j/k navigate · l/Enter opens/restarts Fresh · x terminates [in use]"
     agent_state = harness_label(agent)
     worktree_state = "ON — new only" if worktree else "OFF"
+    keys = "j,k,l,f,w,x,a,h,q,n,/"
+    expected = "enter,l,f,w,x,a,n,h,q"
+    destination = f"Worktree: {worktree_state} · w toggles · "
+    if switch_mode:
+        navigation = "j/k navigate · l/Enter switches · [in use] unavailable"
+        destination = "Same pane · "
+        keys = "j,k,l,f,a,h,q,n,/"
+        expected = "enter,l,f,a,n,h,q"
     normal_footer = (f"Agent: {agent_state} · a chooses · Fresh: {fresh_state} · f toggles · "
-                     f"Worktree: {worktree_state} · w toggles · {navigation} · "
-                     "h/q cancels · n new · / search")
+                     f"{destination}{navigation} · h/q cancels · n new · / search")
     search_footer = "Search: type to filter · Esc returns to normal mode"
-    enter_search = f"/:enable-search+change-header({search_footer})+unbind(j,k,l,f,w,x,a,h,q,n,/)+rebind(esc)"
+    enter_search = f"/:enable-search+change-header({search_footer})+unbind({keys})+rebind(esc)"
     leave_search = (f"esc:disable-search+clear-query+change-header({normal_footer})"
-                    "+rebind(j,k,l,f,w,x,a,h,q,n,/)+unbind(esc)")
+                    f"+rebind({keys})+unbind(esc)")
     start_action = "start:unbind(esc)" if row_position is None else f"start:pos({row_position})+unbind(esc)"
     return [
         "fzf", "--ansi", "--disabled", "--delimiter=\t", "--with-nth=2..",
-        "--prompt=Workstreams> ", f"--header={normal_footer}", "--expect=enter,l,f,w,x,a,n,h,q",
+        "--prompt=Workstreams> ", f"--header={normal_footer}", f"--expect={expected}",
         "--bind=j:down,k:up", f"--bind={enter_search}",
         f"--bind={leave_search}", f"--bind={start_action}",
     ]

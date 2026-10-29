@@ -298,8 +298,10 @@ def _active_workspace_workstream(candidates: list[Workstream], workspace_id: str
     if len(matches) != 1:
         identities = [(run.workspace_name, run.name, run.latest_agent, pane_id)
                       for run, pane_id in matches]
+        hint = ("; no launch record to resume. Focus the idle agent pane and choose "
+                "Switch workstream from prefix+m") if not matches else ""
         raise PluginError(
-            f"workspace managed runs {identities!r}: expected exactly one certified agent run",
+            f"workspace managed runs {identities!r}: expected exactly one certified agent run{hint}",
         )
     return matches[0][0]
 

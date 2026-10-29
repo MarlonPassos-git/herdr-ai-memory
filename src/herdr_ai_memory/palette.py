@@ -18,6 +18,7 @@ from .pane_actions import action_context, open_source_popup
 from .preflight import require_runtime_context
 from .restart_fresh import confirm_restart_fresh
 from .switch_agent import confirm_switch_agent
+from .switch_workstream import confirm_switch_workstream
 
 ENTRYPOINT = "command-palette"
 FzfExecutor = Callable[..., subprocess.CompletedProcess[str]]
@@ -59,6 +60,7 @@ def enabled_commands(config: PluginConfig) -> tuple[tuple[str, str], ...]:
         commands.append(("restart-fresh-confirm", "Restart AI Agent Fresh"))
     if config.switch_agent_action_enabled:
         commands.append(("switch-agent-confirm", "Switch agent"))
+    commands.append(("switch-workstream", "Switch workstream"))
     return tuple(commands)
 
 
@@ -88,9 +90,6 @@ def _run_palette(environment: dict[str, str], chooser, reader, reporter, waiter)
     require_runtime_context(environment)
     config_path = Path(environment["HERDR_PLUGIN_CONFIG_DIR"]) / "config.toml"
     commands = enabled_commands(load_config(config_path))
-    if not commands:
-        reporter("No pane command enabled.")
-        return 0
     target = chooser(commands)
     if target is None:
         return 0
@@ -103,6 +102,8 @@ def _dispatch_command(environment: dict[str, str], command_id: str,
         return confirm_restart_fresh(environment, reader, reporter, waiter)
     if command_id == "switch-agent-confirm":
         return confirm_switch_agent(environment, reader=reader, reporter=reporter, waiter=waiter)
+    if command_id == "switch-workstream":
+        return confirm_switch_workstream(environment, reader=reader, reporter=reporter, waiter=waiter)
     raise PluginError(f"command {command_id!r}: expected known palette entrypoint")
 
 
