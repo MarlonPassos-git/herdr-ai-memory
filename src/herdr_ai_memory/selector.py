@@ -153,7 +153,7 @@ class WorkstreamSelector:
 
     def _read_new_name(self, duplicate_check: Callable[[str], bool]) -> str:
         while True:
-            candidate = self.input_reader("New workstream (Esc/Ctrl+C cancels): ").strip()
+            candidate = self.input_reader("New workstream: ").strip()
             error = validate_new_name(candidate, duplicate_check)
             if error is None:
                 return candidate
@@ -161,7 +161,7 @@ class WorkstreamSelector:
 
     def _read_worktree_branch(self, suggested: str) -> str:
         while True:
-            branch = self.input_reader(f"Worktree branch [{suggested}] (Esc/Ctrl+C cancels): ").strip() or suggested
+            branch = self.input_reader(f"Worktree branch [{suggested}]: ").strip() or suggested
             error = self.branch_validator(branch)
             if error is None:
                 return branch
