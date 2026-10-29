@@ -151,6 +151,11 @@ ai-memory install-hooks --agent codex --apply --project-strategy repo-root
 `prefix+f` keeps the `Restart AI Agent Fresh` Action: it finalizes the certified
 run and restarts the same harness with `--fresh`.
 
+Plugin launches return to the shell after the agent exits, without AI Memory's
+post-run harness menu. This also applies to agent switching and termination.
+If a session launched before this fix is already waiting at `Select [q]:`,
+choose `q` in the agent pane and then invoke Fresh again.
+
 ### Switch agent
 
 `prefix+a` opens a list with the same harnesses as the picker
@@ -231,7 +236,8 @@ checkout; when the name is no longer selectable, the plugin recreates the
 workstream with `--new` in the same pane and warns in the popup, instead of
 terminating the agent and leaving the pane without a process.
 
-Resumption runs `ai-memory run --workspace <workspace> --project <project>
+Resumption runs `ai-memory run --executable <harness-executable>
+--workspace <workspace> --project <project>
 --workstream <name> [--fresh] <agent>`. Creation uses the same scope arguments
 with `--new <name>`. The chosen agent applies to new, resume, and Fresh,
 including a switch after confirmed termination of an active run. `--agent`

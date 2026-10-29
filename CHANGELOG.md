@@ -51,6 +51,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   reuse a finished run's identity and skip AI Memory workstream context.
 - Accept the Codex `--no-daemon` launch option during lifecycle certification
   so Fresh restart can terminate the verified run before relaunching it.
+- Select each harness's canonical `--executable` so AI Memory 2.6's post-run
+  menu cannot delay Fresh restart, agent switching, or graceful termination.
+  Legacy launches remain certifiable; arbitrary executable overrides are refused.
 
 ### Known issues
 
