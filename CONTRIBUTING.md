@@ -106,9 +106,15 @@ python3 scripts/run_e2e.py doctor    # validate the sandbox
 ### Fail-closed lifecycle
 
 The plugin records every launch it makes, binding the workstream, checkout,
-Herdr server socket, workspace, pane, and agent. A missing record from an older
-version is only rebuilt when the process and pane of the current workspace pass
-the complete validation. This enables fail-closed termination:
+Herdr server socket, workspace, pane, and agent. A live run's missing record is
+only rebuilt when the process and pane of the current workspace pass the
+complete validation. Finalization for a relaunch retains this certified record,
+allowing retries when command submission fails.
+After termination, a bounded idle-shell poll allows prompt hooks to finish.
+Each poll rechecks the workspace pane and checkout; a changed shell PID aborts
+the handoff without submitting another command or signaling that shell.
+
+This enables fail-closed termination:
 
 1. confirm the launch record and the full identity of the active run;
 2. validate the lease hostname/PID, `/proc`, CWD, argv, process group, the pane

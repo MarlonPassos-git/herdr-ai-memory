@@ -169,6 +169,13 @@ harness's native session or injects the workstream's portable history;
 `q`/`Esc` cancels. The palette has no flag of its own: it lists only enabled
 commands and shows a message when none is active.
 
+Fresh restart and agent switching retain their certified pane assignment after
+finalization, so a failed relaunch can be retried. Restarting a finished
+workstream does not require stopping other workstreams in the same checkout.
+After confirmed termination, pane actions wait briefly for the shell to finish
+its prompt hooks before submitting the next command. The wait is bounded and
+refuses a changed checkout, a replaced shell, or a pane that stays occupied.
+
 ## Confirmations
 
 The `[y/N]` prompt answers with a single key, without Enter: `y`/`Y` confirms,

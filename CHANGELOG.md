@@ -29,6 +29,14 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Reopen an inactive workstream selected from an idle terminal even when an
   unassigned legacy launch record exists. Create a new session-scoped launch
   without reusing the old pane, and keep picker errors visible until dismissed.
+- Wait for the pane's shell to finish preparing its prompt after agent exit,
+  so switching to a new workstream or restarting Fresh does not stop after
+  finalization. Apply the same bounded wait when relaunching an already finished
+  run or rechecking after finalization, revalidating pane, checkout, and shell identity.
+- Preserve certified pane assignments when Fresh restart or agent switching
+  finalizes a run but its relaunch fails. Finished workstreams can restart while
+  other workstreams remain active. Already unassigned idle agent panes can be
+  reused through an explicit `Switch workstream` selection beside Neovim.
 - Keep workstreams visible when reopening the picker from another terminal
   after AI Memory stores the project under its repository-derived name.
   Resolve its recorded canonical and legacy names within the same workspace.
