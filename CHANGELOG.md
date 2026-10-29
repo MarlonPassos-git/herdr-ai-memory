@@ -40,6 +40,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Keep workstreams visible when reopening the picker from another terminal
   after AI Memory stores the project under its repository-derived name.
   Resolve its recorded canonical and legacy names within the same workspace.
+- Recover the database-backed project scope when a live managed run has lost
+  its launch record, allowing Fresh restart without weakening process validation.
 
 ### Known issues
 

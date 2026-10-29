@@ -114,6 +114,11 @@ After termination, a bounded idle-shell poll allows prompt hooks to finish.
 Each poll rechecks the workspace pane and checkout; a changed shell PID aborts
 the handoff without submitting another command or signaling that shell.
 
+Recovery preserves a live run's project scope from the read-only database.
+When the launch uses a project alias that differs from the stored name, the
+official `ai-memory workstreams --json` listing must confirm the exact active
+workstream ID before the record is saved or the process is interrupted.
+
 This enables fail-closed termination:
 
 1. confirm the launch record and the full identity of the active run;
