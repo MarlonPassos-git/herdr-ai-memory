@@ -204,8 +204,14 @@ events and restores use a session-scoped registry view.
   fails explicitly.
 - Project lookup accepts the current name and AI Memory's optional
   `canonical_name` and `legacy_name` keys within the selected workspace.
-  Ambiguous keys fail closed; checkout filtering still applies to every row.
-  Older schemas without these keys keep exact-name lookup.
+  Ambiguous keys require an explicit selection from the official writable
+  project candidates (AI Memory 3.3+). The selected UUID is persisted per
+  checkout/server/repository identity and carried through scope, provenance,
+  listing, launch, restore and process certification. The official CLI checks
+  current permissions and checkout fingerprints before reusing a binding.
+  Unattended restore defers unresolved selections; it never picks the first
+  candidate. Older name-only launches remain certifiable and older schemas
+  without alias keys keep exact-name lookup.
 - Queries use parameters and no mutable statement.
 - A new name must match `^[a-z0-9][a-z0-9._-]{0,63}$` and be unique in the
   checkout.
@@ -254,6 +260,29 @@ one real persistent Codex backend. With Codex 0.162.0 it passes on AI Memory
 2.6.1 and 2.6.2, while 2.2.2 fails to deliver the second workstream's context.
 See [the scenario and version matrix](docs/e2e.md#codex-shared-daemon-context)
 for the command, assertions, and limits of this validation.
+
+### AI Memory 3.3 project selection
+
+ID-selected commands use `--project-id=UUID` instead of `--project NAME`.
+The equals form works around the missing value-option entry in 3.3.0's
+`delimit_run_native_args` parser ([upstream feature #1834](https://github.com/akitaonrails/ai-memory/pull/1834)).
+Never treat a cached binding as authority: discovery and launch must still be
+accepted by the server, and certification checks the stored database project
+ID and `scope_by_id` alongside the exact wrapper arguments.
+
+For an ID-pinned orphan, `finalize-session` in 3.3.0 still resolves by name and
+has no ID selector. The plugin instead sends the official synchronous
+`POST /hook/batch` SessionEnd with `managed_run`, after verifying the remote
+run/native-session identity and authorized checkout-local workstream listing.
+The server's pinned hook checks the active lease, operator, project write access,
+agent, checkout and exact linked native session. The batch must acknowledge a
+committed end before any orphan signal is sent; policy/permission/collision drops
+fail closed. Name-based orphans retain exact-ID CLI finalization.
+
+`project-id-recovery` validates populated legacy collisions, remembered choice,
+real Herdr launch and cold restore, exact process certification, and native
+session finalization without closing the other project's session. It uses the
+real 3.3+ CLI/server and disposable project metadata, with a fake harness.
 
 ## Publishing and releases
 

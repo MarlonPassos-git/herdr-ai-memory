@@ -44,6 +44,21 @@ makes the Action refuse to run; in the switch case, the item also disappears
 from the palette. Herdr plugin v1 keeps the Actions declared in the manifest
 visible even when the feature is disabled.
 
+## Remembered project selections
+
+The plugin stores explicit choices for ambiguous project names in `projects.json`
+beside its `config.toml`. Bindings are private to the server URL (including its
+mount), AI Memory workspace and requested project, canonical checkout, Git
+repository location, and remotes. Another checkout or changed repository identity
+requires its own choice. Credentials are not stored in this file.
+
+The UUID is carried in `launches.json` so existing launches keep their selected
+project through resume, Fresh, agent/workstream switching, close and restore.
+The official AI Memory CLI rechecks the selected scope before reuse; a revoked
+permission or unreachable server does not silently select another project.
+Project-ID recovery needs AI Memory 3.3+ on both client and server. Existing
+name-based launches remain supported on 2.6+.
+
 ## Herdr keybindings
 
 The `prefix+f`, `prefix+a`, and `prefix+m` bindings are managed by the local

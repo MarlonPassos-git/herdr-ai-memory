@@ -3,8 +3,8 @@
 `prefix` is the value configured in Herdr. For example, with
 `prefix = "ctrl+space"`, `prefix+f` means `Ctrl+Space` then `f`.
 
-The pickers use Vim-style keys: `j`/`k` navigate, `l` opens, `h`/`q` cancel, and
-`/` searches.
+The workstream and harness pickers use Vim-style keys: `j`/`k` navigate, `l`
+opens, `h`/`q` cancel, and `/` searches.
 
 ## Shortcuts
 
@@ -64,6 +64,18 @@ correcting the reported cause. Legacy launches can be attributed while their
 original run is live; unassigned records are never resumed from guessed pane IDs.
 
 ## Workstream picker
+
+If several AI Memory projects match the checkout's project name, an additional
+project selector appears first (AI Memory 3.3+). Choose the intended project with
+the arrow keys and Enter; Escape cancels. Only projects you may write are
+offered. The choice is remembered for this checkout and server. Later launches
+and cold restores reuse the selected project without asking again. The
+workstream controls and layout stay the same.
+
+An unattended startup defers an unresolved collision. Run `herdr-ai-memory`
+from a standalone terminal to choose the project and resume its recorded idle
+panes, or open the picker inside Herdr. Older launches and unambiguous names
+continue to work with AI Memory 2.6+.
 
 | Key | Action |
 |---|---|

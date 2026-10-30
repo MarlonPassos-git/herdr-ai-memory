@@ -4,12 +4,23 @@ Opt-in suite that exercises **real Herdr and AI Memory** in an isolated sandbox,
 without replacing the current tests. Implemented in `scripts/run_e2e.py` with its
 own Docker image.
 
-Status: 26 plugin scenarios implemented, covering every manifest entrypoint:
+Status: 27 plugin scenarios implemented, covering every manifest entrypoint:
 launcher, picker and its menus, hooks, pane actions, palette, workspace close,
 and installer. Six scenarios use a controlling terminal to verify standalone
 launch, reconnection, session ownership, and restoration. An additional native
 scenario validates real Codex context recovery. Nothing here runs in
 `python3 scripts/run_tests.py`.
+
+`project-id-recovery` additionally requires AI Memory 3.3+ and validates explicit
+selection of populated projects with overlapping names, separate same-name
+workstreams, a remembered UUID, real Herdr launch/termination/cold restore, and
+run-bound SessionEnd of the exact native session while another project's session
+stays open. Historical project metadata is created only in an offline disposable
+database; workstream/run/session mutations use the official CLI or HTTP API.
+
+```bash
+python3 scripts/run_e2e.py project-id-recovery --sandbox native
+```
 
 ## Goal
 

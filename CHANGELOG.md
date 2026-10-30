@@ -9,6 +9,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- Recover ambiguous AI Memory project names through an explicit project choice
+  on AI Memory 3.3+. Remember the UUID per checkout and server, and preserve it
+  through launch, resume, Fresh, switching, close and cold restore.
 - `Switch workstream` in the command palette reuses the managed agent pane for
   another existing or new workstream, preserving the editor and layout. Active
   source runs require confirmed finalization; occupied destinations are refused.
@@ -29,6 +32,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- Defer cold restore when a project name still needs a choice, and reconcile
+  its recorded idle panes after selection. Finalize ID-pinned orphan sessions
+  through the official run-bound SessionEnd hook without resolving an ambiguous
+  project name or closing another project's session.
 - Reopen an inactive workstream selected from an idle terminal even when an
   unassigned legacy launch record exists. Create a new session-scoped launch
   without reusing the old pane, and keep picker errors visible until dismissed.
