@@ -243,7 +243,8 @@ class LayoutBuilder:
 
 
 def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
-                        workspace: str | None = None, project: str | None = None) -> str:
+                        workspace: str | None = None, project: str | None = None,
+                        project_id: str | None = None) -> str:
     """Build shell-safe AI Memory launch with HERDR_AGENT identity.
 
     Usage example: ``build_agent_command("resume", "feature", "codex")``.
@@ -256,7 +257,10 @@ def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
             "--executable", HARNESS_EXECUTABLES[agent]]
     if workspace is not None:
         argv.extend(["--workspace", workspace])
-    if project is not None:
+    if project_id is not None:
+        # AI Memory 3.3.0's native-argument delimiter needs the equals form.
+        argv.append(f"--project-id={project_id}")
+    elif project is not None:
         argv.extend(["--project", project])
     argv.extend([flag, name])
     if fresh and action == "resume":

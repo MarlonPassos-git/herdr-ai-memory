@@ -19,6 +19,7 @@ from .lifecycle import RunTerminator
 from .locking import file_lock
 from .models import PluginConfig, ProjectScope, Selection
 from .processes import ProcfsInspector
+from .projects import ProjectSelectionCancelled, resolve_project_scope
 from .pane_actions import SHELL_READY_ATTEMPTS, require_idle_launch, require_idle_pane
 from .preflight import require_database, require_executables, require_runtime_context
 from .registry import LaunchRecord, LaunchRegistry
@@ -46,6 +47,8 @@ def launch_popup(arguments: list[str] | None = None, environment: dict[str, str]
         config_dir = plugin_config_dir(herdr)
         ensure_config(config_dir / "config.toml")
         return _open_popup(herdr, pane_id, tab_id, workspace_id, cwd, agent, session, env)
+    except ProjectSelectionCancelled:
+        return 0
     except (PluginError, OSError) as error:
         print(f"herdr-ai-memory: {error}", file=sys.stderr)
         return 1
@@ -59,6 +62,8 @@ def run_picker(environment: dict[str, str] | None = None) -> int:
     env = dict(os.environ) if environment is None else dict(environment)
     try:
         return _execute_picker(env)
+    except ProjectSelectionCancelled:
+        return 0
     except (PluginError, OSError) as error:
         print(f"herdr-ai-memory: {error}", file=sys.stderr)
         wait_for_enter("Press Enter to close…")
@@ -82,6 +87,8 @@ def _execute_picker(environment: dict[str, str]) -> int:
     scope = resolve_scope(cwd)
     cwd = scope.checkout_root
     repository = WorkstreamRepository(config.database_path)
+    scope = resolve_project_scope(scope, repository, config_path.parent,
+                                   api=AiMemoryRunClient(environment, database_path=config.database_path))
     selector = WorkstreamSelector(
         agents=agents, initial_agent=initial_agent,
         branch_validator=lambda branch: validate_worktree_branch(cwd, branch),
@@ -134,11 +141,11 @@ def _execute_selection(selection, workstreams, scope, registry, pane_id: str, ta
                        workspace_id: str, cwd: Path, agent: str, herdr: str,
                        database_path: Path) -> bool:
     target_cwd = selection.checkout_root or cwd
-    record = registry.find(target_cwd, selection.workstream_name or "")
+    record = registry.find(target_cwd, selection.workstream_name or "", scope.project_id)
     target_workspace = record.workspace_id if record is not None else workspace_id
     if selection.action == "restart_fresh":
         return _restart_fresh(selection, workstreams, registry, pane_id, tab_id,
-                              target_workspace, target_cwd, agent, herdr, database_path)
+                              target_workspace, target_cwd, agent, herdr, database_path, scope)
     if selection.action == "terminate":
         _attempt_termination(selection.workstream_name or "", workstreams, target_cwd,
                              target_workspace, herdr, registry, database_path)
@@ -153,6 +160,9 @@ def _execute_selection(selection, workstreams, scope, registry, pane_id: str, ta
         # the legacy record without claiming or reusing its unknown server.
         record = None
     if record is not None:
+        if scope.project_id is not None:
+            record = replace(record, ai_memory_workspace=scope.workspace,
+                             ai_memory_project=scope.project, ai_memory_project_id=scope.project_id)
         from .pane_actions import resume_in_pane
         resume_in_pane(record, selection.agent or agent, selection.fresh, registry, herdr)
         HerdrClient(herdr, session=registry.session).focus_workspace(record.workspace_id)
@@ -187,7 +197,8 @@ def _require_inactive_legacy_selection(selection: Selection, workstreams, target
 
 def _restart_fresh(selection: Selection, workstreams, registry: LaunchRegistry,
                    pane_id: str, tab_id: str, workspace_id: str, cwd: Path,
-                   agent: str, herdr: str, database_path: Path) -> bool:
+                   agent: str, herdr: str, database_path: Path,
+                   scope: ProjectScope | None = None) -> bool:
     name = selection.workstream_name or ""
     terminated, record = _termination_result(name, workstreams, cwd, workspace_id,
                                              herdr, registry, database_path, retain_launch=True)
@@ -196,8 +207,11 @@ def _restart_fresh(selection: Selection, workstreams, registry: LaunchRegistry,
     target_agent = selection.agent or agent
     fresh_selection = Selection("resume", name, True, target_agent)
     if record is not None:
+        if scope is not None and scope.project_id is not None:
+            record = replace(record, ai_memory_workspace=scope.workspace,
+                             ai_memory_project=scope.project, ai_memory_project_id=scope.project_id)
         return _restart_agent_pane(fresh_selection, record, registry, target_agent, herdr)
-    scope = resolve_scope(cwd)
+    scope = scope or resolve_scope(cwd)
     _launch_selection(fresh_selection, registry, pane_id, tab_id,
                       workspace_id, cwd, scope, target_agent, herdr)
     return True
@@ -255,19 +269,21 @@ def _launch_at_target(selection: Selection, registry: LaunchRegistry, pane_id: s
                       client: HerdrClient) -> None:
     agent = selection.agent or agent
     command = build_agent_command(selection.action, selection.workstream_name or "",
-                                  agent, selection.fresh, scope.workspace, scope.project)
+                                  agent, selection.fresh, scope.workspace, scope.project, scope.project_id)
 
     def record_launch(agent_pane: str) -> None:
         registry.save(LaunchRecord(selection.workstream_name or "", agent,
                                    workspace_id, agent_pane, str(cwd),
-                                   scope.workspace, scope.project, pane_id, registry.session_id))
+                                   scope.workspace, scope.project, pane_id, registry.session_id,
+                                   scope.project_id))
     LayoutBuilder(client).apply(pane_id, tab_id, cwd, command, record_launch)
 
 
 def _restart_agent_pane(selection: Selection, record: LaunchRecord,
                         registry: LaunchRegistry, agent: str, herdr: str) -> bool:
     command = build_agent_command("resume", selection.workstream_name or "", agent, True,
-                                  record.ai_memory_workspace, record.ai_memory_project)
+                                  record.ai_memory_workspace, record.ai_memory_project,
+                                  record.ai_memory_project_id)
     replacement = replace(record, agent=agent)
     try:
         client = HerdrClient(herdr, session=registry.session)

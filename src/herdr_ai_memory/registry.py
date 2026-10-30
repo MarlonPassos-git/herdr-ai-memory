@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import uuid
 
 from .errors import PluginError
 from .locking import file_lock
@@ -27,6 +28,7 @@ class LaunchRecord:
     ai_memory_project: str | None = None
     editor_pane_id: str | None = None
     herdr_session: str | None = None
+    ai_memory_project_id: str | None = None
 
 
 class LaunchRegistry:
@@ -52,17 +54,26 @@ class LaunchRegistry:
         if self.session and record.herdr_session != self.session_id:
             raise PluginError(f"launch session {record.herdr_session!r}: expected {self.session_id!r}")
         with file_lock(self.path.with_suffix(".lock")):
-            records = [item for item in self._read() if _record_key(item) != _record_key(record)]
+            records = [item for item in self._read() if _record_key(item) != _record_key(record)
+                       and not (record.ai_memory_project_id and item.ai_memory_project_id is None
+                                and item.herdr_session == record.herdr_session
+                                and item.checkout_root == record.checkout_root
+                                and item.workstream_name == record.workstream_name
+                                and (item.workspace_id, item.pane_id) == (record.workspace_id, record.pane_id))]
             records.append(record)
             self._write(records)
 
-    def find(self, checkout_root: Path, workstream_name: str) -> LaunchRecord | None:
+    def find(self, checkout_root: Path, workstream_name: str,
+             project_id: str | None = None) -> LaunchRecord | None:
         """Return exact checkout/workstream provenance when recorded.
 
         Usage example: ``registry.find(Path.cwd(), "feature")``.
         """
         records = [item for item in self._read()
                    if (item.checkout_root, item.workstream_name) == (str(checkout_root), workstream_name)]
+        if project_id is not None:
+            scoped = [item for item in records if item.ai_memory_project_id == project_id]
+            records = scoped or [item for item in records if item.ai_memory_project_id is None]
         if self.session:
             local = [item for item in records if item.herdr_session == self.session_id]
             legacy = [item for item in records if item.herdr_session is None]
@@ -73,22 +84,21 @@ class LaunchRegistry:
             raise PluginError(f"workstream {workstream_name!r}: expected one launch in an explicit Herdr session")
         return records[0] if records else None
 
-    def remove(self, checkout_root: Path, workstream_name: str) -> None:
+    def remove(self, checkout_root: Path, workstream_name: str,
+               project_id: str | None = None) -> None:
         """Forget provenance after official run cancellation succeeds.
 
         Usage example: ``registry.remove(Path.cwd(), "feature")``.
         """
-        expected = (self.session_id, str(checkout_root), workstream_name)
         with file_lock(self.path.with_suffix(".lock")):
             current = self._read()
-            if self.session is None:
-                matches = [item for item in current if (item.checkout_root, item.workstream_name)
-                           == (str(checkout_root), workstream_name)]
-                if len(matches) > 1:
-                    raise PluginError("launch removal: expected an explicit Herdr session")
-                if matches:
-                    expected = _record_key(matches[0])
-            records = [item for item in current if _record_key(item) != expected]
+            matches = [item for item in current if (item.checkout_root, item.workstream_name)
+                       == (str(checkout_root), workstream_name)
+                       and (self.session is None or item.herdr_session == self.session_id)
+                       and (project_id is None or item.ai_memory_project_id == project_id)]
+            if len(matches) > 1:
+                raise PluginError("launch removal: expected an explicit Herdr session and project")
+            records = [item for item in current if item not in matches]
             if self.path.exists():
                 self._write(records)
 
@@ -145,12 +155,17 @@ class LaunchRegistry:
                 for field in ("workstream_name", "agent", "workspace_id", "pane_id", "checkout_root"):
                     if not isinstance(getattr(record, field), str) or not getattr(record, field):
                         raise ValueError(f"{field} {getattr(record, field)!r}: expected non-empty string")
-                for field in ("ai_memory_workspace", "ai_memory_project", "editor_pane_id", "herdr_session"):
+                for field in ("ai_memory_workspace", "ai_memory_project", "editor_pane_id", "herdr_session", "ai_memory_project_id"):
                     value = getattr(record, field)
                     if value is not None and (not isinstance(value, str) or not value):
                         raise ValueError(f"{field} {value!r}: expected non-empty string or null")
                 if record.herdr_session and not Path(record.herdr_session).is_absolute():
                     raise ValueError(f"herdr_session {record.herdr_session!r}: expected absolute API socket path")
+                if record.ai_memory_project_id is not None:
+                    if str(uuid.UUID(record.ai_memory_project_id)) != record.ai_memory_project_id:
+                        raise ValueError("ai_memory_project_id: expected canonical UUID")
+                    if not record.ai_memory_workspace or not record.ai_memory_project:
+                        raise ValueError("ai_memory_project_id: expected workspace and project labels")
             if len({_record_key(item) for item in records}) != len(records):
                 raise ValueError("expected unique session/checkout/workstream records")
             return records
@@ -158,5 +173,5 @@ class LaunchRegistry:
             raise PluginError(f"launch registry {self.path}: expected valid record list: {error}") from error
 
 
-def _record_key(record: LaunchRecord) -> tuple[str | None, str, str]:
-    return record.herdr_session, record.checkout_root, record.workstream_name
+def _record_key(record: LaunchRecord) -> tuple[str | None, str, str, str | None]:
+    return record.herdr_session, record.checkout_root, record.workstream_name, record.ai_memory_project_id

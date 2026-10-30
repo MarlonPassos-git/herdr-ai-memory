@@ -12,8 +12,8 @@ from .database import WorkstreamRepository
 from .errors import PluginError
 from .processes import ProcfsInspector, parse_local_lease_pid
 from .registry import LaunchRecord, LaunchRegistry
+from .projects import record_scope
 from .scope import resolve_scope
-from .models import ProjectScope
 from .locking import file_lock
 from .sessions import checkout_lock_path, session_context
 
@@ -61,7 +61,8 @@ def _release_workspace_records(workspace_id: str, database_path: Path, registry:
     for record in registry.for_workspace(workspace_id):
         try:
             with file_lock(checkout_lock_path(registry.path.parent, Path(record.checkout_root))):
-                current = registry.find(Path(record.checkout_root), record.workstream_name)
+                current = registry.find(Path(record.checkout_root), record.workstream_name,
+                                         record.ai_memory_project_id)
                 if current is not None and current.workspace_id == workspace_id:
                     _release_record(current, database_path, registry, environment)
         except PluginError as error:
@@ -75,16 +76,16 @@ def _release_record(record: LaunchRecord, database_path: Path, registry: LaunchR
     checkout = Path(record.checkout_root).resolve(strict=True)
     if registry.session and record.herdr_session != registry.session_id:
         raise PluginError("legacy launch: cannot certify session after workspace teardown")
-    scope = (ProjectScope(record.ai_memory_workspace, record.ai_memory_project, checkout)
+    scope = (record_scope(record, checkout)
              if record.ai_memory_workspace and record.ai_memory_project else resolve_scope(checkout))
     rows = WorkstreamRepository(database_path).list_for(scope)
     workstream = next((item for item in rows if item.name == record.workstream_name), None)
     if workstream is None or workstream.active_run is None:
-        registry.remove(checkout, record.workstream_name)
+        registry.remove(checkout, record.workstream_name, record.ai_memory_project_id)
         return
     _wait_for_herdr_teardown(workstream.active_run.lease_owner, ProcfsInspector())
     AiMemoryRunClient(environment, database_path=database_path).cancel(workstream.active_run)
-    registry.remove(checkout, record.workstream_name)
+    registry.remove(checkout, record.workstream_name, record.ai_memory_project_id)
 
 
 def _wait_for_herdr_teardown(lease_owner: str, procfs: ProcfsInspector) -> None:

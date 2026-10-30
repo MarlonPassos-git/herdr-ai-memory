@@ -18,6 +18,7 @@ from .pane_actions import (
 )
 from .preflight import require_database, require_executables
 from .registry import LaunchRecord, LaunchRegistry
+from .projects import ProjectSelectionCancelled, record_scope, resolve_project_scope
 from .scope import resolve_scope
 from .selector import WorkstreamSelector, validate_new_name
 from .sessions import checkout_lock_path, session_context
@@ -37,6 +38,8 @@ def confirm_switch_workstream(environment: dict[str, str] | None = None,
     env = dict(os.environ) if environment is None else dict(environment)
     try:
         _switch_workstream(env, selector, reader, reporter)
+        return 0
+    except ProjectSelectionCancelled:
         return 0
     except (PluginError, OSError) as error:
         reporter(f"Switch workstream failed: {error}")
@@ -67,6 +70,7 @@ def _switch_workstream(environment, selector, reader, reporter) -> None:
                 "focus the idle agent pane and choose Switch workstream from prefix+m",
             )
         scope = _source_scope(record, candidates, checkout)
+        scope = resolve_project_scope(scope, repository, config_path.parent)
         current = record.workstream_name if record is not None else candidates[0].name
         initial = record.agent if record is not None else candidates[0].latest_agent
         choice = _choose_destination(config, scope, repository, selector, current, initial)
@@ -129,7 +133,7 @@ def _start_unassigned_pane(registry, repository, client, workspace_id, pane_id,
         isinstance(process, dict) and process.get("name") == "nvim" for process in processes
     ):
         raise PluginError(f"pane {editor_pane!r}: expected running Neovim to the left of the agent pane")
-    scope = resolve_scope(checkout)
+    scope = resolve_project_scope(resolve_scope(checkout), repository, registry.path.parent)
     choice = _choose_destination(config, scope, repository, selector)
     if choice is None:
         return
@@ -139,21 +143,22 @@ def _start_unassigned_pane(registry, repository, client, workspace_id, pane_id,
     record = LaunchRecord(selection.workstream_name, agent, workspace_id, pane_id,
                            str(checkout), scope.workspace, scope.project,
                            editor_pane_id=editor_pane,
-                           herdr_session=registry.session_id)
+                           herdr_session=registry.session_id, ai_memory_project_id=scope.project_id)
     _launch_target(record, selection, agent, scope, registry, client.executable, reporter)
 
 
 def _source_scope(record, candidates, checkout: Path) -> ProjectScope:
     if record is not None and record.ai_memory_workspace and record.ai_memory_project:
-        return ProjectScope(record.ai_memory_workspace, record.ai_memory_project, checkout)
+        return record_scope(record, checkout)
     if len(candidates) == 1 and candidates[0].project_name:
         source = candidates[0]
-        return ProjectScope(source.workspace_name, source.project_name, checkout)
+        project_id = source.project_id if source.active_run and source.active_run.scope_by_id else None
+        return ProjectScope(source.workspace_name, source.project_name, checkout, project_id)
     resolved = resolve_scope(checkout)
     if record is None:
         return resolved
     return ProjectScope(record.ai_memory_workspace or resolved.workspace,
-                        record.ai_memory_project or resolved.project, checkout)
+                        record.ai_memory_project or resolved.project, checkout, record.ai_memory_project_id)
 
 
 def _require_target(selection: Selection, scope: ProjectScope, repository,
@@ -175,7 +180,7 @@ def _require_target(selection: Selection, scope: ProjectScope, repository,
         raise PluginError(f"workstream {name!r}: expected exactly one destination in this checkout")
     if any(row.active for row in rows):
         raise PluginError(f"workstream {name!r}: run is already active; choose an inactive destination")
-    target = registry.find(scope.checkout_root, name)
+    target = registry.find(scope.checkout_root, name, scope.project_id)
     if target is not None:
         raise PluginError(
             f"workstream {name!r}: already owns pane {target.pane_id!r} in workspace "
@@ -185,15 +190,17 @@ def _require_target(selection: Selection, scope: ProjectScope, repository,
 
 def _launch_target(record, selection, agent, scope, registry, herdr, reporter) -> None:
     target = replace(record, workstream_name=selection.workstream_name, agent=agent,
-                     ai_memory_workspace=scope.workspace, ai_memory_project=scope.project)
+                     ai_memory_workspace=scope.workspace, ai_memory_project=scope.project,
+                     ai_memory_project_id=scope.project_id)
     if selection.action == "resume":
         resume_in_pane(target, agent, selection.fresh, registry, herdr, reporter)
     else:
         client = HerdrClient(herdr, session=registry.session)
         require_idle_launch(target, registry, client)
         command = build_agent_command("new", target.workstream_name, agent,
-                                       workspace=scope.workspace, project=scope.project)
+                                       workspace=scope.workspace, project=scope.project,
+                                       project_id=scope.project_id)
         client.run(target.pane_id, command)
         registry.save(target)
     if record.workstream_name != target.workstream_name:
-        registry.remove(scope.checkout_root, record.workstream_name)
+        registry.remove(scope.checkout_root, record.workstream_name, record.ai_memory_project_id)

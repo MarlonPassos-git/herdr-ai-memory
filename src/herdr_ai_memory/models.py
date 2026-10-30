@@ -29,6 +29,7 @@ class ProjectScope:
     workspace: str
     project: str
     checkout_root: Path
+    project_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,8 @@ class ActiveRunIdentity:
     repo_fingerprint: str
     worktree_fingerprint: str
     native_session_id: str | None = None
+    project_id: str | None = None
+    scope_by_id: bool = False
 
 
 @dataclass(frozen=True)
@@ -63,6 +66,7 @@ class Workstream:
     workspace_name: str = "default"
     checkout_root: Path | None = None
     project_name: str | None = None
+    project_id: str | None = None
 
 
 @dataclass(frozen=True)

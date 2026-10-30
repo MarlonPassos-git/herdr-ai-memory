@@ -56,14 +56,14 @@ class RunTerminator:
             self.reporter("Process missing; releasing stale lease…")
         self.api.cancel(identity, endpoint, token)
         if not retain_launch:
-            self.registry.remove(checkout, workstream.name)
+            self.registry.remove(checkout, workstream.name, record.ai_memory_project_id if record else None)
         self.reporter("Run terminated.")
         return record
 
     def _resolve_record(self, workstream: Workstream, checkout: Path, workspace_id: str,
                         identity: ActiveRunIdentity,
                         wrapper: ProcessSnapshot | None) -> LaunchRecord | None:
-        record = self.registry.find(checkout, workstream.name)
+        record = self.registry.find(checkout, workstream.name, workstream.project_id)
         if record is None and wrapper is None:
             return None
         if record is None:
@@ -98,6 +98,8 @@ class RunTerminator:
         if record.ai_memory_workspace and record.ai_memory_workspace != workstream.workspace_name:
             raise PluginError(f"launch AI Memory workspace {record.ai_memory_workspace!r}: "
                               f"expected {workstream.workspace_name!r}")
+        if record.ai_memory_project_id is not None and record.ai_memory_project_id != workstream.project_id:
+            raise PluginError(f"launch project ID {record.ai_memory_project_id!r}: expected {workstream.project_id!r}")
 
     def _recover_record(self, workstream: Workstream, checkout: Path, workspace_id: str,
                         identity: ActiveRunIdentity, wrapper: ProcessSnapshot) -> LaunchRecord:
@@ -105,7 +107,16 @@ class RunTerminator:
         record = LaunchRecord(workstream.name, identity.agent, workspace_id,
                               pane["pane_id"], str(checkout), workstream.workspace_name,
                               herdr_session=self.registry.session_id)
-        if "--project" in wrapper.argv:
+        id_arguments = [value.partition("=")[2] for value in wrapper.argv if value.startswith("--project-id=")]
+        if "--project-id" in wrapper.argv:
+            index = wrapper.argv.index("--project-id") + 1
+            id_arguments.append(wrapper.argv[index] if index < len(wrapper.argv) else "")
+        if id_arguments:
+            if id_arguments != [workstream.project_id] or not workstream.project_name:
+                raise PluginError("project scope: expected the active workstream's exact database project ID")
+            record = replace(record, ai_memory_project=workstream.project_name,
+                             ai_memory_project_id=workstream.project_id)
+        elif "--project" in wrapper.argv:
             record = self._recover_project(record, workstream, wrapper, checkout)
         self._certify(identity, record, wrapper)
         self.registry.save(record)
@@ -242,8 +253,12 @@ def _verify_checkout_ownership(identity: ActiveRunIdentity, checkout: Path) -> N
 
 
 def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, record: LaunchRecord) -> None:
+    if record.ai_memory_project_id is not None and record.ai_memory_project_id != identity.project_id:
+        raise PluginError("process project ID: expected the run's exact project")
+    if record.ai_memory_project_id is not None and not identity.scope_by_id:
+        raise PluginError("process project scope: expected an ID-pinned managed run")
     command = wrapper.argv[1:] if wrapper.argv and Path(wrapper.argv[0]).name == "ai-memory" else ()
-    expected_commands = {
+    expected_commands = set() if record.ai_memory_project_id is not None else {
         ("run", "--new", record.workstream_name, identity.agent),
         ("run", "--workstream", record.workstream_name, identity.agent),
         ("run", "--workstream", record.workstream_name, "--fresh", identity.agent),
@@ -275,6 +290,15 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
 def _workspace_run_commands(record: LaunchRecord, agent: str) -> set[tuple[str, ...]]:
     workspace = record.ai_memory_workspace or ""
     scope = ("run", "--workspace", workspace)
+    if record.ai_memory_project_id is not None:
+        scopes = [(*scope, f"--project-id={record.ai_memory_project_id}"),
+                  (*scope, "--project-id", record.ai_memory_project_id)]
+        commands = set()
+        for prefix in scopes:
+            commands.update({(*prefix, "--new", record.workstream_name, agent),
+                             (*prefix, "--workstream", record.workstream_name, agent),
+                             (*prefix, "--workstream", record.workstream_name, "--fresh", agent)})
+        return commands
     if record.ai_memory_project is not None:
         scope = (*scope, "--project", record.ai_memory_project)
     created = (*scope, "--new", record.workstream_name)

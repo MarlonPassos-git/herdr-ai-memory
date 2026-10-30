@@ -1,6 +1,6 @@
 """Open or reconnect a checkout's Herdr UI in the calling terminal."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 import subprocess
@@ -17,12 +17,13 @@ from .lifecycle import RunTerminator
 from .locking import file_lock
 from .preflight import require_database, require_executables
 from .processes import ProcfsInspector, parse_local_lease_pid
+from .projects import record_scope, resolve_project_scope
 from .registry import LaunchRegistry
 from .scope import resolve_checkout_root
 from .sessions import (
     HerdrSession, automatic_session_name, checkout_lock_path, list_sessions, session_from_row,
 )
-from .startup import _is_idle_shell, _require_pane
+from .startup import StartupRestorer, _is_idle_shell, _require_pane
 
 STARTUP_TIMEOUT = 30
 
@@ -184,6 +185,21 @@ def _prepare_workspace(client, checkout, registry, agent, environment, runner, s
             targets[record.workspace_id] = record.workspace_id
         workspace_id = _choose(list(targets), str, "Herdr workspace> ", runner)
         client.focus_workspace(workspace_id)
+        # A cold hook may defer a name collision. Resolve it in the calling
+        # terminal, then reconcile only this explicitly selected idle launch.
+        for record in records:
+            if record.workspace_id != workspace_id or not record.ai_memory_workspace or not record.ai_memory_project:
+                continue
+            if not _is_idle_shell(client.process_info(record.pane_id)):
+                continue
+            config = load_config(registry.path.parent / "config.toml")
+            repository = WorkstreamRepository(config.database_path)
+            api = AiMemoryRunClient(environment, database_path=config.database_path)
+            scope = resolve_project_scope(record_scope(record, checkout), repository,
+                                           registry.path.parent, api=api)
+            if scope.project_id is not None:
+                record = replace(record, ai_memory_project_id=scope.project_id)
+                StartupRestorer(client, repository, api, ProcfsInspector(), registry).restore_record(record)
         return
     panes = client.list_all_panes()
     candidates = [pane for pane in panes if isinstance(pane.get("cwd"), str)

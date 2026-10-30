@@ -5,12 +5,14 @@ import os
 from pathlib import Path
 import subprocess
 import tomllib
+import uuid
+from urllib.parse import urlencode
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .agents import agent_kind
 from .errors import PluginError
-from .models import ActiveRunIdentity
+from .models import ActiveRunIdentity, ProjectScope
 
 
 class AiMemoryRunClient:
@@ -28,6 +30,61 @@ class AiMemoryRunClient:
         self.opener = opener
         self.runner = runner
         self.executable = executable
+        self.data_dir = database_path.parent.parent if database_path is not None else None
+
+    @property
+    def endpoint(self) -> str:
+        """Return the configured server, including any reverse-proxy mount."""
+        return self.environment.get("AI_MEMORY_SERVER_URL", "http://127.0.0.1:49374").rstrip("/")
+
+    def project_candidates(self, scope: ProjectScope) -> tuple[list[ProjectScope], bool]:
+        """List only matching projects the authenticated operator may write."""
+        result = self._request("POST", self.endpoint + "/workstream/project-candidates",
+                               self.environment.get("AI_MEMORY_AUTH_TOKEN"),
+                               {"workspace": scope.workspace, "project": scope.project})
+        candidates = result.get("candidates")
+        if not isinstance(candidates, list) or not isinstance(result.get("truncated"), bool):
+            raise PluginError("project candidates: expected candidates array and truncated boolean from AI Memory 3.3+")
+        choices = []
+        for row in candidates:
+            if not isinstance(row, dict) or row.get("workspace") != scope.workspace:
+                raise PluginError("project candidates: expected projects in the requested workspace")
+            name = row.get("project")
+            if not isinstance(name, str) or not name or any(ord(c) < 32 for c in name):
+                raise PluginError(f"project name {name!r}: expected non-empty text without control characters")
+            try:
+                identifier = str(uuid.UUID(row.get("project_id", "")))
+            except (ValueError, TypeError, AttributeError) as error:
+                raise PluginError(f"project id {row.get('project_id')!r}: expected UUID") from error
+            choices.append(ProjectScope(scope.workspace, name, scope.checkout_root, identifier))
+        if len({row.project_id for row in choices}) != len(choices):
+            raise PluginError("project candidates: expected unique project IDs")
+        return choices, result["truncated"]
+
+    def list_workstreams(self, scope: ProjectScope) -> list[dict]:
+        """Authorize project-ID discovery with the official checkout fingerprinting CLI."""
+        arguments = [self.executable, "workstreams", "--workspace", scope.workspace]
+        if self.data_dir is not None:
+            arguments.extend(["--data-dir", str(self.data_dir)])
+        if scope.project_id:
+            arguments.append(f"--project-id={scope.project_id}")
+        else:
+            arguments.extend(["--project", scope.project])
+        arguments.extend(["--limit", "100", "--json"])
+        try:
+            result = self.runner(arguments, cwd=scope.checkout_root, env=self.environment,
+                                 check=False, capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise PluginError("project selection: expected readable official workstream listing") from error
+        if result.returncode:
+            raise PluginError(f"project selection: AI Memory refused the scope: {result.stderr.strip()}")
+        try:
+            rows = json.loads(result.stdout)
+        except json.JSONDecodeError as error:
+            raise PluginError("workstreams: expected JSON array from AI Memory") from error
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise PluginError("workstreams: expected JSON array of objects from AI Memory")
+        return rows
 
     def cancel(self, identity: ActiveRunIdentity, endpoint: str | None = None, token: str | None = None) -> None:
         """Verify run identity, then invoke its idempotent cancel endpoint.
@@ -46,6 +103,8 @@ class AiMemoryRunClient:
         """Finalize exact orphan session; example: ``client.finalize_session(run, "w", "p")``."""
         if identity.native_session_id is None:
             return False
+        if identity.scope_by_id:
+            return self._finalize_pinned_session(identity, workspace, project)
         if not workspace or not project:
             found = (workspace, project)
             raise PluginError(f"AI Memory session scope {found!r}: expected workspace and project")
@@ -63,15 +122,58 @@ class AiMemoryRunClient:
             )
         return True
 
-    def _request(self, method: str, url: str, token: str | None) -> dict:
+    def _finalize_pinned_session(self, identity: ActiveRunIdentity, workspace: str | None,
+                                  project: str | None) -> bool:
+        # The official hook validates the active ID-pinned run, operator, project
+        # write access, harness, checkout and exact linked native session. Using
+        # the synchronous batch route also distinguishes a committed end from a drop.
+        if not workspace or not project or not identity.project_id:
+            raise PluginError("pinned session: expected workspace, project and project ID")
+        bearer = self.environment.get("AI_MEMORY_AUTH_TOKEN")
+        status = self._request("GET", self.endpoint + f"/workstream/runs/{identity.run_id}", bearer)
+        active = _verify_remote_identity(status, identity)
+        exact_native = (status.get("native_session_id") == identity.native_session_id
+                        and status.get("native_session_linked") is True)
+        if not active or not exact_native:
+            raise PluginError("pinned session: expected active run with the exact linked native session")
+        scope = ProjectScope(workspace, project, identity.cwd, identity.project_id)
+        rows = self.list_workstreams(scope)
+        if not any(row.get("workstream_id") == identity.workstream_id for row in rows):
+            raise PluginError("pinned session: expected exact workstream in the authorized project and checkout")
+        query = urlencode({"event": "session-end", "agent": agent_kind(identity.agent),
+                           "cwd": str(identity.cwd), "managed_run": identity.run_id})
+        result = self._request("POST", self.endpoint + "/hook/batch", bearer, [{
+            "url": self.endpoint + "/hook?" + query,
+            "body": {"session_id": identity.native_session_id, "cwd": str(identity.cwd)},
+        }], timeout=30)
+        outcomes = result.get("results")
+        committed = (isinstance(outcomes, list) and len(outcomes) == 1 and outcomes[0] in (
+            {"index": 0, "outcome": "stored"}, {"index": 0, "outcome": "replayed"},
+            {"index": 0, "outcome": "resumed"}, {"index": 0, "outcome": "ignored_end"},
+        ))
+        if result.get("accepted") != 1 or not committed:
+            raise PluginError("pinned session: expected a committed exact-session end; wrapper kept running")
+        return True
+
+    def _request(self, method: str, url: str, token: str | None, body=None,
+                  *, timeout: int = 2) -> dict:
         headers = {"Authorization": f"Bearer {token}"} if token else {}
-        request = Request(url, method=method, headers=headers)
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        request = Request(url, method=method, headers=headers,
+                          data=json.dumps(body).encode() if body is not None else None)
         try:
-            with self.opener(request, timeout=2) as response:
+            with self.opener(request, timeout=timeout) as response:
                 payload = response.read()
         except (HTTPError, URLError, TimeoutError, OSError) as error:
             raise PluginError(f"AI Memory endpoint {url!r}: expected successful {method}: {error}") from error
-        return json.loads(payload) if payload else {}
+        try:
+            result = json.loads(payload) if payload else {}
+        except (ValueError, UnicodeError) as error:
+            raise PluginError(f"AI Memory endpoint {url!r}: expected JSON object") from error
+        if not isinstance(result, dict):
+            raise PluginError(f"AI Memory endpoint {url!r}: expected JSON object")
+        return result
 
 
 def _verify_remote_identity(status: dict, identity: ActiveRunIdentity) -> bool:

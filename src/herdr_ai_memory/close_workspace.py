@@ -11,9 +11,9 @@ from .config import load_config, plugin_config_dir
 from .database import WorkstreamRepository
 from .errors import PluginError
 from .lifecycle import RunTerminator
-from .models import ProjectScope
 from .processes import ProcfsInspector
 from .registry import LaunchRecord, LaunchRegistry
+from .projects import record_scope
 from .scope import resolve_scope
 from .locking import file_lock
 from .sessions import checkout_lock_path, session_context
@@ -47,7 +47,7 @@ def _close_workspace(environment: dict[str, str]) -> None:
         record = _current_launch(registry, workspace_id, checkout)
         if record is not None:
             if record.ai_memory_workspace and record.ai_memory_project:
-                recorded_scope = ProjectScope(record.ai_memory_workspace, record.ai_memory_project, checkout)
+                recorded_scope = record_scope(record, checkout)
                 workstreams = repository.list_for(recorded_scope)
             else:
                 workstreams = repository.list_for(scope)

@@ -134,7 +134,8 @@ def record_candidates(record: LaunchRecord | None,
     if record is None:
         return active_runs
     return [run for run in active_runs if run.name == record.workstream_name and (
-        record.ai_memory_workspace is None or run.workspace_name == record.ai_memory_workspace)]
+        record.ai_memory_workspace is None or run.workspace_name == record.ai_memory_workspace)
+        and (record.ai_memory_project_id is None or run.project_id == record.ai_memory_project_id)]
 
 
 def finalize_active_run(record: LaunchRecord | None, active_runs: list[Workstream],
@@ -171,7 +172,9 @@ def selectable_workstreams(record: LaunchRecord, runner=subprocess.run,
     arguments = [executable, "workstreams", "--limit", "100", "--json"]
     if record.ai_memory_workspace is not None:
         arguments.extend(["--workspace", record.ai_memory_workspace])
-    if record.ai_memory_project is not None:
+    if record.ai_memory_project_id is not None:
+        arguments.append(f"--project-id={record.ai_memory_project_id}")
+    elif record.ai_memory_project is not None:
         arguments.extend(["--project", record.ai_memory_project])
     try:
         result = runner(arguments, cwd=record.checkout_root, check=False,
@@ -211,9 +214,11 @@ def resume_command(record: LaunchRecord, agent: str, fresh: bool) -> tuple[str, 
     """
     if record.workstream_name in selectable_workstreams(record):
         return build_agent_command("resume", record.workstream_name, agent, fresh,
-                                   record.ai_memory_workspace, record.ai_memory_project), False
+                                   record.ai_memory_workspace, record.ai_memory_project,
+                                   record.ai_memory_project_id), False
     return build_agent_command("new", record.workstream_name, agent, fresh,
-                               record.ai_memory_workspace, record.ai_memory_project), True
+                               record.ai_memory_workspace, record.ai_memory_project,
+                               record.ai_memory_project_id), True
 
 
 def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
@@ -228,18 +233,23 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
     try:
         command, recreated = resume_command(record, agent, fresh)
     except PluginError as error:
+        if record.ai_memory_project_id is not None:
+            raise
         reporter(
             f"Could not confirm '{record.workstream_name}' in the checkout "
             f"({error}); relaunching with --workstream…",
         )
         command, recreated = build_agent_command("resume", record.workstream_name, agent,
                                                  fresh, record.ai_memory_workspace,
-                                                 record.ai_memory_project), False
+                                                 record.ai_memory_project,
+                                                 record.ai_memory_project_id), False
     if recreated:
         reporter(
             f"Workstream '{record.workstream_name}' left the scope of this checkout "
             "(repository identity changed); recreating with --new…",
         )
+    if record.ai_memory_project_id is not None:
+        require_idle_launch(record, registry, client)
     client.run(record.pane_id, command)
     replacement = replace(record, agent=agent)
     registry.save(replacement)
