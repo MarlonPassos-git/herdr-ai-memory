@@ -17,6 +17,9 @@ from herdr_ai_memory.selector import WorkstreamSelector
 from herdr_ai_memory.switch_workstream import confirm_switch_workstream
 
 
+PROJECT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001").bytes
+
+
 SCHEMA = """
 CREATE TABLE workspaces (id BLOB, name TEXT);
 CREATE TABLE projects (id BLOB, workspace_id BLOB, name TEXT);
@@ -53,7 +56,7 @@ class SwitchWorkstreamFlowTests(unittest.TestCase):
         self.addCleanup(self.connection.close)
         self.connection.executescript(SCHEMA)
         self.connection.execute("INSERT INTO workspaces VALUES (?, ?)", (b"w", "team"))
-        self.connection.execute("INSERT INTO projects VALUES (?, ?, ?)", (b"p", b"w", "project"))
+        self.connection.execute("INSERT INTO projects VALUES (?, ?, ?)", (PROJECT_ID, b"w", "project"))
         (self.root / ".ai-memory.toml").write_text('workspace = "team"\nproject = "project"\n')
         self.insert_workstream("source", active=True)
         self.insert_workstream("next")
@@ -107,7 +110,7 @@ class SwitchWorkstreamFlowTests(unittest.TestCase):
         identifier = uuid.uuid5(uuid.NAMESPACE_OID, name).bytes
         self.connection.execute(
             "INSERT INTO workstreams VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (identifier, b"w", b"p", "repo", "tree", name, str(checkout or self.root), 1, 1),
+            (identifier, b"w", PROJECT_ID, "repo", "tree", name, str(checkout or self.root), 1, 1),
         )
         if active:
             self.activate(name)

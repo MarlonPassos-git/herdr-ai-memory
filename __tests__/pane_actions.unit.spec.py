@@ -34,6 +34,13 @@ def record(name="feature", workspace="default", project="project"):
 
 
 class SelectableWorkstreamsTests(unittest.TestCase):
+    def test_uuid_listing_never_sends_the_ambiguous_project_name(self):
+        identifier = "00000000-0000-0000-0000-000000000003"
+        runner = RecordingRunner('[{"name":"feature"}]')
+        selectable_workstreams(replace(record(), ai_memory_project_id=identifier), runner=runner)
+        self.assertIn("--project-id=" + identifier, runner.calls[0][0])
+        self.assertNotIn("--project", runner.calls[0][0])
+
     def test_listing_uses_scope_and_recorded_checkout_cwd(self):
         runner = RecordingRunner(json.dumps([{"name": "feature"}, {"name": "other"}]))
         names = selectable_workstreams(record(), runner=runner)
@@ -88,6 +95,18 @@ class ResumeCommandTests(unittest.TestCase):
 
 
 class ResumeInPaneTests(unittest.TestCase):
+    def test_id_listing_refusal_never_falls_back_to_a_launch(self):
+        launch = replace(record(), checkout_root=str(Path.cwd()), herdr_session="/tmp/herdr-tests.sock",
+                         ai_memory_project_id="00000000-0000-0000-0000-000000000003")
+        registry = Mock(session=HerdrSession("test", "/tmp/herdr-tests.sock"),
+                        session_id="/tmp/herdr-tests.sock")
+        with patch("herdr_ai_memory.pane_actions.selectable_workstreams", side_effect=PluginError("revoked")), \
+             patch("herdr_ai_memory.pane_actions.HerdrClient", self.fake_client()):
+            with self.assertRaisesRegex(PluginError, "revoked"):
+                resume_in_pane(launch, "codex", False, registry, "herdr")
+        self.assertEqual(self.runs, [])
+        registry.save.assert_not_called()
+
     def setUp(self):
         self.runs = []
 

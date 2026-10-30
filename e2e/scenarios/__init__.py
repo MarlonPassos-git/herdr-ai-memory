@@ -10,4 +10,5 @@ from e2e.scenarios import (  # noqa: F401
     worktree,
     installer,
     terminal,
+    projects,
 )

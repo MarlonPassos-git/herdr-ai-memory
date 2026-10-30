@@ -52,6 +52,18 @@ class RecordingClient:
 
 
 class CommandTests(unittest.TestCase):
+    def test_project_uuid_replaces_name_for_every_harness_and_launch_mode(self):
+        identifier = "00000000-0000-0000-0000-000000000003"
+        for agent in HARNESS_EXECUTABLES:
+            for action, fresh in (("new", False), ("resume", False), ("resume", True)):
+                with self.subTest(agent=agent, action=action, fresh=fresh):
+                    argv = shlex.split(build_agent_command(action, "shared", agent, fresh,
+                                                            "default", "widget", identifier))
+                    self.assertIn("--project-id=" + identifier, argv)
+                    self.assertNotIn("--project", argv)
+                    self.assertEqual(argv[-1], agent)
+                    self.assertEqual("--fresh" in argv, fresh)
+
     def test_new_codex_launch_bypasses_shared_daemon(self):
         """Codex receives the workaround after the managed harness argument."""
         command = build_agent_command("new", "feature-1", "codex")

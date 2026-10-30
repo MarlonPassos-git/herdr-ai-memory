@@ -5,7 +5,7 @@ import shlex
 import socket
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.commands import build_agent_command
@@ -130,6 +130,59 @@ class FakeApi:
 
 
 class LifecycleTests(unittest.TestCase):
+    def test_id_launch_is_certified_and_recovered_by_exact_database_project(self):
+        project_id = "00000000-0000-0000-0000-000000000003"
+        row = replace(self.row, workspace_name="default", project_name="widget", project_id=project_id,
+                      active_run=replace(self.row.active_run, project_id=project_id, scope_by_id=True))
+        self.registry.remove(self.checkout, "feature")
+        procfs = FakeProcfs(self.checkout)
+        command = build_agent_command("resume", "feature", "codex", workspace="default",
+                                      project="widget", project_id=project_id)
+        procfs.wrapper = replace(procfs.wrapper, argv=tuple(shlex.split(command)[2:]))
+        api = FakeApi()
+        terminator = self.terminator(procfs, api)
+        record = terminator.terminate(row, self.checkout, "w1", retain_launch=True)
+        self.assertEqual(record.ai_memory_project_id, project_id)
+        self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
+
+    def test_foreign_project_id_refuses_signals_even_when_names_match(self):
+        project_id = "00000000-0000-0000-0000-000000000003"
+        record = replace(self.registry.find(self.checkout, "feature"), ai_memory_project_id=project_id)
+        self.registry.save(record)
+        row = replace(self.row, project_id=project_id,
+                      active_run=replace(self.row.active_run, project_id=project_id, scope_by_id=True))
+        procfs = FakeProcfs(self.checkout)
+        command = build_agent_command("resume", "feature", "codex", workspace="default",
+                                      project_id="00000000-0000-0000-0000-000000000004")
+        procfs.wrapper = replace(procfs.wrapper, argv=tuple(shlex.split(command)[2:]))
+        api = FakeApi()
+        terminator = self.terminator(procfs, api)
+        with self.assertRaises(PluginError):
+            terminator.terminate(row, self.checkout, "w1")
+        self.assertEqual(terminator.herdr.interrupts, [])
+        self.assertEqual(procfs.signals, [])
+        self.assertEqual(api.calls, [])
+
+    def test_failed_pinned_orphan_finalization_never_signals_or_cancels_the_run(self):
+        project_id = "00000000-0000-0000-0000-000000000003"
+        record = replace(self.registry.find(self.checkout, "feature"), ai_memory_project_id=project_id)
+        self.registry.save(record)
+        row = replace(self.row, project_id=project_id,
+                      active_run=replace(self.row.active_run, project_id=project_id, scope_by_id=True))
+        procfs = FakeProcfs(self.checkout)
+        procfs.agent_alive, procfs.foreground_group = False, 100
+        command = build_agent_command("resume", "feature", "codex", workspace="default", project_id=project_id)
+        procfs.wrapper = replace(procfs.wrapper, argv=tuple(shlex.split(command)[2:]))
+        api = FakeApi()
+        api.finalize_session = Mock(side_effect=PluginError("session end refused"))
+        terminator = self.terminator(procfs, api)
+        with self.assertRaisesRegex(PluginError, "session end refused"):
+            terminator.terminate(row, self.checkout, "w1")
+        self.assertEqual(procfs.signals, [])
+        self.assertEqual(terminator.herdr.interrupts, [])
+        self.assertEqual(api.calls, [])
+        self.assertEqual(self.registry.all(), [record])
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.checkout = Path(self.temporary.name).resolve()

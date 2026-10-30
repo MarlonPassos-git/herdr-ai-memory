@@ -22,6 +22,23 @@ def save_concurrently(path, barrier, index):
 
 
 class RegistryTests(unittest.TestCase):
+    def test_equal_workstream_names_in_different_projects_keep_separate_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            registry = LaunchRegistry(Path(directory) / "launches.json", FIRST)
+            first_id = "00000000-0000-0000-0000-000000000001"
+            second_id = "00000000-0000-0000-0000-000000000002"
+            first = LaunchRecord("shared", "codex", "w1", "w1:p3", "/repo", "default", "widget",
+                                 herdr_session=FIRST.socket_path, ai_memory_project_id=first_id)
+            second = replace(first, workspace_id="w2", pane_id="w2:p3", ai_memory_project_id=second_id)
+            registry.save(first)
+            registry.save(second)
+            self.assertEqual(registry.find(Path("/repo"), "shared", first_id), first)
+            self.assertEqual(registry.find(Path("/repo"), "shared", second_id), second)
+            with self.assertRaises(PluginError):
+                registry.find(Path("/repo"), "shared")
+            registry.remove(Path("/repo"), "shared", first_id)
+            self.assertEqual(registry.all(), [second])
+
     def test_colliding_local_ids_and_names_remain_scoped_during_save_find_and_remove(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "launches.json"

@@ -9,6 +9,9 @@ from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.models import ProjectScope
 
 
+PROJECT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001").bytes
+
+
 SCHEMA = """
 CREATE TABLE workspaces (id BLOB, name TEXT);
 CREATE TABLE projects (id BLOB, workspace_id BLOB, name TEXT);
@@ -30,7 +33,7 @@ class DatabaseTests(unittest.TestCase):
         self.connection = sqlite3.connect(self.database_path)
         self.connection.executescript(SCHEMA)
         self.connection.execute("INSERT INTO workspaces VALUES (?, ?)", (b"w", "default"))
-        self.connection.execute("INSERT INTO projects VALUES (?, ?, ?)", (b"p", b"w", "project"))
+        self.connection.execute("INSERT INTO projects VALUES (?, ?, ?)", (PROJECT_ID, b"w", "project"))
 
     def tearDown(self):
         """Close fixture database before removing temporary tree."""
@@ -40,7 +43,7 @@ class DatabaseTests(unittest.TestCase):
     def insert_workstream(self, identifier, name, cwd, selected, agent=None, run=None):
         self.connection.execute(
             "INSERT INTO workstreams VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (identifier, b"w", b"p", "repo", "worktree", name, str(cwd), selected, selected),
+            (identifier, b"w", PROJECT_ID, "repo", "worktree", name, str(cwd), selected, selected),
         )
         if agent:
             self.connection.execute("INSERT INTO workstream_native_sessions VALUES (?, ?, 1, ?)", (identifier, agent, selected))
@@ -160,10 +163,10 @@ class DatabaseTests(unittest.TestCase):
                                 ("renamed-project", "owner-project", "project"))
         self.connection.execute("INSERT INTO workspaces VALUES (?, ?)", (b"other-w", "other"))
         self.connection.execute("INSERT INTO projects (id, workspace_id, name, legacy_name) VALUES (?, ?, ?, ?)",
-                                (b"other-p", b"other-w", "owner-project", "project"))
+                                (uuid.uuid5(uuid.NAMESPACE_OID, "other-p").bytes, b"other-w", "owner-project", "project"))
         self.connection.execute("INSERT INTO projects (id, workspace_id, name) VALUES (?, ?, ?)",
-                                (b"unrelated-p", b"w", "unrelated"))
-        for project_id, workspace_id in ((b"other-p", b"other-w"), (b"unrelated-p", b"w")):
+                                (uuid.uuid5(uuid.NAMESPACE_OID, "unrelated-p").bytes, b"w", "unrelated"))
+        for project_id, workspace_id in ((uuid.uuid5(uuid.NAMESPACE_OID, "other-p").bytes, b"other-w"), (uuid.uuid5(uuid.NAMESPACE_OID, "unrelated-p").bytes, b"w")):
             self.connection.execute("INSERT INTO workstreams VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                                     (project_id, workspace_id, project_id, "repo", "tree",
                                      "hidden-scope", str(self.root), 40, 40))
@@ -181,7 +184,7 @@ class DatabaseTests(unittest.TestCase):
         self.insert_workstream(b"1", "feature", self.root, 10)
         self.connection.execute("ALTER TABLE projects ADD COLUMN legacy_name TEXT NOT NULL DEFAULT ''")
         self.connection.execute("INSERT INTO projects (id, workspace_id, name, legacy_name) VALUES (?, ?, ?, ?)",
-                                (b"other-p", b"w", "owner-project", "project"))
+                                (uuid.uuid5(uuid.NAMESPACE_OID, "other-p").bytes, b"w", "owner-project", "project"))
         self.connection.commit()
         scope = ProjectScope("default", "project", self.root.resolve())
 
@@ -189,7 +192,7 @@ class DatabaseTests(unittest.TestCase):
             WorkstreamRepository(self.database_path).list_for(scope)
 
     def test_active_checkout_lookup_crosses_ai_memory_workspaces(self):
-        workspace_id, project_id = b"other-w", b"other-p"
+        workspace_id, project_id = b"other-w", uuid.uuid5(uuid.NAMESPACE_OID, "other-p").bytes
         identifier = uuid.uuid4().bytes
         now = 2_000_000
         self.connection.execute("INSERT INTO workspaces VALUES (?, ?)", (workspace_id, "eengs-6426"))

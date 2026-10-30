@@ -1,4 +1,6 @@
 import io
+import json
+from dataclasses import replace
 import subprocess
 import unittest
 import tempfile
@@ -120,6 +122,63 @@ class ApiTests(unittest.TestCase):
         identity = ActiveRunIdentity("r1", "w1", "opencode", "host:1", Path("/repo"), "repo", "tree")
         AiMemoryRunClient({}, opener).cancel(identity, "http://memory")
         self.assertEqual(requests, ["GET", "POST"])
+
+    def test_id_pinned_orphan_uses_synchronous_official_hook_with_exact_run(self):
+        identity = replace(self.identity(), native_session_id="native-1",
+                           project_id="00000000-0000-0000-0000-000000000003", scope_by_id=True)
+        requests = []
+        status = {"run_id": "r1", "workstream_id": "w1", "agent": "codex", "state": "active",
+                  "native_session_id": "native-1", "native_session_linked": True}
+        payloads = iter([status, {"accepted": 1, "results": [{"index": 0, "outcome": "stored"}]}])
+        def opener(request, timeout):
+            requests.append(request)
+            return FakeResponse(json.dumps(next(payloads)).encode())
+        runner = Mock(return_value=subprocess.CompletedProcess([], 0, '[{"workstream_id":"w1"}]', ""))
+        client = AiMemoryRunClient({"AI_MEMORY_SERVER_URL": "http://memory/base"}, opener, runner=runner)
+        self.assertTrue(client.finalize_session(identity, "default", "widget"))
+        self.assertEqual([r.method for r in requests], ["GET", "POST"])
+        self.assertEqual(requests[1].full_url, "http://memory/base/hook/batch")
+        item = json.loads(requests[1].data)[0]
+        self.assertIn("managed_run=r1", item["url"])
+        self.assertNotIn("project=", item["url"])
+        self.assertEqual(item["body"], {"session_id": "native-1", "cwd": "/repo"})
+        self.assertIn("--project-id=" + identity.project_id, runner.call_args.args[0])
+        self.assertNotIn("--project", runner.call_args.args[0])
+
+    def test_id_pinned_orphan_refuses_changed_native_session_or_dropped_end(self):
+        identity = replace(self.identity(), native_session_id="native-1",
+                           project_id="00000000-0000-0000-0000-000000000003", scope_by_id=True)
+        status = {"run_id": "r1", "workstream_id": "w1", "agent": "codex", "state": "active",
+                  "native_session_id": "native-1", "native_session_linked": True}
+        for change, outcome in (({"native_session_id": "foreign"}, None),
+                                ({"native_session_linked": False}, None),
+                                ({"state": "expired"}, None),
+                                ({}, "dropped_unauthorized"), ({}, "dropped_collision")):
+            with self.subTest(change=change, outcome=outcome):
+                payloads = iter([{**status, **change},
+                                 {"accepted": 1, "results": [{"index": 0, "outcome": outcome}]}])
+                requests = []
+                def opener(request, timeout):
+                    requests.append(request)
+                    return FakeResponse(json.dumps(next(payloads)).encode())
+                runner = Mock(return_value=subprocess.CompletedProcess([], 0, '[{"workstream_id":"w1"}]', ""))
+                client = AiMemoryRunClient({}, opener, runner=runner)
+                with self.assertRaises(PluginError):
+                    client.finalize_session(identity, "default", "widget")
+                if change:
+                    self.assertEqual(len(requests), 1)
+                    runner.assert_not_called()
+
+    def test_project_candidates_reject_foreign_workspace_and_duplicate_ids(self):
+        from herdr_ai_memory.models import ProjectScope
+        scope = ProjectScope("default", "widget", Path("/repo"))
+        row = {"workspace": "default", "project": "widget",
+               "project_id": "00000000-0000-0000-0000-000000000003"}
+        for rows in ([{**row, "workspace": "foreign"}], [row, row]):
+            client = AiMemoryRunClient({}, lambda *args, **kw: FakeResponse(json.dumps(
+                {"candidates": rows, "truncated": False}).encode()))
+            with self.assertRaises(PluginError):
+                client.project_candidates(scope)
 
     def test_finalize_session_sends_ai_memory_agent_kind(self):
         commands = []
