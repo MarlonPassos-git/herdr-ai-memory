@@ -70,6 +70,30 @@ installer in `~/.config/herdr/config.toml`, in blocks marked
 | `prefix+c` | `herdr-ai-memory` |
 | `prefix+Backspace` | `herdr-ai-memory-close-workspace` |
 
+## Workstream names on pane borders
+
+The plugin publishes `ai_memory_workstream` pane metadata after a successful
+launch, resume, Fresh restart, agent switch, workstream switch or cold restore.
+Switching workstreams replaces the value in the same agent pane. Explicitly
+terminating a certified run clears the token; a metadata failure warns without
+undoing a successful launch or termination. Other plugins' tokens, manual pane
+names and agent identity are preserved.
+
+To display the name beside the agent, configure Herdr's `config.toml`:
+
+```toml
+[ui]
+pane_title_tokens = ["agent", "$ai_memory_workstream"]
+```
+
+This displays titles such as `codex · feature-name` on the top border. It
+requires the pane-title-token implementation from the personal Herdr fork
+([PR #3](https://github.com/MarlonPassos-git/herdr/pull/3)); stock Herdr can
+receive metadata without displaying it on pane borders. Missing workstream
+values are skipped. New launches report automatically; already running panes
+need a label refresh or the next managed relaunch. This setting does not start
+or restart agents.
+
 ## Environment
 
 Automatic sessions use the existing Herdr global configuration and plugin
