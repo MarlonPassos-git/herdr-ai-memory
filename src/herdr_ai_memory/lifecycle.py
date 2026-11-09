@@ -57,6 +57,8 @@ class RunTerminator:
         self.api.cancel(identity, endpoint, token)
         if not retain_launch:
             self.registry.remove(checkout, workstream.name, record.ai_memory_project_id if record else None)
+            if snapshot is not None and record is not None:
+                self.herdr.report_workstream(record.pane_id, None)
         self.reporter("Run terminated.")
         return record
 

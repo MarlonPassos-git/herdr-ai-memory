@@ -253,6 +253,7 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
     client.run(record.pane_id, command)
     replacement = replace(record, agent=agent)
     registry.save(replacement)
+    client.report_workstream(record.pane_id, replacement.workstream_name)
     return replacement
 
 

@@ -119,6 +119,7 @@ class StartupRestorer:
                 project_id=record.ai_memory_project_id,
             )
             self.herdr.run(agent_pane["pane_id"], command)
+            self.herdr.report_workstream(record.pane_id, record.workstream_name)
         if _is_idle_shell(self.herdr.process_info(editor_pane["pane_id"])):
             _require_pane(self.herdr.list_panes(record.workspace_id), editor_pane_id, checkout)
             self.herdr.run(editor_pane["pane_id"], "nvim .")

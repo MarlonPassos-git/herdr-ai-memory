@@ -202,5 +202,6 @@ def _launch_target(record, selection, agent, scope, registry, herdr, reporter) -
                                        project_id=scope.project_id)
         client.run(target.pane_id, command)
         registry.save(target)
+        client.report_workstream(target.pane_id, target.workstream_name)
     if record.workstream_name != target.workstream_name:
         registry.remove(scope.checkout_root, record.workstream_name, record.ai_memory_project_id)

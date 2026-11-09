@@ -276,6 +276,7 @@ def _launch_at_target(selection: Selection, registry: LaunchRegistry, pane_id: s
                                    workspace_id, agent_pane, str(cwd),
                                    scope.workspace, scope.project, pane_id, registry.session_id,
                                    scope.project_id))
+        client.report_workstream(agent_pane, selection.workstream_name)
     LayoutBuilder(client).apply(pane_id, tab_id, cwd, command, record_launch)
 
 
@@ -290,6 +291,7 @@ def _restart_agent_pane(selection: Selection, record: LaunchRecord,
         require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS)
         client.run(record.pane_id, command)
         registry.save(replacement)
+        client.report_workstream(record.pane_id, replacement.workstream_name)
         return True
     except PluginError as error:
         print(f"Run terminated, but the Fresh session did not start: {error}")

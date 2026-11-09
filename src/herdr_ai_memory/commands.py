@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 
 from .agents import HARNESS_EXECUTABLES
 from .errors import PluginError
@@ -13,6 +14,8 @@ from .models import WorktreeTarget
 from .sessions import HerdrSession
 
 CommandExecutor = Callable[..., subprocess.CompletedProcess[str]]
+WORKSTREAM_TOKEN = "ai_memory_workstream"
+METADATA_SOURCE = "plugin:herdr-ai-memory"
 
 
 def _ignore_agent_pane(pane_id: str) -> None:
@@ -90,6 +93,28 @@ class HerdrClient:
         Usage example: ``client.run("pane-1", "nvim .")``.
         """
         self.invoke(["pane", "run", pane_id, command])
+
+    def report_workstream(self, pane_id: str, name: str | None) -> bool:
+        """Set or clear this plugin's pane token; warn on cosmetic failures.
+
+        Launches remain valid when an older or unavailable Herdr cannot accept
+        metadata. This does not rename panes or change agent identity/state.
+        Example: ``client.report_workstream("w1:p2", "feature")``.
+        """
+        arguments = ["pane", "report-metadata", pane_id, "--source", METADATA_SOURCE]
+        if name is None:
+            arguments.extend(["--clear-token", WORKSTREAM_TOKEN])
+        else:
+            arguments.extend(["--token", f"{WORKSTREAM_TOKEN}={name}"])
+        try:
+            # Herdr's metadata CLI is silent on success; its exit status is
+            # the contract, unlike pane inspection commands that return JSON.
+            self.invoke(arguments)
+        except PluginError as error:
+            print(f"herdr-ai-memory: could not update workstream label for {pane_id!r}: {error}",
+                  file=sys.stderr)
+            return False
+        return True
 
     def close(self, pane_id: str) -> None:
         """Close one plugin-created pane during rollback.
