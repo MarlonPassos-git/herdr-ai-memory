@@ -109,9 +109,11 @@ class ResumeInPaneTests(unittest.TestCase):
 
     def setUp(self):
         self.runs = []
+        self.labels = []
 
     def fake_client(self):
         runs = self.runs
+        labels = self.labels
 
         class Client:
             def __init__(self, executable, session=None):
@@ -125,6 +127,9 @@ class ResumeInPaneTests(unittest.TestCase):
 
             def run(self, pane_id, command):
                 runs.append((pane_id, command))
+
+            def report_workstream(self, pane_id, name):
+                labels.append((pane_id, name))
 
         return Client
 

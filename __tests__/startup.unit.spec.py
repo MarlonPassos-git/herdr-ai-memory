@@ -15,6 +15,10 @@ class FakeHerdr:
         self.idle_editor = idle_editor
         self.runs = []
         self.neighbors = []
+        self.labels = []
+
+    def report_workstream(self, pane_id, name):
+        self.labels.append((pane_id, name))
 
     def list_panes(self, workspace_id):
         return [

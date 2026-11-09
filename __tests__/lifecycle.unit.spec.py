@@ -82,6 +82,10 @@ class FakeHerdr:
         self.procfs = procfs
         self.interrupts = []
         self.exposes_wrapper = True
+        self.labels = []
+
+    def report_workstream(self, pane_id, name):
+        self.labels.append((pane_id, name))
 
     def list_panes(self, workspace_id):
         """Return one workspace-owned pane."""
@@ -214,6 +218,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(api.calls[0][:2], (self.row.active_run.run_id, "http://memory.test"))
         self.assertEqual(record.pane_id, "w1:p2")
         self.assertIsNone(self.registry.find(self.checkout, "feature"))
+        self.assertEqual(terminator.herdr.labels, [("w1:p2", None)])
 
     def test_new_workstream_process_is_verified_and_terminated(self):
         procfs = FakeProcfs(self.checkout)
@@ -231,6 +236,7 @@ class LifecycleTests(unittest.TestCase):
         expected = self.registry.find(self.checkout, "feature")
         terminator = self.terminator(procfs, api)
         record = terminator.terminate(self.row, self.checkout, "w1", retain_launch=True)
+        self.assertEqual(terminator.herdr.labels, [])
         self.assertEqual(record, expected)
         self.assertEqual(self.registry.find(self.checkout, "feature"), expected)
         self.assertEqual((procfs.alive, len(api.calls)), (False, 1))

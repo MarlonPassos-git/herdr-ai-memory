@@ -14,6 +14,7 @@ from herdr_ai_memory.restart_fresh import confirm_restart_fresh
 
 class RecordingHerdrClient:
     runs = []
+    labels = []
     checkout = None
     pane_id = "p1"
     busy = False
@@ -23,6 +24,9 @@ class RecordingHerdrClient:
 
     def run(self, pane_id, command):
         self.runs.append((pane_id, command))
+
+    def report_workstream(self, pane_id, name):
+        self.labels.append((pane_id, name))
 
     def process_info(self, pane_id):
         return {"pane_id": pane_id, "shell_pid": 100,
@@ -47,6 +51,7 @@ class RecoverableProcfs:
 class RestartFreshFlowTests(unittest.TestCase):
     def setUp(self):
         RecordingHerdrClient.runs = []
+        RecordingHerdrClient.labels = []
 
     def environment(self, config_dir: str, checkout: Path) -> dict[str, str]:
         return {
@@ -78,6 +83,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             self.assertEqual(status, 0)
             terminator.terminate.assert_called_once()
             self.assertEqual(RecordingHerdrClient.runs[0][0], "p1")
+            self.assertEqual(RecordingHerdrClient.labels, [("p1", "feature")])
             self.assertIn("--workstream feature --fresh codex", RecordingHerdrClient.runs[0][1])
 
     def test_identity_drift_recreates_workstream_after_termination(self):

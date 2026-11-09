@@ -71,6 +71,7 @@ class RestartThenCancelSelector(FakeSelector):
 
 class RecordingWorkspaceClient:
     runs = []
+    labels = []
     checkout = None
 
     def __init__(self, executable, session=None):
@@ -80,6 +81,9 @@ class RecordingWorkspaceClient:
     def run(self, pane_id, command):
         """Record command submitted to an existing verified agent pane."""
         self.runs.append((pane_id, command))
+
+    def report_workstream(self, pane_id, name):
+        self.labels.append((pane_id, name))
 
     def list_panes(self, workspace_id):
         return [{"pane_id": "workspace-1:agent", "cwd": str(self.checkout)}]
@@ -94,6 +98,10 @@ class RecordingWorktreeClient:
     opened = []
     focused = []
     target = None
+    labels = []
+
+    def report_workstream(self, pane_id, name):
+        self.labels.append((pane_id, name))
 
     def __init__(self, executable, session=None):
         """Accept same Herdr boundary used by production flow."""
@@ -282,6 +290,11 @@ class LegacyPickerFlowTests(unittest.TestCase):
 
 
 class AppFlowTests(unittest.TestCase):
+    def setUp(self):
+        boundary = patch.object(HerdrClient, "report_workstream", return_value=True)
+        self.label_reporter = boundary.start()
+        self.addCleanup(boundary.stop)
+
     def picker_environment(self, directory):
         return {
             "HERDR_SOCKET_PATH": "/tmp/herdr-tests.sock",
@@ -350,6 +363,7 @@ class AppFlowTests(unittest.TestCase):
         status, create_calls = self.run_selection(Selection("new", "fresh", agent="claude"))
         self.assertEqual(status, 0)
         self.assertIn("--new fresh claude", create_calls[0][3])
+        self.label_reporter.assert_called_with("workspace-1:agent", "fresh")
         status, resume_calls = self.run_selection(Selection("resume", "feature"))
         self.assertEqual(status, 0)
         self.assertIn("--workstream feature codex", resume_calls[0][3])

@@ -144,6 +144,7 @@ class SwitchWorkstreamFlowTests(unittest.TestCase):
     def test_switch_resumes_destination_in_agent_pane_and_replaces_provenance(self):
         before = self.database.read_bytes()
         self.assertEqual(self.run_switch(), 0)
+        self.client.report_workstream.assert_called_once_with('agent-pane', 'next')
         self.assertEqual(self.events[0], ("terminate", "source"))
         pane, command = self.events[1]
         self.assertEqual(pane, "agent-pane")

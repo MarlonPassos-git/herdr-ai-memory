@@ -12,6 +12,7 @@ from herdr_ai_memory.switch_agent import confirm_switch_agent
 
 class RecordingHerdrClient:
     runs = []
+    labels = []
     checkout = None
 
     def __init__(self, executable, session=None):
@@ -19,6 +20,9 @@ class RecordingHerdrClient:
 
     def run(self, pane_id, command):
         self.runs.append((pane_id, command))
+
+    def report_workstream(self, pane_id, name):
+        self.labels.append((pane_id, name))
 
     def list_panes(self, workspace_id):
         return [{"pane_id": pane, "cwd": str(self.checkout)} for pane in ("p1", "agent-pane")]
@@ -31,6 +35,7 @@ class RecordingHerdrClient:
 class SwitchAgentFlowTests(unittest.TestCase):
     def setUp(self):
         RecordingHerdrClient.runs = []
+        RecordingHerdrClient.labels = []
 
     def environment(self, config_dir: str, checkout: Path) -> dict[str, str]:
         return {
@@ -122,6 +127,7 @@ class SwitchAgentFlowTests(unittest.TestCase):
             terminator.terminate.assert_not_called()
             reader.assert_not_called()
             self.assertIn("--workstream feature --fresh claude", RecordingHerdrClient.runs[0][1])
+            self.assertEqual(RecordingHerdrClient.labels, [("p1", "feature")])
 
     def test_declined_confirmation_never_launches(self):
         with tempfile.TemporaryDirectory() as directory:
