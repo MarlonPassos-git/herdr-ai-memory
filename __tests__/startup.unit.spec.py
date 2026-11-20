@@ -1,6 +1,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 from herdr_ai_memory.models import ActiveRunIdentity, Workstream
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
@@ -65,6 +66,63 @@ class FakeProcfs:
 
 
 class StartupRestoreTests(unittest.TestCase):
+    def test_restore_waits_for_prompt_activity_after_preflight_then_launches_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = Path(directory)
+            registry = LaunchRegistry(checkout / 'launches.json')
+            registry.save(LaunchRecord('feature', 'codex', 'w1', 'w1:p3', str(checkout),
+                                      'default', 'project', 'w1:p1'))
+            herdr = FakeHerdr(checkout)
+            idle = herdr.process_info('w1:p3')
+            prompt = {**idle, 'foreground_processes': [{'pid': 100}, {'pid': 101, 'name': 'git'}]}
+            herdr.process_info = Mock(side_effect=[idle, prompt, idle, idle, idle])
+            with patch('herdr_ai_memory.pane_readiness.time.sleep'):
+                failures = StartupRestorer(herdr, FakeRepository([]), FakeApi(), FakeProcfs(), registry).restore_all()
+            self.assertEqual(failures, [])
+            self.assertEqual([pane for pane, _ in herdr.runs], ['w1:p3', 'w1:p1'])
+            self.assertIn('--workstream feature', herdr.runs[0][1])
+            self.assertEqual(herdr.labels, [('w1:p3', 'feature')])
+
+    def test_restore_refuses_a_replaced_shell_or_a_persistently_busy_pane(self):
+        for replacement in (False, True):
+            with self.subTest(replacement=replacement), tempfile.TemporaryDirectory() as directory:
+                checkout = Path(directory)
+                registry = LaunchRegistry(checkout / 'launches.json')
+                record = LaunchRecord('feature', 'codex', 'w1', 'w1:p3', str(checkout),
+                                      'default', 'project', 'w1:p1')
+                registry.save(record)
+                herdr = FakeHerdr(checkout)
+                idle = herdr.process_info('w1:p3')
+                changed = {**idle, 'shell_pid': 101} if replacement else {
+                    **idle, 'foreground_processes': [{'pid': 200, 'name': 'codex'}]}
+                snapshots = iter([idle, changed, changed])
+                herdr.process_info = Mock(side_effect=lambda _: next(snapshots))
+                with patch('herdr_ai_memory.startup.SHELL_READY_ATTEMPTS', 2), \
+                     patch('herdr_ai_memory.pane_readiness.time.sleep'):
+                    failures = StartupRestorer(herdr, FakeRepository([]), FakeApi(), FakeProcfs(), registry).restore_all()
+                self.assertEqual(len(failures), 1)
+                self.assertIn('unchanged shell' if replacement else 'expected idle shell', failures[0])
+                self.assertEqual(herdr.runs, [])
+                self.assertEqual(registry.all(), [record])
+
+    def test_restore_revalidates_checkout_while_waiting_for_the_shell(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = Path(directory)
+            registry = LaunchRegistry(checkout / 'launches.json')
+            registry.save(LaunchRecord('feature', 'codex', 'w1', 'w1:p3', str(checkout),
+                                      'default', 'project', 'w1:p1'))
+            herdr = FakeHerdr(checkout)
+            panes = herdr.list_panes('w1')
+            idle = herdr.process_info('w1:p3')
+            herdr.process_info = Mock(side_effect=[idle, {**idle, 'foreground_processes': [{'pid': 101}]}])
+            herdr.list_panes = Mock(side_effect=[panes, panes, [
+                {**pane, 'cwd': str(checkout.parent)} for pane in panes]])
+            with patch('herdr_ai_memory.pane_readiness.time.sleep'):
+                failures = StartupRestorer(herdr, FakeRepository([]), FakeApi(), FakeProcfs(), registry).restore_all()
+            self.assertEqual(len(failures), 1)
+            self.assertIn('expected checkout', failures[0])
+            self.assertEqual(herdr.runs, [])
+
     def test_idle_shell_accepts_reported_shell_and_rejects_other_occupants(self):
         idle_shell = {"shell_pid": 7, "foreground_process_group_id": 7,
                       "foreground_processes": [{"pid": 7, "name": "bash"}]}

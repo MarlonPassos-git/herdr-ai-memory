@@ -157,8 +157,11 @@ class ProjectSelectionTests(unittest.TestCase):
         herdr.list_panes.return_value = [{"pane_id": pane, "cwd": str(self.root)}
                                         for pane in ("w1:p3", "w1:p1")]
         idle = {"shell_pid": 1, "foreground_process_group_id": 1, "foreground_processes": [{"pid": 1}]}
-        herdr.process_info.side_effect = [idle, {**idle, "foreground_process_group_id": 2}]
-        failures = StartupRestorer(herdr, self.repository, self.api, Mock(), registry).restore_all()
+        snapshots = iter([idle, {**idle, "foreground_process_group_id": 2}])
+        busy = {**idle, "foreground_process_group_id": 2}
+        herdr.process_info.side_effect = lambda _: next(snapshots, busy)
+        with patch('herdr_ai_memory.pane_readiness.time.sleep'):
+            failures = StartupRestorer(herdr, self.repository, self.api, Mock(), registry).restore_all()
         self.assertEqual(len(failures), 1)
         herdr.run.assert_not_called()
         self.assertEqual(registry.all(), [record])
