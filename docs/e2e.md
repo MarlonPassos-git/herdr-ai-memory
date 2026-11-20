@@ -4,11 +4,11 @@ Opt-in suite that exercises **real Herdr and AI Memory** in an isolated sandbox,
 without replacing the current tests. Implemented in `scripts/run_e2e.py` with its
 own Docker image.
 
-Status: 27 plugin scenarios implemented, covering every manifest entrypoint:
+Status: 28 plugin scenarios implemented, covering every manifest entrypoint:
 launcher, picker and its menus, hooks, pane actions, palette, workspace close,
-and installer. Six scenarios use a controlling terminal to verify standalone
-launch, reconnection, session ownership, and restoration. An additional native
-scenario validates real Codex context recovery. Nothing here runs in
+and installer. Seven scenarios use a controlling terminal to verify standalone
+launch, reconnection, session ownership, and restoration. Two additional native
+scenarios validate real Codex context recovery and isolation. Nothing here runs in
 `python3 scripts/run_tests.py`.
 
 `project-id-recovery` additionally requires AI Memory 3.3+ and validates explicit
@@ -180,12 +180,15 @@ scenarios with the new image before merging the PR.
 | `actions-disabled` | Configures both Actions as disabled and invokes each one | Logs `failed` with the configuration error; palette workstream switching still requires a managed source |
 | `install-local` | Installs and uninstalls the local wiring in an isolated HOME | Symlink entrypoints, `prefix+f/a/m` bindings marked in the Herdr config, plugin linked/unlinked |
 | `codex-daemon-context` | Opens two real Codex sessions in one persistent backend holding the first run's environment | Current native session linked, `context_delivered=true`, current context delivered, previous context excluded |
+| `codex-concurrent-context` | Keeps two runs eligible in the same checkout and a foreign task's project handoff | Ambiguous first turn stops; exact native resume receives only selected history, preserving the other run and handoff |
 | `terminal-reconnect` | Starts the external launcher in a controlling PTY and attaches a second client while the picker is pending | One picker, three panes, stable run ID/PID/count through detach, subdirectory reconnection with another `--agent`, and terminal HUP |
-| `terminal-restore` | Stops an automatic server and reopens it through the launcher | Actual `startup` hook succeeds on the owning server; editor and exactly one new managed run are restored |
+| `terminal-restore` | Stops the default server and reopens it through the launcher | Actual `startup` hook succeeds on the owning server; editor and exactly one new managed run are restored |
+| `terminal-shared-session` | Opens two checkouts through the launcher | One running server, distinct workspaces, and an unchanged first run |
 | `terminal-manual` | Starts the real in-pane launcher from a subdirectory in a manual session, then reconnects by symlink | Canonical pane CWDs, certified live legacy migration, no nested server, and real cold startup on the same manual server |
-| `terminal-lifecycle` | Uses Fresh, palette switching, and explicit close in an automatic session | Declined confirmation preserves work; relaunch follows termination; panes/editor survive; close finalizes and removes provenance |
-| `session-isolation` | Opens homonymous checkouts in two servers with matching local workspace/pane IDs | Separate provenance, untouched first run during second-server bootstrap/restore, and session-scoped `workspace.closed` cleanup |
+| `terminal-lifecycle` | Uses Fresh, palette switching, and explicit close in the default session | Declined confirmation preserves work; relaunch follows termination; panes/editor survive; close finalizes and removes provenance |
+| `session-isolation` | Explicitly creates a second named server for a homonymous checkout with matching local workspace/pane IDs | Separate provenance, untouched first run during second-server bootstrap/restore, and session-scoped `workspace.closed` cleanup |
 | `terminal-worktree` | Calls the external launcher from a worktree already opened in another session | Existing parent session and worktree run are reused, without another server or process |
+| `project-id-recovery` | Selects and remembers colliding project UUIDs through launch, termination, and cold restore | Separate workstream history, exact pinned-session finalization, and preservation of the other project's session |
 
 The popup opens and runs the picker **even without an attached TUI client**: the
 `plugin pane open` returns `ok` and the entrypoint process runs. With a headless
@@ -200,6 +203,7 @@ Run the terminal scenarios with the existing runner:
 ```bash
 python3 scripts/run_e2e.py terminal-reconnect --sandbox native
 python3 scripts/run_e2e.py terminal-restore --sandbox native
+python3 scripts/run_e2e.py terminal-shared-session --sandbox native
 python3 scripts/run_e2e.py terminal-manual --sandbox native
 python3 scripts/run_e2e.py terminal-lifecycle --sandbox native
 python3 scripts/run_e2e.py session-isolation --sandbox native
@@ -287,10 +291,52 @@ Verified on 2026-10-09 with Codex 0.162.0:
 | 2.6.2 | Pass: same recovery as 2.6.1 |
 
 These results validate the recovery introduced in 2.6.0 for one eligible live
-run in the authorized checkout/operator scope. They do not establish recovery
-when multiple runs are eligible; upstream deliberately fails closed in that
-case. The plugin retains `--no-daemon` because it still supports AI Memory
-versions older than 2.6.0.
+run in the authorized checkout/operator scope. They do not establish context
+isolation when multiple runs are eligible: managed run adoption is refused,
+but official 3.4.2/3.4.3 can still fall through to another task's project handoff
+([upstream #2194](https://github.com/akitaonrails/ai-memory/issues/2194)).
+The plugin requires AI Memory 2.6.0+ and launches Codex with its default
+daemon behavior. Legacy launches with `--no-daemon` remain certifiable for
+lifecycle operations.
+
+The `codex-concurrent-context` regression covers that previously untested case:
+
+```bash
+python3 scripts/run_e2e.py codex-concurrent-context --sandbox native --keep
+```
+
+It uses real native hooks and a persistent Codex backend, with two eligible
+runs and a legacy handoff belonging to a third task. It is an opt-in regression
+for the upstream behavior: stock 3.4.2/3.4.3 are expected to fail because they
+continue after ambiguous recovery and can claim the unrelated baton. The plugin
+does not require or install a custom AI Memory build. The proposed corrected
+path, validated separately with a local candidate, blocks the first turn with a
+reason, then resumes an existing native session in that same backend and
+checks its exact run binding, portable history, and preservation of the other
+run and pending handoff. New/Fresh sessions with no identifying native binding
+remain refused when multiple candidates match; the test does not claim to
+recover an identity that Codex did not propagate. No project-wide handoff
+opt-out, daemon disablement, hook-trust bypass, or model service is used.
+
+Before asserting isolation, the scenario saves
+`logs/codex-concurrent-startup.json` with the inherited run check, selected
+context delivery, startup refusal, and foreign handoff delivery/state. `--keep`
+preserves this evidence; failure output also includes it. A red result remains
+visible until the upstream behavior is corrected; it is not skipped or converted
+into a passing plugin check.
+
+Resolve mise shims against the host installation before changing HOME, so the
+native scenarios use the installed Codex instead of downloading another copy
+into every throwaway sandbox.
+
+Validated on 2026-11-11 with Codex 0.167.1:
+
+| AI Memory | Scenario | Result |
+| --- | --- | --- |
+| Stock 3.4.2 | `codex-concurrent-context` | Fails as expected: ambiguous startup receives the foreign handoff |
+| Stock 3.4.3 | `codex-concurrent-context` | Same failure, confirmed with the official release binary and its published SHA-256 |
+| 3.4.3 with the local upstream isolation patch | `codex-concurrent-context` | Pass: native turn stops, exact resume succeeds, other run and handoff preserved |
+| 3.4.3 with the same patch | `codex-daemon-context` | Pass: single-candidate recovery remains supported |
 
 ## Concurrency
 
@@ -314,8 +360,8 @@ sandbox per process, but there is no gain that justifies it now.
 
 ## Limitations
 
-- The 26 plugin scenarios use fake harnesses and validate transport, layout,
-  popup, and lifecycle. `codex-daemon-context` additionally validates the real
+- The 28 plugin scenarios use fake harnesses and validate transport, layout,
+  popup, and lifecycle. Both `codex-*` scenarios additionally validate the real
   Codex backend and native hooks; model output remains outside the suite.
 - The PTY scenarios cover actual UI attach and the detach keyboard chord. Actions are validated by
   opening through `plugin action invoke` (`succeeded` log) and the confirmation
