@@ -34,14 +34,18 @@ def launch_popup(arguments: list[str] | None = None, environment: dict[str, str]
     Usage example: ``launch_popup(["--agent", "codex"], dict(os.environ))``.
     """
     try:
-        raw_agent = _argument_parser().parse_args(arguments).agent
+        options = _argument_parser().parse_args(arguments)
+        raw_agent = options.agent
         agent = canonical_harness(raw_agent) if raw_agent is not None else None
         env = dict(os.environ) if environment is None else dict(environment)
         cwd = Path.cwd().resolve(strict=True)
         herdr = env.get("HERDR_BIN_PATH") or shutil.which("herdr") or "herdr"
         if not _inside_pane(env):
             from .bootstrap import launch_terminal
-            return launch_terminal(herdr, cwd, agent, env)
+            return launch_terminal(herdr, cwd, agent, env,
+                                   session_name=options.session, new_session=options.new_session)
+        if options.session is not None or options.new_session is not None:
+            raise PluginError("session selection: run --session or --new-session from a standalone terminal")
         pane_id, tab_id, workspace_id = _launcher_context(env)
         session = session_context(herdr, env)
         config_dir = plugin_config_dir(herdr)
@@ -316,6 +320,9 @@ def _terminate_selection(name: str, workstreams, cwd: Path, workspace_id: str,
 def _argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="herdr-ai-memory")
     parser.add_argument("--agent", metavar="HARNESS")
+    sessions = parser.add_mutually_exclusive_group()
+    sessions.add_argument("--session", metavar="NAME", help="connect to an existing Herdr session")
+    sessions.add_argument("--new-session", metavar="NAME", help="create a separate named Herdr session")
     return parser
 
 

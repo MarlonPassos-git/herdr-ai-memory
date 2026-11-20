@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -38,7 +39,8 @@ class WorkspaceTarget:
 
 def launch_terminal(herdr: str, cwd: Path, agent: str | None,
                     environment: dict[str, str], runner=subprocess.run,
-                    spawner=subprocess.Popen) -> int:
+                    spawner=subprocess.Popen, *, session_name: str | None = None,
+                    new_session: str | None = None) -> int:
     """Bootstrap via official CLI, then attach with inherited terminal descriptors.
 
     Selection and mutations finish before attach. The background server is never
@@ -54,10 +56,12 @@ def launch_terminal(herdr: str, cwd: Path, agent: str | None,
     # Never allow an inherited socket to redirect the new headless server.
     env = {key: value for key, value in environment.items()
            if key not in {"HERDR_SOCKET_PATH", "HERDR_SESSION"}}
-    with file_lock(config_dir / "locks" / f"bootstrap-{automatic_session_name(checkout)}.lock"):
+    # Session selection/creation spans checkouts now. Serialize discovery so
+    # simultaneous first calls cannot each start a different server.
+    with file_lock(config_dir / "locks" / "bootstrap.lock"):
         rows = list_sessions(herdr, env, runner)
         _migrate_legacy(herdr, checkout, config_dir, config.database_path, env, rows)
-        session = _associated_session(checkout, config_dir, rows, runner)
+        session = _select_session(checkout, config_dir, rows, runner, session_name, new_session)
         if session is None:
             from .app import _picker_harnesses
             _, initial_agent = _picker_harnesses(
@@ -65,20 +69,14 @@ def launch_terminal(herdr: str, cwd: Path, agent: str | None,
             )
             require_executables(initial_agent, herdr)
             require_database(config)
-            name = automatic_session_name(checkout)
-            existing = [row for row in rows if row["name"] == name]
-            if existing:
-                session = session_from_row(existing[0])
-                if not existing[0]["running"]:
-                    session = _start_session(herdr, name, checkout, config_dir, env, runner, spawner)
-            else:
-                # Let Herdr own directory/socket naming. Discover its new
-                # session after starting it rather than guessing socket paths.
-                session = _start_session(herdr, name, checkout, config_dir, env, runner, spawner)
+            # Let Herdr own directory/socket naming. Discover its new
+            # session after starting it rather than guessing socket paths.
+            session = _start_session(herdr, new_session or "default", checkout, config_dir, env, runner, spawner)
         elif not any(row["running"] and session_from_row(row) == session for row in rows):
             session = _start_session(herdr, session.name, checkout, config_dir, env, runner, spawner)
         client = HerdrClient(herdr, runner, session, env)
         _wait_ready(client)
+        print(f"Herdr session: {session.name}", file=sys.stderr)
         registry = LaunchRegistry(config_dir / "launches.json", session)
         with file_lock(checkout_lock_path(config_dir, checkout)):
             _prepare_workspace(client, checkout, registry, agent, env, runner, cwd)
@@ -138,38 +136,68 @@ def _wait_startup(client: HerdrClient) -> None:
             return
         failed = [row for row in startup if row.get("status") == "failed"]
         if failed:
-            raise PluginError(f"Herdr startup restore failed: {failed[0].get('stderr', '').strip()}")
+            raise PluginError("Herdr startup restore failed; the server is still running. "
+                              "Retry herdr-ai-memory to reconnect:\n" + failed[0].get("stderr", "").strip())
         time.sleep(0.1)
     raise PluginError("Herdr startup restore timed out; expected the enabled plugin's startup hook")
 
 
-def _associated_session(checkout, config_dir, rows, runner) -> HerdrSession | None:
-    records = [record for record in LaunchRegistry(config_dir / "launches.json").all()
-               if record.checkout_root == str(checkout)]
-    identities = {record.herdr_session for record in records}
+def _select_session(checkout, config_dir, rows, runner, session_name, new_session) -> HerdrSession | None:
+    if new_session is not None:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", new_session) or new_session in {".", ".."}:
+            raise PluginError(f"new session name {new_session!r}: expected 1-64 ASCII letters, digits, '.', '_' or '-'")
+        if any(row["name"] == new_session for row in rows):
+            raise PluginError(f"new session name {new_session!r}: already exists; use --session {new_session}")
+        return None
+    if session_name is not None:
+        matches = [row for row in rows if row["name"] == session_name]
+        if len(matches) != 1:
+            raise PluginError(f"session name {session_name!r}: expected an existing session; use --new-session NAME to create one")
+        return session_from_row(matches[0])
+    records = LaunchRegistry(config_dir / "launches.json").all()
+    identities = {record.herdr_session for record in records if record.checkout_root == str(checkout)}
     if None in identities:
         raise PluginError("legacy launch: cannot locate its Herdr session without a certified live run")
-    sessions = [session_from_row(row) for row in rows
-                if str(Path(row["socket_path"]).resolve()) in identities]
-    if len(sessions) != len(identities):
+    known = {session_from_row(row).socket_path for row in rows}
+    if not identities.issubset(known):
         raise PluginError("recorded session: expected an existing Herdr session; preserving launch provenance")
-    if not sessions:
+    candidates = [row for row in rows if row["running"] or session_from_row(row).socket_path in identities]
+    candidates = sorted(candidates or rows, key=lambda row: (not row["running"], row["name"]))
+    if not candidates:
         return None
-    return _choose(sessions, lambda item: item.name, "Herdr session> ", runner)
+    selected = _choose(candidates, lambda row: _session_label(row, records, checkout),
+                       "Herdr session> ", runner, key=lambda row: session_from_row(row).socket_path,
+                       header="Choose a session to connect or restart. Enter: connect | Esc: cancel\n"
+                              "Create a separate session with herdr-ai-memory --new-session NAME")
+    return session_from_row(selected)
 
 
-def _choose(items, label, prompt, runner):
+def _session_label(row, records, checkout):
+    owned = [record for record in records if record.herdr_session == session_from_row(row).socket_path]
+    local = sorted({record.workstream_name for record in owned if record.checkout_root == str(checkout)})
+    projects = sorted({Path(record.checkout_root).name for record in owned})
+    summary = ", ".join(local) if local else ", ".join(projects) or "no managed work"
+    state = "running" if row["running"] else "stopped"
+    automatic = re.fullmatch(r"ai-memory-(.+)-([a-f0-9]{16})", row["name"])
+    name = f"{automatic[1]} [{automatic[2][:8]}]" if automatic else row["name"]
+    return f"{name}  |  {state}  |  {summary}"
+
+
+def _choose(items, label, prompt, runner, *, key, header):
     if len(items) == 1:
         return items[0]
-    result = runner(["fzf", "--prompt=" + prompt, "--no-multi"],
-                    input="\n".join(label(item) for item in items) + "\n",
+    # fzf returns the original ID field; display labels never become targets.
+    lines = {key(item) + "\t" + " ".join(label(item).split()): item for item in items}
+    result = runner(["fzf", "--prompt=" + prompt, "--no-multi", "--delimiter=\t",
+                     "--with-nth=2..", "--header=" + header],
+                    input="\n".join(lines) + "\n",
                     text=True, capture_output=True, check=False)
     if result.returncode in {1, 130}:
         raise PluginError("Herdr connection selection canceled; existing work is preserved")
-    matches = [item for item in items if label(item) == result.stdout.strip()]
-    if result.returncode or len(matches) != 1:
+    selected = lines.get(result.stdout.rstrip("\n"))
+    if result.returncode or selected is None:
         raise PluginError("Herdr connection selection: expected exactly one listed target")
-    return matches[0]
+    return selected
 
 
 def _prepare_workspace(client, checkout, registry, agent, environment, runner, source_cwd=None):
@@ -183,8 +211,13 @@ def _prepare_workspace(client, checkout, registry, agent, environment, runner, s
             _require_pane(panes, record.pane_id, checkout)
             if record.editor_pane_id:
                 _require_pane(panes, record.editor_pane_id, checkout)
-            targets[record.workspace_id] = record.workspace_id
-        workspace_id = _choose(list(targets), str, "Herdr workspace> ", runner)
+            targets.setdefault(record.workspace_id, []).append(record)
+        workspace_id = _choose(list(targets),
+                               lambda target: ", ".join(f"{record.workstream_name} ({record.agent})"
+                                                        for record in targets[target]) + f"  [{target}]",
+                               "Herdr workspace> ", runner, key=str,
+                               header=f"Session: {client.session.name} | Checkout: {checkout}\n"
+                                      "Enter: open workspace | Esc: cancel")
         client.focus_workspace(workspace_id)
         # A cold hook may defer a name collision. Resolve it in the calling
         # terminal, then reconcile only this explicitly selected idle launch.
@@ -207,7 +240,9 @@ def _prepare_workspace(client, checkout, registry, agent, environment, runner, s
                   and Path(pane["cwd"]).resolve() == checkout]
     workspace_ids = {pane.get("workspace_id") for pane in candidates}
     if candidates:
-        workspace_id = _choose(sorted(workspace_ids), str, "Herdr workspace> ", runner)
+        workspace_id = _choose(sorted(workspace_ids), lambda target: f"{checkout.name} shell  [{target}]",
+                               "Herdr workspace> ", runner, key=str,
+                               header=f"Session: {client.session.name} | Enter: open workspace | Esc: cancel")
         owned = [pane for pane in panes if pane.get("workspace_id") == workspace_id]
         if len(owned) != 1 or len([pane for pane in candidates if pane.get("workspace_id") == workspace_id]) != 1:
             raise PluginError(f"workspace {workspace_id!r}: expected a managed launch or one checkout shell pane")
