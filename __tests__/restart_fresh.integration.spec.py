@@ -156,7 +156,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             preparing = {**idle, "foreground_processes": [{"pid": 100}, {"pid": 101}]}
             with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], \
                  patch.object(RecordingHerdrClient, "process_info", side_effect=[preparing, idle]), \
-                 patch("herdr_ai_memory.pane_actions.time.sleep"):
+                 patch("herdr_ai_memory.pane_readiness.time.sleep"):
                 status = confirm_restart_fresh(
                     self.environment(str(config_dir), root), lambda _: "y", Mock(), Mock(),
                 )
@@ -175,7 +175,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             preparing = {**idle, "foreground_processes": [{"pid": 100}, {"pid": 101}]}
             with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], \
                  patch.object(RecordingHerdrClient, "process_info", side_effect=[idle, preparing, idle]), \
-                 patch("herdr_ai_memory.pane_actions.time.sleep"):
+                 patch("herdr_ai_memory.pane_readiness.time.sleep"):
                 status = confirm_restart_fresh(
                     self.environment(str(config_dir), root), lambda _: "y", Mock(), Mock(),
                 )
@@ -195,7 +195,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             reporter = Mock()
             with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], \
                  patch.object(RecordingHerdrClient, "process_info", return_value=busy), \
-                 patch("herdr_ai_memory.pane_actions.time.sleep"):
+                 patch("herdr_ai_memory.pane_readiness.time.sleep"):
                 status = confirm_restart_fresh(
                     self.environment(str(config_dir), root), lambda _: "y", reporter, Mock(),
                 )

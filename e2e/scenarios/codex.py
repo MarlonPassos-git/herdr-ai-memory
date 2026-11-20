@@ -8,15 +8,21 @@ import select
 import shlex
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
+from urllib.parse import urlencode
 import urllib.request
 import uuid
 from pathlib import Path
 
 from e2e.registry import scenario
 from e2e.sandbox import E2EFailure, Sandbox, require
+from e2e.config import ROOT
+
+sys.path.insert(0, str(ROOT / "src"))
+from herdr_ai_memory.ai_memory_api import AiMemoryRunClient
 
 
 class CodexAppServer:
@@ -66,7 +72,7 @@ class CodexAppServer:
                 return message["result"]
         raise E2EFailure(f"Codex RPC {method}: timed out")
 
-    def start_session(self, cwd: Path) -> str:
+    def start_session(self, cwd: Path, prompt: str = "Local hook verification.") -> str:
         """Start a native thread and trigger SessionStart before any model call."""
         result = self.call("thread/start", {
             "cwd": str(cwd), "approvalPolicy": "never", "sandbox": "read-only",
@@ -76,7 +82,7 @@ class CodexAppServer:
         # points to a closed loopback port, so no external model is contacted.
         self.call("turn/start", {
             "threadId": session_id,
-            "input": [{"type": "text", "text": "Local hook verification."}],
+            "input": [{"type": "text", "text": prompt}],
         })
         return session_id
 
@@ -139,12 +145,17 @@ def install_recorded_hook(sandbox: Sandbox, executable: str) -> Path:
     return evidence
 
 
-def memory_request(sandbox: Sandbox, path: str, body: dict | None = None) -> dict:
+def memory_request(sandbox: Sandbox, path: str, body: dict | list | None = None) -> dict:
     """Use the official lifecycle API in the throwaway local server."""
+    client = AiMemoryRunClient(sandbox.env, database_path=sandbox.database_path())
+    token = client.environment.get("AI_MEMORY_AUTH_TOKEN")
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
     request = urllib.request.Request(
         sandbox.env["AI_MEMORY_SERVER_URL"] + path,
         data=json.dumps(body).encode() if body is not None else None,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
     )
     with urllib.request.urlopen(request, timeout=5) as response:
         raw = response.read()
@@ -175,12 +186,12 @@ def finish_run(sandbox: Sandbox, run: dict, session_id: str, marker: str) -> Non
     })
 
 
-def wait_for_hook(sandbox: Sandbox, evidence: Path, session_id: str) -> dict:
+def wait_for_hook(sandbox: Sandbox, evidence: Path, session_id: str, *, after: int = 0) -> dict:
     """Wait for the real hook associated with one native session ID."""
     def probe():
         if not evidence.exists():
             return None
-        for line in evidence.read_text(encoding="utf-8").splitlines():
+        for line in evidence.read_text(encoding="utf-8").splitlines()[after:]:
             try:
                 record = json.loads(line)
             except json.JSONDecodeError:
@@ -195,9 +206,7 @@ def wait_for_hook(sandbox: Sandbox, evidence: Path, session_id: str) -> dict:
 def scenario_codex_daemon_context(sandbox: Sandbox) -> None:
     """Recover the correct context with a real Codex backend holding a stale run ID."""
     # Sandbox shadows codex with a fake; resolve the real host binary explicitly.
-    host_path = sandbox.env["PATH"].split(os.pathsep, 1)[1]
-    executable = shutil.which("codex", path=host_path)
-    require(executable, "install Codex and use --sandbox native for this scenario")
+    executable = real_codex(sandbox)
     print(sandbox.run([executable, "--version"]).stdout.strip())
     print(sandbox.run(["ai-memory", "--version"]).stdout.strip())
     sandbox.init_repo()
@@ -235,3 +244,137 @@ def scenario_codex_daemon_context(sandbox: Sandbox) -> None:
     require("STALE-FIRST-CONTEXT" not in context, "previous workstream context leaked into the current session")
     memory_request(sandbox, f'/workstream/runs/{second["run_id"]}/cancel', {})
     server.close()
+
+
+def seed_project_handoff(sandbox: Sandbox) -> None:
+    """Leave a legacy baton for a different task through the real hook API."""
+    session_id = str(uuid.uuid4())
+    events = []
+    for event, body in (
+        ("session-start", {}),
+        ("user-prompt", {"prompt": "FOREIGN-HANDOFF-734"}),
+        ("stop", {"last_assistant_message": "FOREIGN-HANDOFF-734"}),
+        ("session-end", {}),
+    ):
+        query = urlencode({"event": event, "agent": "codex", "cwd": str(sandbox.repo),
+                           "workspace": "default", "project": "codex-daemon-test"})
+        events.append({"url": sandbox.env["AI_MEMORY_SERVER_URL"] + "/hook?" + query,
+                       "body": {"session_id": session_id, "cwd": str(sandbox.repo), **body}})
+    result = memory_request(sandbox, "/hook/batch", events)
+    require(result.get("accepted") == len(events), f"handoff fixture was not captured: {result}")
+
+
+def foreign_handoff_state(sandbox: Sandbox) -> str:
+    """Inspect the synthetic third task's baton without claiming or changing it."""
+    with sqlite3.connect(sandbox.database_path().as_uri() + "?mode=ro", uri=True) as connection:
+        rows = connection.execute(
+            "SELECT state FROM handoffs WHERE summary LIKE '%FOREIGN-HANDOFF-734%' "
+            "OR open_questions LIKE '%FOREIGN-HANDOFF-734%'",
+        ).fetchall()
+    require(len(rows) == 1, f"expected one foreign handoff fixture, found {rows}")
+    return rows[0][0]
+
+
+def real_codex(sandbox: Sandbox) -> str:
+    """Resolve host shims before changing HOME so mise cannot install into the sandbox."""
+    executable = shutil.which("codex", path=sandbox.env["PATH"].split(os.pathsep, 1)[1])
+    require(executable, "install Codex and use --sandbox native for this scenario")
+    if Path(executable).resolve().name == "mise":
+        result = subprocess.run([str(Path(executable).resolve()), "which", "codex"],
+                                capture_output=True, text=True, check=True)
+        executable = result.stdout.strip()
+        require(Path(executable).is_file(), "mise did not resolve an installed Codex executable")
+    return executable
+
+
+@scenario("codex-concurrent-context")
+def scenario_codex_concurrent_context(sandbox: Sandbox) -> None:
+    """Refuse ambiguous startup and resume the exact native session beside another active run."""
+    executable = real_codex(sandbox)
+    print(sandbox.run([executable, "--version"]).stdout.strip())
+    print(sandbox.run(["ai-memory", "--version"]).stdout.strip())
+    sandbox.init_repo()
+    (sandbox.repo / ".ai-memory.toml").write_text(
+        'workspace = "default"\nproject = "codex-daemon-test"\n', encoding="utf-8",
+    )
+    sandbox.start_ai_memory()
+    evidence = install_recorded_hook(sandbox, executable)
+    seed = prepare_run(sandbox, "selected-519", new=True)
+    initial = CodexAppServer(executable, sandbox, {
+        "AI_MEMORY_RUN_ID": seed["run_id"],
+        "AI_MEMORY_WORKSTREAM_ID": seed["workstream_id"],
+    }, "codex-original-session")
+    native_id = initial.start_session(sandbox.repo, prompt="SELECTED-WORKSTREAM-519")
+    wait_for_hook(sandbox, evidence, native_id)
+    finish_run(sandbox, seed, native_id, "SELECTED-WORKSTREAM-519")
+    initial.close()
+
+    stale = prepare_run(sandbox, "stale", new=True)
+    finish_run(sandbox, stale, str(uuid.uuid4()), "STALE-DAEMON-CONTEXT")
+    selected = prepare_run(sandbox, "selected-519", new=False)
+    competing = prepare_run(sandbox, "competing", new=True)
+    seed_project_handoff(sandbox)
+    server = CodexAppServer(executable, sandbox, {
+        "AI_MEMORY_RUN_ID": stale["run_id"],
+        "AI_MEMORY_WORKSTREAM_ID": stale["workstream_id"],
+    }, "codex-shared-concurrent-backend")
+    try:
+        session_id = server.start_session(sandbox.repo)
+        hook = wait_for_hook(sandbox, evidence, session_id)
+        require(hook["supplied_run"] == stale["run_id"], "stale daemon identity was not reproduced")
+        output = json.loads(hook["stdout"])
+        status = memory_request(sandbox, f'/workstream/runs/{selected["run_id"]}')
+        observed = {
+            "stale_run_in_hook": hook["supplied_run"] == stale["run_id"],
+            "selected_context_delivered": status["context_delivered"],
+            "startup_stopped": output.get("continue") is False,
+            "foreign_handoff_delivered": "FOREIGN-HANDOFF-734" in hook["stdout"],
+            "foreign_handoff_state": foreign_handoff_state(sandbox),
+        }
+        (sandbox.logs / "codex-concurrent-startup.json").write_text(
+            json.dumps(observed, indent=2) + "\n", encoding="utf-8",
+        )
+        print(json.dumps({"scenario": "codex-concurrent-context", "startup": observed}), flush=True)
+        require(not observed["foreign_handoff_delivered"],
+                "managed startup received another task's handoff (AI Memory upstream #2194)")
+        require(observed["foreign_handoff_state"] == "open", "ambiguous startup consumed the foreign handoff")
+        require(output.get("continue") is False, "ambiguous SessionStart did not stop the turn")
+        require("multiple active runs" in output.get("stopReason", ""), "refusal did not explain ambiguity")
+        def blocked_turn():
+            thread = server.call("thread/read", {"threadId": session_id, "includeTurns": True})["thread"]
+            turns = thread.get("turns", [])
+            return turns[-1] if turns and turns[-1]["status"] != "inProgress" else None
+
+        turn = sandbox.wait_until("Codex honoring the startup refusal", blocked_turn, timeout=15)
+        require(turn["status"] == "completed" and turn.get("error") is None,
+                f"Codex attempted a model turn instead of stopping at SessionStart: {turn}")
+        status = memory_request(sandbox, f'/workstream/runs/{selected["run_id"]}')
+        require(not status["context_delivered"], "ambiguous startup consumed selected context")
+
+        # The same persistent backend can safely resume a known native ID,
+        # despite both runs remaining eligible and its process env being stale.
+        after = len(evidence.read_text(encoding="utf-8").splitlines())
+        server.call("thread/resume", {"threadId": native_id, "cwd": str(sandbox.repo)})
+        server.call("turn/start", {"threadId": native_id,
+                    "input": [{"type": "text", "text": "Local resume hook verification."}]})
+        hook = wait_for_hook(sandbox, evidence, native_id, after=after)
+        require(hook["supplied_run"] == stale["run_id"], "resume bypassed the stale shared backend")
+        status = memory_request(sandbox, f'/workstream/runs/{selected["run_id"]}')
+        require(status["context_delivered"], "resumed workstream context was not delivered")
+        require(status.get("native_session_id") == native_id, "resume linked to another native session")
+        context = json.loads(hook["stdout"]).get("hookSpecificOutput", {}).get("additionalContext", "")
+        # Same-native resume already owns its history; an empty portable delta
+        # is valid and must not be mistaken for failed context delivery.
+        history = json.dumps(server.call("thread/read", {"threadId": native_id, "includeTurns": True}))
+        require("SELECTED-WORKSTREAM-519" in history, "selected native history is missing")
+        require("FOREIGN-HANDOFF-734" not in history, "foreign handoff contaminated native history")
+        require("FOREIGN-HANDOFF-734" not in context, "foreign task's handoff leaked on resume")
+        require("STALE-DAEMON-CONTEXT" not in context, "stale daemon history leaked on resume")
+        other = memory_request(sandbox, f'/workstream/runs/{competing["run_id"]}')
+        require(other["state"] == "active" and not other["context_delivered"], "competing run was modified")
+        require(foreign_handoff_state(sandbox) == "open", "foreign handoff was consumed instead of preserved")
+        print("codex-concurrent-context: ambiguous startup stopped; exact native resume delivered only selected history and preserved the other run and handoff")
+    finally:
+        server.close()
+        for run in (selected, competing):
+            memory_request(sandbox, f'/workstream/runs/{run["run_id"]}/cancel', {})

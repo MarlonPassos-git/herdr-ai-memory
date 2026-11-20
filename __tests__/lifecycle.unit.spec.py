@@ -242,7 +242,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual((procfs.alive, len(api.calls)), (False, 1))
         self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
 
-    def test_codex_launches_with_no_daemon_are_verified_and_terminated(self):
+    def test_codex_launches_with_default_daemon_behavior_are_verified_and_terminated(self):
         for action, fresh, scoped in (("new", False, False), ("resume", False, False),
                                       ("resume", True, False), ("new", False, True),
                                       ("resume", False, True), ("resume", True, True)):

@@ -64,23 +64,23 @@ class CommandTests(unittest.TestCase):
                     self.assertEqual(argv[-1], agent)
                     self.assertEqual("--fresh" in argv, fresh)
 
-    def test_new_codex_launch_bypasses_shared_daemon(self):
-        """Codex receives the workaround after the managed harness argument."""
+    def test_new_codex_launch_uses_default_daemon_behavior(self):
+        """AI Memory 2.6+ recovers managed context with the shared daemon."""
         command = build_agent_command("new", "feature-1", "codex")
-        self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --executable codex --new feature-1 codex --no-daemon")
+        self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --executable codex --new feature-1 codex")
 
-    def test_fresh_codex_resume_bypasses_shared_daemon(self):
+    def test_fresh_codex_resume_uses_default_daemon_behavior(self):
         """Fresh mode starts a new native session in the same workstream."""
         command = build_agent_command("resume", "feature-1", "codex", fresh=True)
-        self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --executable codex --workstream feature-1 --fresh codex --no-daemon")
+        self.assertEqual(command, "env HERDR_AGENT=codex ai-memory run --executable codex --workstream feature-1 --fresh codex")
 
-    def test_codex_resume_preserves_workstream_name_and_bypasses_daemon(self):
+    def test_codex_resume_preserves_workstream_name_and_default_daemon_behavior(self):
         name = "feature; echo unexpected"
         command = build_agent_command("resume", name, "codex")
         self.assertEqual(shlex.split(command), [
             "env", "HERDR_AGENT=codex", "ai-memory", "run",
             "--executable", "codex",
-            "--workstream", name, "codex", "--no-daemon",
+            "--workstream", name, "codex",
         ])
 
     def test_other_harnesses_receive_no_codex_arguments(self):
@@ -99,7 +99,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(
             command,
             "env HERDR_AGENT=codex ai-memory run --executable codex --workspace eengs-6426 "
-            "--project herdr-ai-memory --workstream default --fresh codex --no-daemon",
+            "--project herdr-ai-memory --workstream default --fresh codex",
         )
 
     def test_all_launch_modes_set_executable_before_harness_to_skip_exit_menu(self):
@@ -108,7 +108,8 @@ class CommandTests(unittest.TestCase):
                 with self.subTest(agent=agent, action=action, fresh=fresh):
                     argv = shlex.split(build_agent_command(action, "feature", agent, fresh))
                     self.assertEqual(argv[4:6], ["--executable", executable])
-                    self.assertLess(argv.index("--executable"), len(argv) - (2 if agent == "codex" else 1))
+                    self.assertLess(argv.index("--executable"), len(argv) - 1)
+                    self.assertNotIn("--no-daemon", argv)
 
     def test_herdr_client_parses_split_and_builds_argv(self):
         response = subprocess.CompletedProcess([], 0, '{"result":{"pane":{"pane_id":"p2"}}}', "")
