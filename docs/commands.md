@@ -32,6 +32,8 @@ opens, `h`/`q` cancel, and `/` searches.
 |---|---|
 | `herdr-ai-memory` | Opens the picker inside Herdr, or opens/reconnects Herdr in the calling terminal |
 | `herdr-ai-memory --agent claude` | Chooses the initial picker agent for a new launch; reconnection keeps the existing agent |
+| `herdr-ai-memory --session trabalho` | Connects to or restarts the existing `trabalho` session |
+| `herdr-ai-memory --new-session experimento` | Creates a separate named session; refuses an existing name |
 | `herdr-ai-memory-close-workspace` | Finalizes the managed run and closes the workspace after success |
 | `python3 scripts/run_tests.py` | Runs the project's full suite |
 | `python3 scripts/run_e2e.py {list,build,<scenario>}` | Runs E2E scenarios with real Herdr and AI Memory in Docker (see `docs/e2e.md`) |
@@ -44,19 +46,41 @@ Herdr interface in that terminal, with the same picker, layout, Fresh, agent
 switching, palette, and worktree controls. Within an existing Herdr pane it
 opens the picker without nesting another interface.
 
-The first call without managed work opens one picker. Subsequent calls reconnect
-to the recorded work, preserving the run, panes, and agent even with `--agent`.
-Canonical Git checkout paths determine automatic session names; symlinks and
-subdirectories reconnect to the same checkout, while worktrees and homonymous
-directories stay distinct. A worktree already opened in a session reconnects
-there. If several recorded sessions or workspaces are valid, choose one in the
-terminal selector.
+The command reuses the only running Herdr session, opening a workspace for the
+checkout when needed. It does not create a separate session for every project.
+When several sessions are running, choose one in the terminal selector. Stopped
+sessions with recorded work for this checkout are also offered, so you can
+restart them. If none is running and this checkout has no recorded session,
+choose from the known stopped sessions; a fresh installation uses `default`.
+
+Use `--new-session NAME` to create a separate session deliberately, or
+`--session NAME` to connect to an existing one without the session selector.
+These two options are mutually exclusive and are available only outside Herdr.
+New names accept 1–64 ASCII letters, digits, dots, underscores, and hyphens,
+except `.` and `..`.
+
+The terminal reports the selected session. Session rows show their name,
+running/stopped state, and recorded workstreams for this checkout (or project
+names when the session has other managed work). Older automatic names are
+shortened for display while retaining a distinguishing hash. Workspace rows
+show workstream names, agents, and workspace IDs, for example
+`chrome_e (codex) [w7]`. Selection always targets the original server and
+workspace IDs.
+
+The first call without managed work opens one picker. Subsequent calls in the
+same session reconnect to recorded work, preserving the run, panes, and agent
+even with `--agent`. Canonical Git paths keep symlinks and subdirectories on the
+same checkout; worktrees and homonymous directories keep distinct workspaces.
 
 Use Herdr's configured detach shortcut (`Ctrl+b`, then `q`, by default).
 Closing the terminal also leaves the server and agent running.
 Use `herdr-ai-memory-close-workspace` through the configured
 Herdr shortcut to finalize work deliberately. After a full server stop,
 reopening uses the plugin's certified startup restore.
+Restore waits briefly for prompt subprocesses to finish and requires the same
+shell, workspace, pane, and checkout before resuming. A restore failure leaves
+the server running; retrying the command can reconcile the selected idle
+workspace after the cause is resolved.
 
 Partial pane context, unknown legacy ownership, unexpected topology, and
 bootstrap failures return an error while preserving existing work. Retry after

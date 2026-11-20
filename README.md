@@ -75,7 +75,9 @@ herdr-ai-memory
 ```
 
 In a standalone terminal, the launcher opens Herdr there and shows the workstream
-picker. Run it again to reconnect to the existing session and agent. Inside a
+picker, reusing a running session or asking which one to use. Create a separate
+session with `herdr-ai-memory --new-session NAME`, or choose an existing one
+directly with `--session NAME`. Run it again to reconnect to the session and agent. Inside a
 Herdr pane, it opens the picker directly. Use Herdr's configured detach shortcut
 to leave the interface and keep the work running. Closing the terminal also
 preserves it. To finalize the run and close the workspace, use

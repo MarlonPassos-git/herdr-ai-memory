@@ -176,9 +176,15 @@ spatial relationship of the `hdl` layout (pane to the left of the agent).
 
 ### Terminal bootstrap and server ownership
 
-`bootstrap.py` resolves the canonical checkout, finds any recorded owning
-session, and otherwise uses a readable name with a stable path hash. It starts
-the named headless server with an explicit `--session`, waits for the official
+`bootstrap.py` resolves the canonical checkout and reuses a running session.
+If several servers are running, or a stopped server owns recorded work for the
+checkout, the caller chooses the destination. With no candidates it offers known
+stopped sessions or starts `default` on a fresh installation. `--session NAME`
+selects an existing server; `--new-session NAME` deliberately creates a separate
+one. Existing automatic session names and socket ownership remain valid.
+Session rows show state and recorded work; workspace rows show workstream names
+and agents. A hidden ID field maps selections to original sockets/workspaces.
+It starts the headless server with an explicit `--session`, waits for the official
 startup hook, verifies workspace topology, opens the initial plugin popup, and
 attaches the UI with the calling terminal's descriptors. It never synthesizes
 pane environment variables or starts AI Memory outside the picker.
@@ -187,8 +193,9 @@ pane environment variables or starts AI Memory outside the picker.
 the resolved server target, and `LaunchRegistry` keys records by canonical API
 socket, checkout, and workstream. Registry writes hold an independent Linux file
 lock across read/modify/atomic-replace; checkout locks serialize launch and
-lifecycle operations. Bootstrap has a separate lock so startup restore can
-acquire the checkout lock. A pending picker token prevents repeated attaches
+lifecycle operations. Bootstrap has a separate global lock so discovery across
+checkouts cannot create duplicate servers and startup restore can acquire the
+checkout lock. A pending picker token prevents repeated attaches
 from opening another popup while the initial selection is still running.
 
 Old records remain unassigned until the original live process passes socket,
@@ -196,6 +203,11 @@ lease, argv, checkout, ancestry, pane, and agent certification. A conditional
 migration preserves concurrent changes. Cold restore skips unassigned records;
 topology or local pane ID coincidence alone cannot certify a server. All close
 events and restores use a session-scoped registry view.
+
+`pane_readiness.py` shares pane/checkout validation and bounded idle polling
+between lifecycle handoffs and cold restore. Restore pins the shell PID before
+preflight and refuses a replacement shell or a busy pane after the wait. It
+never interrupts a foreground command to make a restored pane available.
 
 ### Security and compatibility
 
