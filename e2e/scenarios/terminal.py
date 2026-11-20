@@ -27,12 +27,13 @@ def prepare_terminal(sandbox: Sandbox) -> Path:
     (config_dir / "config.toml").write_text(f'database_path = "{sandbox.database_path()}"\n', encoding="utf-8")
     sandbox.run(["ai-memory", "run", "--new", "smoke", "--executable", str(sandbox.bin / "codex"), "codex"],
                 cwd=sandbox.repo, env={"E2E_HARNESS_MODE": "exit"}, timeout=120)
-    sandbox.session = automatic_session_name(sandbox.repo)
+    sandbox.session = 'default'
     sandbox.env["HERDR_SESSION"] = sandbox.session
     return config_dir
 
 
-def open_terminal(sandbox: Sandbox, label: str, *, cwd=None, agent="codex", gate=None) -> TerminalClient:
+def open_terminal(sandbox: Sandbox, label: str, *, cwd=None, agent="codex", gate=None,
+                  session=None, new_session=None) -> TerminalClient:
     environment = {key: value for key, value in sandbox.env.items()
                    if key not in {"HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "HERDR_TAB_ID"}}
     # Deliberately poison both inherited selectors. The bootstrap must choose
@@ -41,7 +42,12 @@ def open_terminal(sandbox: Sandbox, label: str, *, cwd=None, agent="codex", gate
                        E2E_FZF_PICK="smoke", E2E_FZF_CALL_LOG=str(sandbox.root / "fzf-calls"))
     if gate:
         environment["E2E_FZF_GATE"] = str(gate)
-    return TerminalClient([sys.executable, str(ROOT / "bin" / "herdr-ai-memory"), "--agent", agent],
+    arguments = [sys.executable, str(ROOT / "bin" / "herdr-ai-memory"), "--agent", agent]
+    if session:
+        arguments.extend(['--session', session])
+    if new_session:
+        arguments.extend(['--new-session', new_session])
+    return TerminalClient(arguments,
                           cwd or sandbox.repo, environment, sandbox.logs / f"{label}.log")
 
 
@@ -112,7 +118,7 @@ def scenario_terminal_reconnect(sandbox: Sandbox) -> None:
 
 @scenario("terminal-restore")
 def scenario_terminal_restore(sandbox: Sandbox) -> None:
-    """Restart an automatically named server and prove its real startup hook restores the run."""
+    """Restart the default server and prove its real startup hook restores the run."""
     config_dir = prepare_terminal(sandbox)
     clients = []
     try:
@@ -123,7 +129,7 @@ def scenario_terminal_restore(sandbox: Sandbox) -> None:
         before = run_identity(sandbox)
         first.detach()
         sandbox.run(["herdr", "server", "stop"], timeout=30)
-        sandbox.wait_until("automatic server stop", lambda: "not running" in sandbox.run(
+        sandbox.wait_until("default server stop", lambda: "not running" in sandbox.run(
             ["herdr", "status", "server"], check=False).stdout)
         second = open_terminal(sandbox, "terminal-cold-restored", agent="claude")
         clients.append(second)
@@ -141,6 +147,40 @@ def scenario_terminal_restore(sandbox: Sandbox) -> None:
                 f"editor was not restored: {editor!r}")
         second.detach()
         print(f"terminal-restore: real startup hook restored editor and one Codex run {before!r} -> {after!r}")
+    finally:
+        for client in clients:
+            client.close()
+
+
+@scenario("terminal-shared-session")
+def scenario_terminal_shared_session(sandbox: Sandbox) -> None:
+    """Open another checkout in the running server without creating a session."""
+    config_dir = prepare_terminal(sandbox)
+    original = sandbox.repo
+    clients = []
+    try:
+        first = open_terminal(sandbox, "shared-first")
+        clients.append(first)
+        first_record = sandbox.wait_until("first checkout launch", lambda: record_for(sandbox, config_dir))
+        wait_wrapper_argv(sandbox, "codex")
+        before = run_identity(sandbox)
+        first.detach()
+        sandbox.repo = sandbox.root / "second-repo"
+        sandbox.repo.mkdir()
+        sandbox.init_repo()
+        sandbox.run(["ai-memory", "run", "--new", "smoke", "--executable", str(sandbox.bin / "codex"), "codex"],
+                    cwd=sandbox.repo, env={"E2E_HARNESS_MODE": "exit"}, timeout=120)
+        second = open_terminal(sandbox, "shared-second")
+        clients.append(second)
+        second_record = sandbox.wait_until("second checkout launch", lambda: record_for(sandbox, config_dir))
+        sandbox.wait_until("second checkout run", lambda: run_identity(sandbox))
+        require(second_record["herdr_session"] == first_record["herdr_session"], "another checkout created a session")
+        require(second_record["workspace_id"] != first_record["workspace_id"], "another checkout reused the first workspace")
+        require(run_identity(sandbox, checkout=original) == before, "another checkout changed the first run")
+        sessions = sandbox.run_json(["herdr", "session", "list", "--json"])["sessions"]
+        require(len([row for row in sessions if row["running"]]) == 1, f"expected one running server: {sessions!r}")
+        second.detach()
+        print("terminal-shared-session: two checkouts reused one server with separate workspaces and stable first run")
     finally:
         for client in clients:
             client.close()
@@ -202,12 +242,12 @@ def scenario_terminal_manual(sandbox: Sandbox) -> None:
 
 @scenario("terminal-lifecycle")
 def scenario_terminal_lifecycle(sandbox: Sandbox) -> None:
-    """Exercise cancel, Fresh, palette switching, and graceful close in an automatic session."""
+    """Exercise cancel, Fresh, palette switching, and graceful close in the default session."""
     from e2e.support import LaunchFixture, picker_env
     config_dir = prepare_terminal(sandbox)
     client = open_terminal(sandbox, "terminal-lifecycle")
     try:
-        record = sandbox.wait_until("automatic launch record", lambda: record_for(sandbox, config_dir), timeout=60)
+        record = sandbox.wait_until("default launch record", lambda: record_for(sandbox, config_dir), timeout=60)
         wait_wrapper_argv(sandbox, "codex")
         before = run_identity(sandbox)
         panes = sandbox.list_panes(record["workspace_id"])
@@ -272,7 +312,7 @@ def scenario_session_isolation(sandbox: Sandbox) -> None:
         sandbox.session = automatic_session_name(sandbox.repo)
         sessions.append(sandbox.session)
         sandbox.env["HERDR_SESSION"] = sandbox.session
-        second = open_terminal(sandbox, "isolation-second")
+        second = open_terminal(sandbox, "isolation-second", new_session=sandbox.session)
         clients.append(second)
         second_record = sandbox.wait_until("second session launch", lambda: record_for(sandbox, config_dir), timeout=60)
         sandbox.wait_until("second session active run", lambda: run_identity(sandbox), timeout=60)
@@ -285,7 +325,7 @@ def scenario_session_isolation(sandbox: Sandbox) -> None:
         sandbox.run(["herdr", "server", "stop"], timeout=30)
         sandbox.wait_until("second server stop", lambda: "not running" in sandbox.run(
             ["herdr", "status", "server"], check=False).stdout)
-        restored = open_terminal(sandbox, "isolation-restored")
+        restored = open_terminal(sandbox, "isolation-restored", session=sandbox.session)
         clients.append(restored)
         after_second = sandbox.wait_until("second session restored run", lambda: run_identity(sandbox)
                                          if run_identity(sandbox)[0] != before_second[0] else None, timeout=60)

@@ -227,8 +227,11 @@ class Sandbox:
         return self.run_json(["herdr", "pane", "list", "--workspace", workspace_id])["result"]["panes"]
 
     def socket_path(self) -> Path:
-        """Return the named-session API socket inside the sandbox HOME."""
-        return self.home / ".config" / "herdr" / "sessions" / self.session / "herdr.sock"
+        """Discover the API socket for either the default or a named session."""
+        rows = self.run_json(["herdr", "session", "list", "--json"])["sessions"]
+        matches = [row for row in rows if row["name"] == self.session]
+        require(len(matches) == 1, f"expected one session named {self.session!r}: {rows!r}")
+        return Path(matches[0]["socket_path"])
 
     def close_popup(self) -> dict | None:
         """Close the active Herdr popup through the raw socket API, if any."""
