@@ -1,5 +1,8 @@
 # Configuration
 
+The workstation's temporary Herdr fork preference and rollback procedure are
+recorded in [Local Herdr fork preference](local-fork.md).
+
 The plugin reads `config.toml` from the directory returned by
 `herdr plugin config-dir marlonpassos.herdr-ai-memory`. The local installer
 creates the file with the default values when it does not exist.
