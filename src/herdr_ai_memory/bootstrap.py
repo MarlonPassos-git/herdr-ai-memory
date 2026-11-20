@@ -16,6 +16,7 @@ from .errors import PluginError
 from .lifecycle import RunTerminator
 from .locking import file_lock
 from .preflight import require_database, require_executables
+from .pane_readiness import _is_idle_shell, _require_pane
 from .processes import ProcfsInspector, parse_local_lease_pid
 from .projects import record_scope, resolve_project_scope
 from .registry import LaunchRegistry
@@ -23,7 +24,7 @@ from .scope import resolve_checkout_root
 from .sessions import (
     HerdrSession, automatic_session_name, checkout_lock_path, list_sessions, session_from_row,
 )
-from .startup import StartupRestorer, _is_idle_shell, _require_pane
+from .startup import StartupRestorer
 
 STARTUP_TIMEOUT = 30
 

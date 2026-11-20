@@ -10,6 +10,7 @@ from .commands import HerdrClient, build_agent_command
 from .config import load_config
 from .database import WorkstreamRepository
 from .errors import PluginError
+from .pane_readiness import SHELL_READY_ATTEMPTS, _is_idle_shell, _require_pane, require_idle_pane
 from .processes import ProcfsInspector, parse_local_lease_pid
 from .registry import LaunchRecord, LaunchRegistry
 from .projects import ProjectSelectionRequired, record_scope, resolve_project_scope
@@ -106,11 +107,8 @@ class StartupRestorer:
                 if scope.project_id != record.ai_memory_project_id:
                     record = replace(record, ai_memory_project_id=scope.project_id)
             self._release_stale_run(record, checkout)
-            _require_pane(self.herdr.list_panes(record.workspace_id), record.pane_id, checkout)
-            current_info = self.herdr.process_info(record.pane_id)
-            if (current_info.get("shell_pid") != initial_info.get("shell_pid")
-                    or not _is_idle_shell(current_info)):
-                raise PluginError(f"pane {record.pane_id!r}: expected the same idle shell after restore preflight")
+            require_idle_pane(self.herdr, record.workspace_id, record.pane_id, checkout,
+                              idle_attempts=SHELL_READY_ATTEMPTS, shell_pid=initial_info["shell_pid"])
             if record.ai_memory_project_id is not None:
                 self.registry.save(record)
             command = build_agent_command(
@@ -120,8 +118,10 @@ class StartupRestorer:
             )
             self.herdr.run(agent_pane["pane_id"], command)
             self.herdr.report_workstream(record.pane_id, record.workstream_name)
-        if _is_idle_shell(self.herdr.process_info(editor_pane["pane_id"])):
-            _require_pane(self.herdr.list_panes(record.workspace_id), editor_pane_id, checkout)
+        editor_info = self.herdr.process_info(editor_pane_id)
+        if _is_idle_shell(editor_info):
+            require_idle_pane(self.herdr, record.workspace_id, editor_pane_id, checkout,
+                              idle_attempts=SHELL_READY_ATTEMPTS, shell_pid=editor_info.get("shell_pid"))
             self.herdr.run(editor_pane["pane_id"], "nvim .")
 
     def _release_stale_run(self, record: LaunchRecord, checkout: Path) -> None:
@@ -146,33 +146,3 @@ class StartupRestorer:
                 f"managed run process {wrapper_pid}: expected absent process before pane rehydration",
             )
         self.api.cancel(identity)
-
-
-def _require_pane(panes: list[dict], pane_id: str, checkout: Path) -> dict:
-    matches = [pane for pane in panes if pane.get("pane_id") == pane_id]
-    if len(matches) != 1:
-        raise PluginError(f"pane {pane_id!r}: expected exactly one pane in restored workspace")
-    pane = matches[0]
-    raw_cwd = pane.get("cwd")
-    if not isinstance(raw_cwd, str) or not raw_cwd:
-        raise PluginError(f"pane {pane_id!r} cwd {raw_cwd!r}: expected checkout path")
-    try:
-        pane_cwd = Path(raw_cwd).resolve(strict=True)
-    except OSError as error:
-        raise PluginError(f"pane {pane_id!r} cwd {raw_cwd!r}: expected existing path") from error
-    if pane_cwd != checkout:
-        raise PluginError(f"pane {pane_id!r} cwd {pane_cwd}: expected checkout {checkout}")
-    return pane
-
-
-def _is_idle_shell(process_info: dict) -> bool:
-    shell_pid = process_info.get("shell_pid")
-    foreground_group = process_info.get("foreground_process_group_id")
-    foreground = process_info.get("foreground_processes")
-    if not isinstance(shell_pid, int) or foreground_group not in {None, shell_pid}:
-        return False
-    if not isinstance(foreground, list):
-        return False
-    # Herdr 0.8 reports the interactive shell itself as the foreground process
-    # of an idle pane; only that exact shell (or an empty list) means idle.
-    return all(isinstance(entry, dict) and entry.get("pid") == shell_pid for entry in foreground)
