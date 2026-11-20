@@ -9,6 +9,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- Add `codex-concurrent-context` E2E coverage for ambiguous shared-daemon startup,
+  exact native-session resume, and isolation from another task's project handoff.
 - Recover ambiguous AI Memory project names through an explicit project choice
   on AI Memory 3.3+. Remember the UUID per checkout and server, and preserve it
   through launch, resume, Fresh, switching, close and cold restore.
@@ -22,6 +24,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Changed
 
+- Reuse running Herdr sessions across checkouts instead of creating one per
+  project. Offer explicit session choices and `--new-session NAME` /
+  `--session NAME`, with readable state, workstream, and agent labels.
+- Require AI Memory 2.6.0+ and launch Codex with its default daemon behavior,
+  relying on upstream shared-daemon context recovery. Existing launches with
+  `--no-daemon` remain supported for lifecycle operations.
 - Standardized all project text in English: documentation, plugin UI strings,
   test expectations, and managed keybinding descriptions.
 - Bind launch provenance, actions, close hooks, and cold restore to the owning
@@ -32,6 +40,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- Wait for transient shell prompt activity during cold restore while preserving
+  shell, pane, workspace, and checkout validation. Explain that a failed startup
+  leaves the server available for a reconnection attempt.
 - Defer cold restore when a project name still needs a choice, and reconcile
   its recorded idle panes after selection. Finalize ID-pinned orphan sessions
   through the official run-bound SessionEnd hook without resolving an ambiguous
@@ -56,8 +67,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   its launch record, allowing Fresh restart without weakening process validation.
 - Ignore mouse, focus, and arrow escape sequences while dismissing action errors,
   preventing terminal events from appearing as raw text in the popup.
-- Temporarily launch Codex with `--no-daemon` so shared daemon hooks cannot
-  reuse a finished run's identity and skip AI Memory workstream context.
 - Accept the Codex `--no-daemon` launch option during lifecycle certification
   so Fresh restart can terminate the verified run before relaunching it.
 - Select each harness's canonical `--executable` so AI Memory 2.6's post-run
@@ -66,6 +75,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Known issues
 
+- Official AI Memory 3.4.2/3.4.3 can deliver another task's project handoff when
+  shared-daemon startup recovery has multiple eligible runs in one checkout
+  ([upstream #2194](https://github.com/akitaonrails/ai-memory/issues/2194)).
+  `codex-concurrent-context` detects this failure and records startup observations;
+  the plugin keeps using the official binary.
 - The README demo GIF (`docs/assets/picker.gif`) still shows the Portuguese UI
   and needs to be re-recorded.
 
