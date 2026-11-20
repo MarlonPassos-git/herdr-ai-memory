@@ -291,8 +291,4 @@ def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
     if fresh and action == "resume":
         argv.append("--fresh")
     argv.append(agent)
-    if agent == "codex":
-        # Keep older AI Memory installs isolated from stale shared-daemon run
-        # identity. AI Memory 2.6 fixes this (akitaonrails/ai-memory#987).
-        argv.append("--no-daemon")
     return shlex.join(argv)

@@ -268,7 +268,7 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
     if record.ai_memory_workspace is not None:
         expected_commands.update(_workspace_run_commands(record, identity.agent))
     if identity.agent == "codex":
-        # Accept the launcher's daemon workaround without allowing arbitrary
+        # Accept legacy launches with the daemon workaround without allowing arbitrary
         # native arguments or changing the certified managed-run scope.
         expected_commands.update({(*argv, "--no-daemon") for argv in expected_commands})
     executable = HARNESS_EXECUTABLES.get(identity.agent)
