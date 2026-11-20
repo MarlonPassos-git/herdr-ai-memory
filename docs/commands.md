@@ -279,10 +279,15 @@ with `--new <name>`. The chosen agent applies to new, resume, and Fresh,
 including a switch after confirmed termination of an active run. `--agent`
 defines the initial selection; without the argument, the configuration decides.
 The plugin does not accept arbitrary native arguments or `--yolo`. Codex
-launches temporarily append `--no-daemon` after `codex` for new, resumed, Fresh,
-and switched sessions. AI Memory 2.6.0 fixes shared-daemon continuity
-([#987](https://github.com/akitaonrails/ai-memory/pull/987)); the plugin keeps
-this isolation for compatibility with older supported installations.
+launches use the default daemon behavior for new, resumed, Fresh, and switched
+sessions. The minimum supported AI Memory version, 2.6.0, fixes shared-daemon
+recovery for a single eligible run
+([#987](https://github.com/akitaonrails/ai-memory/issues/987)). With multiple
+eligible runs in one checkout, official AI Memory 3.4.2 and 3.4.3 can still
+deliver an unrelated project handoff
+([#2194](https://github.com/akitaonrails/ai-memory/issues/2194)). The plugin uses
+the official binary and does not install a patched build. Legacy launches with
+`--no-daemon` remain certifiable for lifecycle operations.
 
 The layout reproduces `hdl`: 85% top, 15% bottom terminal, 70% editor of the top,
 and 30% agent. The original pane starts `nvim .`; the right pane receives

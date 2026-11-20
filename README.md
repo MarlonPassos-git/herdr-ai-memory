@@ -30,7 +30,7 @@
 - Linux
 - [Herdr](https://herdr.dev/) >= 0.8.0
 - [Python](https://www.python.org/) >= 3.11
-- [AI Memory](https://github.com/akitaonrails/ai-memory) >= 2.0.1
+- [AI Memory](https://github.com/akitaonrails/ai-memory) >= 2.6.0
 - [fzf](https://github.com/junegunn/fzf) >= 0.74
 - [Neovim](https://neovim.io/)
 

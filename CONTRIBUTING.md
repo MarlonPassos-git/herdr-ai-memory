@@ -9,7 +9,7 @@ install and use it, see the [README](README.md) and the
 - Linux;
 - Python 3.11+ — the project uses the standard library only, without third-party
   dependencies;
-- Herdr 0.8+ and AI Memory 2.0.1+ to exercise the plugin manually;
+- Herdr 0.8+ and AI Memory 2.6.0+ to exercise the plugin manually;
 - Neovim, fzf 0.74+, and the chosen harness on `PATH` (`codex` by default) for
   the full workflows.
 
@@ -249,13 +249,17 @@ endpoint.
 
 ### AI Memory 2.6 integration review
 
+The later [AI Memory 3.4 review](docs/ai-memory-3.4-review.md) records the
+concurrent-run context incident and the upstream correction required to keep
+shared-daemon startup isolated between tasks.
+
 Reviewed the installed 2.6.1 CLI and the 2.6.2 release on 2026-10-09. The
-plugin still supports AI Memory 2.0.1+; these findings do not raise that minimum.
+plugin now requires AI Memory 2.6.0+ for shared-daemon context recovery.
 
 | Surface | Integration decision |
 | --- | --- |
 | Post-run harness menu ([#975](https://github.com/akitaonrails/ai-memory/pull/975)) | Launch with the canonical `--executable` from the existing harness map. This is the documented way to keep custom-executable runs from offering the menu, so the plugin can restart or switch without waiting and escalating. The option predates 2.6. |
-| Codex shared-daemon recovery ([#987](https://github.com/akitaonrails/ai-memory/pull/987)) | 2.6.0 recovers the sole eligible live run within the authorized checkout and operator scope. Keep `--no-daemon` for older supported installations; remove it when the minimum becomes 2.6.0+. |
+| Codex shared-daemon recovery ([#987](https://github.com/akitaonrails/ai-memory/issues/987)) | 2.6.0 recovers the sole eligible live run within the authorized checkout and operator scope. Launch Codex with its default daemon behavior; certify legacy launches with `--no-daemon` for lifecycle operations. Multiple eligible runs can still receive unrelated handoffs on official 3.4.2/3.4.3 ([#2194](https://github.com/akitaonrails/ai-memory/issues/2194)); the concurrent native scenario remains a failing upstream regression, not a dependency on a custom build. |
 | `workstreams --json` / `POST /workstream/recent` | Keep the official CLI for selectable-name checks and SQLite for active-run discovery. The public summaries lack run IDs, lease owners, lease expiry, and checkout paths. Calling HTTP directly also requires repository/worktree fingerprints already owned by the CLI. |
 | `GET /workstream/runs/{id}` and `POST .../cancel` | Keep the official status-before-cancel flow. Cancellation releases a lease; it does not stop the local process or import its transcript. Process and pane certification remain necessary. |
 | `finalize-session --session-id` | Keep exact-ID finalization for recorded orphan recovery. It owns session scope, operator filtering, and synthetic SessionEnd delivery, avoiding a second implementation in the plugin. |
