@@ -1,3 +1,4 @@
+import os
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -123,7 +124,8 @@ class ResumeInPaneTests(unittest.TestCase):
                 return [{"pane_id": "p1", "cwd": str(Path.cwd())}]
 
             def process_info(self, pane_id):
-                return {"shell_pid": 100, "foreground_process_group_id": 100, "foreground_processes": []}
+                return {"shell_pid": os.getpid(), "foreground_process_group_id": os.getpid(),
+                        "foreground_processes": []}
 
             def run(self, pane_id, command):
                 runs.append((pane_id, command))
@@ -165,9 +167,9 @@ class ShellHandoffTests(unittest.TestCase):
                              session_id="/tmp/herdr-tests.sock")
         self.client = Mock()
         self.client.list_panes.return_value = [{"pane_id": "p1", "cwd": str(self.checkout)}]
-        self.idle = {"shell_pid": 100, "foreground_process_group_id": 100,
-                     "foreground_processes": [{"pid": 100}]}
-        self.preparing_prompt = {**self.idle, "foreground_processes": [{"pid": 100}, {"pid": 101}]}
+        self.idle = {"shell_pid": os.getpid(), "foreground_process_group_id": os.getpid(),
+                     "foreground_processes": [{"pid": os.getpid()}]}
+        self.preparing_prompt = {**self.idle, "foreground_processes": [{"pid": os.getpid() + 1}]}
         self.sleeper = Mock()
 
     def test_certified_handoff_waits_for_prompt_subprocess_to_finish(self):

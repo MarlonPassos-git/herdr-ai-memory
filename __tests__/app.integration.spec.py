@@ -13,6 +13,14 @@ from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 from herdr_ai_memory.sessions import HerdrSession
 
 
+def add_worktree(root, checkout, branch):
+    subprocess.run(["git", "init", "-b", "main", str(root)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                    "commit", "--allow-empty", "-m", "Initial"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(root), "worktree", "add", "-b", branch, str(checkout)],
+                   check=True, capture_output=True)
+
+
 class FakeRepository:
     def __init__(self, database_path):
         """Accept same construction boundary as real repository."""
@@ -43,7 +51,7 @@ class FakeSelector:
         """Record picker agent configuration."""
         self.__class__.settings = settings
 
-    def choose(self, workstreams, duplicate_check):
+    def choose(self, workstreams, duplicate_check, *, existing_worktrees=()):
         """Return scenario-controlled selection."""
 
         return self.selection
@@ -52,7 +60,7 @@ class FakeSelector:
 class TerminateThenCancelSelector(FakeSelector):
     calls = 0
 
-    def choose(self, workstreams, duplicate_check):
+    def choose(self, workstreams, duplicate_check, *, existing_worktrees=()):
         """Terminate once, then prove refreshed picker iteration."""
         self.__class__.calls += 1
         return Selection("terminate", "feature") if self.calls == 1 else Selection("cancel")
@@ -61,7 +69,7 @@ class TerminateThenCancelSelector(FakeSelector):
 class RestartThenCancelSelector(FakeSelector):
     calls = 0
 
-    def choose(self, workstreams, duplicate_check):
+    def choose(self, workstreams, duplicate_check, *, existing_worktrees=()):
         """Request Fresh restart once, then leave after a failed termination."""
         self.__class__.calls += 1
         if self.calls == 1:
@@ -107,6 +115,9 @@ class RecordingWorktreeClient:
         """Accept same Herdr boundary used by production flow."""
         self.executable = executable
 
+    def worktree_source(self, repository_root):
+        return "workspace-1"
+
     def create_worktree(self, workspace_id, branch):
         """Record requested source and return scenario target."""
         self.created.append((workspace_id, branch))
@@ -130,7 +141,7 @@ class FakeLayout:
 
         self.client = client
 
-    def apply(self, pane, tab, cwd, command, after_agent_start=lambda pane_id: None):
+    def apply(self, pane, tab, cwd, command, after_agent_start=lambda pane_id: None, *, before_agent_start=lambda pane_id: None):
         """Record observable layout launch request."""
 
         self.calls.append((pane, tab, cwd, command))
@@ -143,7 +154,7 @@ class FailingWorktreeLayout:
         """Accept production layout construction boundary."""
         self.client = client
 
-    def apply(self, pane, tab, cwd, command, after_agent_start=lambda pane_id: None):
+    def apply(self, pane, tab, cwd, command, after_agent_start=lambda pane_id: None, *, before_agent_start=lambda pane_id: None):
         """Model layout failure after worktree creation."""
         raise PluginError(f"worktree layout {cwd}: expected successful launch")
 
@@ -406,7 +417,7 @@ class AppFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             checkout = root / "fix-login"
-            checkout.mkdir()
+            add_worktree(root, checkout, "fix/login")
             database = root / "memory.sqlite"
             database.touch()
             FakeSelector.selection = Selection(
@@ -442,7 +453,7 @@ class AppFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             checkout = root / "failed"
-            checkout.mkdir()
+            add_worktree(root, checkout, "failed")
             database = root / "memory.sqlite"
             database.touch()
             FakeSelector.selection = Selection("new", "failed", worktree_branch="failed")
@@ -465,7 +476,7 @@ class AppFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             linked = root / "aaa"
-            linked.mkdir()
+            add_worktree(root, linked, "aaa")
             database = root / "memory.sqlite"
             database.touch()
             FakeSelector.selection = Selection("resume", "aaa", checkout_root=linked)
@@ -478,13 +489,40 @@ class AppFlowTests(unittest.TestCase):
                 require_executables=Mock(), require_database=Mock(),
                 resolve_picker_harnesses=Mock(return_value=("codex",)),
                 resolve_scope=Mock(return_value=ProjectScope("default", "project", root)),
-                linked_worktree_roots=Mock(return_value=(root, linked)),
                 WorkstreamRepository=FakeRepository, WorkstreamSelector=FakeSelector,
                 HerdrClient=RecordingWorktreeClient, LayoutBuilder=FakeLayout,
             ):
                 status = run_picker(self.picker_environment(directory))
         self.assertEqual((status, RecordingWorktreeClient.opened), (0, [("workspace-1", linked)]))
         self.assertEqual((FakeLayout.calls[0][2], RecordingWorktreeClient.focused), (linked, ["w2"]))
+
+    def test_open_worktree_refuses_a_checkout_removed_during_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            linked = root / "external"
+            add_worktree(root, linked, "external")
+            database = root / "memory.sqlite"
+            client = Mock()
+            wait = Mock()
+            class RemovingSelector(FakeSelector):
+                def choose(self, workstreams, duplicate_check, *, existing_worktrees=()):
+                    chosen, = existing_worktrees
+                    linked.rename(root / "moved")
+                    return Selection("open_worktree", checkout_root=chosen.checkout.root)
+
+            with patch.multiple(
+                "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(database)),
+                require_executables=Mock(), require_database=Mock(),
+                resolve_picker_harnesses=Mock(return_value=("codex",)),
+                WorkstreamRepository=FakeRepository, WorkstreamSelector=RemovingSelector,
+                HerdrClient=Mock(return_value=client), wait_for_enter=wait,
+            ), patch("sys.stderr") as stderr:
+                status = run_picker(self.picker_environment(directory))
+            self.assertEqual(status, 1)
+            self.assertEqual(client.mock_calls, [])
+            self.assertIn(f"unavailable; expected checkout {linked}",
+                          "".join(call.args[0] for call in stderr.write.call_args_list))
+            self.assertFalse((root / "launches.json").exists())
 
     def test_fresh_restart_terminates_before_launching_new_session(self):
         with tempfile.TemporaryDirectory() as directory:

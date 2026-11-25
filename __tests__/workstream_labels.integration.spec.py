@@ -63,7 +63,7 @@ class WorkstreamLabelTests(unittest.TestCase):
     def launch(self):
         _launch_at_target(
             Selection("new", "my-workstream"), self.registry, "editor-pane", "t1", "w1",
-            self.checkout, ProjectScope("team", "project", self.checkout), "codex", self.client,
+            self.checkout, ProjectScope("team", "project", self.checkout), "codex", self.client, None,
         )
 
     def test_new_workstream_labels_only_its_agent_pane_after_launch(self):

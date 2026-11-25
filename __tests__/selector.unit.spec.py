@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from herdr_ai_memory.models import Workstream
+from herdr_ai_memory.worktrees import GitCheckout, GitWorktree
 from herdr_ai_memory.selector import (
     WorkstreamSelector, agent_fzf_arguments, fzf_arguments, render_rows, validate_new_name,
 )
@@ -44,6 +45,18 @@ class SelectorTests(unittest.TestCase):
         )
         self.assertEqual(selected.checkout_root, checkout)
         self.assertIn("[aaa]", render_rows([row])[1])
+
+    def test_detached_worktree_can_be_opened_without_any_workstreams(self):
+        root = Path("/codex/café checkout")
+        repo = Path("/projects/example")
+        worktree = GitWorktree(GitCheckout(root, repo / ".git", "repository"),
+                               None, "123456789abc123456789abc", repo)
+        executor = QueueExecutor(["x\n__worktree_0\tOpen\n", "enter\n__worktree_0\tOpen\n"])
+        selected = WorkstreamSelector(executor).choose([], lambda _: False, existing_worktrees=(worktree,))
+        self.assertEqual((selected.action, selected.checkout_root), ("open_worktree", root))
+        picker_input = executor.calls[0][1]["input"]
+        for label in ("Open existing worktree", "detached 123456789abc", str(root), str(repo)):
+            self.assertIn(label, picker_input)
 
     def test_resume_cancel_and_new_retry_flows(self):
         row = Workstream("feature", "codex", 1_000_000, False)

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 import select
 import shlex
 import shutil
@@ -11,6 +14,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+from threading import Thread
 import time
 from urllib.parse import urlencode
 import urllib.request
@@ -20,6 +24,7 @@ from pathlib import Path
 from e2e.registry import scenario
 from e2e.sandbox import E2EFailure, Sandbox, require
 from e2e.config import ROOT
+from e2e.support import launch_registry_rows, picker_env, prepare_launch_sandbox
 
 sys.path.insert(0, str(ROOT / "src"))
 from herdr_ai_memory.ai_memory_api import AiMemoryRunClient
@@ -93,9 +98,14 @@ class CodexAppServer:
         self.process.stdout.close()
 
 
-def install_recorded_hook(sandbox: Sandbox, executable: str) -> Path:
+def install_recorded_hook(sandbox: Sandbox, executable: str, *,
+                          base_url: str = "http://127.0.0.1:9",
+                          repo_root: bool = False) -> Path:
     """Install real native hooks and record SessionStart output unchanged."""
-    sandbox.run(["ai-memory", "install-hooks", "--agent", "codex", "--apply"])
+    command = ["ai-memory", "install-hooks", "--agent", "codex", "--apply"]
+    if repo_root:
+        command.extend(["--project-strategy", "repo-root"])
+    sandbox.run(command)
     hooks_path = sandbox.home / ".codex" / "hooks.json"
     hooks = json.loads(hooks_path.read_text(encoding="utf-8"))
     session_hook = hooks["hooks"]["SessionStart"][0]["hooks"][0]
@@ -110,6 +120,7 @@ def install_recorded_hook(sandbox: Sandbox, executable: str) -> Path:
         "    log.write(json.dumps({\n"
         "        'supplied_run': os.environ.get('AI_MEMORY_RUN_ID'),\n"
         "        'session': json.loads(payload).get('session_id'),\n"
+        "        'cwd': json.loads(payload).get('cwd'),\n"
         "        'stdout': result.stdout, 'stderr': result.stderr,\n"
         "        'returncode': result.returncode,\n"
         "    }) + '\\n')\n"
@@ -124,7 +135,7 @@ def install_recorded_hook(sandbox: Sandbox, executable: str) -> Path:
         'model_provider = "hook-test"\n'
         '[model_providers.hook-test]\n'
         'name = "Isolated hook test"\n'
-        'base_url = "http://127.0.0.1:9"\n'
+        f'base_url = {json.dumps(base_url)}\n'
         'wire_api = "responses"\n'
         'requires_openai_auth = false\n'
     )
@@ -378,3 +389,136 @@ def scenario_codex_concurrent_context(sandbox: Sandbox) -> None:
         server.close()
         for run in (selected, competing):
             memory_request(sandbox, f'/workstream/runs/{run["run_id"]}/cancel', {})
+
+
+class GitContextModel(BaseHTTPRequestHandler):
+    """Record the directory Codex exposes to a model over the Responses API."""
+
+    def log_message(self, *_args):
+        pass
+
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        messages = [part.get("text", "") for item in request["input"]
+                    for part in item.get("content", []) if isinstance(part, dict)]
+        contexts = [match for message in messages
+                    for match in re.findall(r"<environment_context>\s*<cwd>(.*?)</cwd>", message)]
+        for prompt in self.server.prompts:
+            if prompt in messages and contexts:
+                self.server.contexts[prompt] = contexts[-1]
+        reply = {"type": "message", "id": f"msg_{uuid.uuid4().hex}", "role": "assistant",
+                 "content": [{"type": "output_text", "text": "Git context received.", "annotations": []}],
+                 "status": "completed"}
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for event in (
+            {"type": "response.output_item.done", "output_index": 0, "item": reply},
+            {"type": "response.completed", "response": {"id": f"resp_{uuid.uuid4().hex}", "output": [reply]}},
+        ):
+            self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+
+
+@scenario("codex-worktree-context")
+def scenario_codex_worktree_context(sandbox: Sandbox) -> None:
+    """Launch and resume real Codex in Herdr and verify its model and shell context."""
+    executable = real_codex(sandbox)
+    fixture = prepare_launch_sandbox(sandbox)
+    fake = sandbox.bin / "codex"
+    fake.unlink()
+    fake.symlink_to(executable)
+    with ThreadingHTTPServer(("127.0.0.1", 0), GitContextModel) as model:
+        model.prompts = ("Identify the active Git checkout, repository and branch.",
+                         "Check the active Git context again.")
+        model.contexts = {}
+        worker = Thread(target=model.serve_forever, daemon=True)
+        worker.start()
+        try:
+            evidence = install_recorded_hook(sandbox, executable, repo_root=True,
+                                             base_url=f"http://127.0.0.1:{model.server_port}")
+            config = sandbox.home / ".codex" / "config.toml"
+            with config.open("a") as handle:
+                pilot = sandbox.home / ".herdr" / "worktrees" / sandbox.repo.name / "pilot"
+                for root in (sandbox.repo, pilot):
+                    handle.write(f'\n[projects.{json.dumps(str(root))}]\ntrust_level = "trusted"\n')
+            _run_codex_worktree_context(sandbox, fixture, model, evidence)
+        finally:
+            model.shutdown()
+            worker.join()
+
+
+def _run_codex_worktree_context(sandbox, fixture, model, evidence):
+    picker = [sys.executable, str(ROOT / "scripts/herdr-ai-memory-picker")]
+    sandbox.run(picker, cwd=sandbox.repo,
+                env=picker_env(sandbox, fixture, E2E_FZF_PICK="__new__", E2E_FZF_KEYS="w,enter",
+                               E2E_FZF_KEY_FILE=str(sandbox.root / "codex-worktree-keys")),
+                input="pilot\n\n", timeout=30)
+    record = launch_registry_rows(sandbox, fixture, "pilot")[0]
+    checkout = Path(record["checkout_root"])
+    pane = record["pane_id"]
+    git_common = sandbox.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                             cwd=sandbox.repo).stdout.strip()
+
+    def submit(text, visible=None):
+        sandbox.run(["herdr", "pane", "send-text", pane, text])
+        sandbox.run(["herdr", "pane", "wait-output", pane, "--source", "visible",
+                     "--match", visible or text.lstrip("!").split()[0], "--timeout", "5000"])
+        sandbox.run(["herdr", "pane", "send-keys", pane, "right", "enter"])
+
+    def run_turn(prompt):
+        ready = sandbox.run(["herdr", "pane", "wait-output", pane, "--source", "visible",
+                             "--match", "›", "--timeout", "15000"], check=False)
+        if ready.returncode:
+            screen = sandbox.run(["herdr", "pane", "read", pane, "--source", "recent-unwrapped"]).stdout
+            raise E2EFailure(f"Codex did not reach its prompt: {screen}")
+        submit(prompt)
+        try:
+            observed = sandbox.wait_until("Codex model context", lambda: model.contexts.get(prompt), timeout=12)
+        except E2EFailure as error:
+            screen = sandbox.run(["herdr", "pane", "read", pane, "--source", "recent-unwrapped"]).stdout
+            raise E2EFailure(f"{error}\n{screen}") from error
+        require(observed == str(checkout), f"Codex model context {observed!r}: expected {checkout}")
+        sandbox.run(["herdr", "pane", "wait-output", pane, "--source", "visible",
+                     "--match", "Git context received.", "--timeout", "5000"])
+
+    def check_native_shell(marker):
+        # Keep the expected result on one terminal line even in a narrow split.
+        expected = hashlib.sha256(f"{checkout}\n{git_common}\npilot\n{marker}\n".encode()).hexdigest()[:12]
+        submit("!{ git rev-parse --show-toplevel --path-format=absolute --git-common-dir; "
+               "git symbolic-ref --quiet --short HEAD || git rev-parse HEAD; "
+               f"printf '%s\\n' {marker}; }} | sha256sum | cut -c1-12", visible="git")
+        sandbox.run(["herdr", "pane", "wait-output", pane, "--source", "recent-unwrapped",
+                     "--match", expected, "--timeout", "5000"])
+
+    run_turn(model.prompts[0])
+    check_native_shell("first")
+    first = json.loads(evidence.read_text().splitlines()[-1])
+    require(first["cwd"] == str(checkout) and first["supplied_run"],
+            f"first Codex SessionStart used the wrong checkout or lacked a managed run: {first!r}")
+    first_status = memory_request(sandbox, f"/workstream/runs/{first['supplied_run']}")
+    require(first_status["context_delivered"] and first_status["native_session_id"] == first["session"],
+            "AI Memory did not bind the initial Codex session to its managed run")
+    submit("/exit")
+    sandbox.wait_until("first Codex run finished",
+                       lambda: memory_request(sandbox, f"/workstream/runs/{first['supplied_run']}")["state"] != "active")
+    sandbox.run(picker, cwd=sandbox.repo,
+                env=picker_env(sandbox, fixture, E2E_FZF_PICK="pilot", E2E_FZF_KEYS="f,enter",
+                               E2E_FZF_KEY_FILE=str(sandbox.root / "codex-resume-keys")),
+                timeout=30)
+    run_turn(model.prompts[1])
+    check_native_shell("resumed")
+    resumed = json.loads(evidence.read_text().splitlines()[-1])
+    require(resumed["session"] == first["session"] and resumed["cwd"] == str(checkout),
+            f"Codex resumed a different chat or checkout: {first!r} -> {resumed!r}")
+    with sqlite3.connect(sandbox.database_path().as_uri() + "?mode=ro", uri=True) as database:
+        runs = database.execute(
+            "SELECT r.id, w.cwd, w.project_id FROM managed_runs r "
+            "JOIN workstreams w ON w.id = r.workstream_id WHERE w.name = 'pilot' ORDER BY r.started_at",
+        ).fetchall()
+    require(len(runs) == 2 and runs[0][1:] == runs[1][1:] and runs[1][1] == str(checkout),
+            f"resume did not create one new run in the same checkout and project: {runs!r}")
+    run_id = str(uuid.UUID(bytes=runs[1][0]))
+    resumed_status = memory_request(sandbox, f"/workstream/runs/{run_id}")
+    require(resumed_status["context_delivered"] and resumed_status["native_session_id"] == first["session"],
+            f"AI Memory did not bind the resumed Codex session to its new managed run: {resumed_status!r}")
+    print(f"codex-worktree-context: Codex identified {checkout}, {git_common}, and pilot before and after resume")

@@ -64,6 +64,15 @@ class CommandTests(unittest.TestCase):
                     self.assertEqual(argv[-1], agent)
                     self.assertEqual("--fresh" in argv, fresh)
 
+    def test_only_linked_codex_launches_disable_the_shared_daemon(self):
+        for action in ("new", "resume"):
+            with self.subTest(action=action):
+                codex = shlex.split(build_agent_command(action, "feature", "codex", linked_worktree=True))
+                claude = shlex.split(build_agent_command(action, "feature", "claude", linked_worktree=True))
+                self.assertEqual(codex[-2:], ["codex", "--no-daemon"])
+                self.assertEqual(claude[-1], "claude")
+                self.assertNotIn("--no-daemon", claude)
+
     def test_new_codex_launch_uses_default_daemon_behavior(self):
         """AI Memory 2.6+ recovers managed context with the shared daemon."""
         command = build_agent_command("new", "feature-1", "codex")
@@ -129,6 +138,38 @@ class CommandTests(unittest.TestCase):
         executor = JsonExecutor([response])
         HerdrClient("herdr", executor).close_workspace("w1")
         self.assertEqual(executor.commands[0], ["herdr", "workspace", "close", "w1"])
+
+    def test_worktree_source_prefers_the_grouped_parent(self):
+        repo = Path("/projects/repo")
+        membership = {"repo_root": str(repo), "checkout_path": str(repo), "is_linked_worktree": False}
+        response = {"result": {"workspaces": [
+            {"workspace_id": "duplicate", "label": "repo"},
+            {"workspace_id": "child", "worktree": {**membership, "is_linked_worktree": True}},
+            {"workspace_id": "other-parent", "worktree": {
+                **membership, "repo_root": "/other/repo", "checkout_path": "/other/repo",
+            }},
+            {"workspace_id": "parent", "worktree": membership},
+        ]}}
+        executor = JsonExecutor([subprocess.CompletedProcess([], 0, json.dumps(response), "")])
+        self.assertEqual(HerdrClient("herdr", executor).worktree_source(repo), "parent")
+
+    def test_worktree_open_uses_the_primary_directory_without_a_grouped_parent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            repo = Path("/projects/repo")
+            listed = {"result": {"workspaces": [{"workspace_id": "shell"}]}}
+            opened = {"result": {
+                "workspace": {"workspace_id": "w2"}, "tab": {"tab_id": "t1"},
+                "root_pane": {"pane_id": "p1"}, "worktree": {"path": directory},
+            }}
+            executor = JsonExecutor([subprocess.CompletedProcess([], 0, json.dumps(payload), "")
+                                     for payload in (listed, opened)])
+            client = HerdrClient("herdr", executor)
+            client.open_worktree(client.worktree_source(repo), target)
+        self.assertEqual(executor.commands[1], [
+            "herdr", "worktree", "open", "--cwd", str(repo),
+            "--path", directory, "--no-focus",
+        ])
 
     def test_worktree_creation_returns_launch_topology_without_focusing(self):
         with tempfile.TemporaryDirectory() as directory:
