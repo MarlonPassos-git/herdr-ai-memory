@@ -4,11 +4,11 @@ Opt-in suite that exercises **real Herdr and AI Memory** in an isolated sandbox,
 without replacing the current tests. Implemented in `scripts/run_e2e.py` with its
 own Docker image.
 
-Status: 28 plugin scenarios implemented, covering every manifest entrypoint:
+The plugin scenarios cover every manifest entrypoint:
 launcher, picker and its menus, hooks, pane actions, palette, workspace close,
 and installer. Seven scenarios use a controlling terminal to verify standalone
-launch, reconnection, session ownership, and restoration. Two additional native
-scenarios validate real Codex context recovery and isolation. Nothing here runs in
+launch, reconnection, session ownership, and restoration. The native
+Codex scenarios validate context recovery, isolation, and checkout identity. Nothing here runs in
 `python3 scripts/run_tests.py`.
 
 `project-id-recovery` additionally requires AI Memory 3.3+ and validates explicit
@@ -20,6 +20,15 @@ database; workstream/run/session mutations use the official CLI or HTTP API.
 
 ```bash
 python3 scripts/run_e2e.py project-id-recovery --sandbox native
+```
+
+The native `codex-worktree-context` scenario launches Codex in a linked
+worktree and resumes the same session through the Herdr picker. It uses a
+loopback model fixture to inspect the runtime context and Codex's native
+shell to verify the Git checkout, repository, and branch.
+
+```bash
+python3 scripts/run_e2e.py codex-worktree-context --sandbox native
 ```
 
 ## Goal
@@ -295,9 +304,9 @@ run in the authorized checkout/operator scope. They do not establish context
 isolation when multiple runs are eligible: managed run adoption is refused,
 but official 3.4.2/3.4.3 can still fall through to another task's project handoff
 ([upstream #2194](https://github.com/akitaonrails/ai-memory/issues/2194)).
-The plugin requires AI Memory 2.6.0+ and launches Codex with its default
-daemon behavior. Legacy launches with `--no-daemon` remain certifiable for
-lifecycle operations.
+The plugin requires AI Memory 2.6.0+. Managed Codex launches in linked
+worktrees use `--no-daemon`. In the primary checkout, Codex uses its default
+daemon behavior.
 
 The `codex-concurrent-context` regression covers that previously untested case:
 

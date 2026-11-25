@@ -9,6 +9,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- Open or focus an existing Git worktree from the picker, including detached
+  checkouts and worktrees created outside Herdr. The picker shows the repository,
+  checkout path, and branch or commit. Starting an agent is a separate action.
 - Add `codex-concurrent-context` E2E coverage for ambiguous shared-daemon startup,
   exact native-session resume, and isolation from another task's project handoff.
 - Recover ambiguous AI Memory project names through an explicit project choice
@@ -27,9 +30,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Reuse running Herdr sessions across checkouts instead of creating one per
   project. Offer explicit session choices and `--new-session NAME` /
   `--session NAME`, with readable state, workstream, and agent labels.
-- Require AI Memory 2.6.0+ and launch Codex with its default daemon behavior,
-  relying on upstream shared-daemon context recovery. Existing launches with
-  `--no-daemon` remain supported for lifecycle operations.
+- Require AI Memory 2.6.0+. Codex uses its default daemon in the primary checkout
+  and `--no-daemon` in linked worktrees so its hooks receive the current managed
+  run's identity.
+- Verify the Git checkout and the agent shell's working directory before
+  launching, resuming, switching agents, or restoring a managed workstream.
 - Standardized all project text in English: documentation, plugin UI strings,
   test expectations, and managed keybinding descriptions.
 - Bind launch provenance, actions, close hooks, and cold restore to the owning
@@ -40,6 +45,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- Reuse the repository's existing parent workspace when creating or opening
+  worktrees from another workspace in the same repository.
 - Wait for transient shell prompt activity during cold restore while preserving
   shell, pane, workspace, and checkout validation. Explain that a failed startup
   leaves the server available for a reconnection attempt.

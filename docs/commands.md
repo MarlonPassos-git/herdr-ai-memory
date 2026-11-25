@@ -137,7 +137,7 @@ error. Canceling the `x` confirmation changes nothing in the process, pane,
 database, or layout.
 
 `Worktree: ON` applies only to `New workstream`; details are in
-[Worktree creation](#worktree-creation).
+[Worktrees](#worktrees).
 
 ## Agent picker
 
@@ -153,7 +153,7 @@ order. Accepted aliases are normalized to the official AI Memory names. Agents
 without a matching executable on `PATH` do not appear. `--agent` must belong to
 the configured allowlist and be available.
 
-## Worktree creation
+## Worktrees
 
 `Worktree: ON` applies only to `New workstream`. After entering the workstream
 name, the picker suggests the same name for the branch; Enter accepts the
@@ -162,19 +162,49 @@ segments such as `fix/login`, as long as `git check-ref-format --branch`
 accepts it). Herdr creates the checkout from `HEAD` in its `worktrees.directory`,
 opens the workspace without stealing focus, the plugin mounts the layout, and
 only then focuses the new workspace. The workstream and the branch can have
-different names. Existing workstreams are not moved.
+different names. The picker uses the repository's existing parent workspace
+when creating or opening a worktree, including from a second shell in the
+same repository. Existing workstreams are not moved.
 
 A failure after Herdr creates the worktree preserves the checkout/workspace for
 inspection; the plugin does not remove the branch nor run a forced removal
 automatically. Uncommitted changes from the source checkout do not enter the
 worktree, whose default base is the current `HEAD`.
 
-The picker also lists workstreams saved in linked worktrees. The checkout
-appears in brackets; opening a remote row reuses the worktree at its existing
-path.
+To open a checkout created by Codex, another harness, or Git, leave
+`Worktree: OFF` and choose its **Open existing worktree** row. Each row shows
+the checkout path, repository, and branch or detached commit. Herdr opens the
+workspace or focuses it if it is already open. Any native chat keeps running
+in its original tool.
 
-Hooks for each agent must use `repo-root` so linked worktrees share the same AI
-Memory project:
+To start a managed session, open the picker inside the target workspace and
+choose **New workstream** or select one of that checkout's existing
+workstreams. You can also select a linked workstream from the original
+workspace. Use `f` to turn Fresh off when you want to continue its existing
+native session. The plugin checks the recorded checkout and repository before
+starting or restoring a managed agent. If either has changed, the diagnostic
+shows the expected checkout and what the plugin found.
+
+After resuming or losing context, run these commands in the agent's terminal
+to identify the active checkout, the repository's shared Git directory, and
+the current branch or detached commit.
+
+```bash
+git rev-parse --show-toplevel
+git rev-parse --path-format=absolute --git-common-dir
+git symbolic-ref --quiet --short HEAD || git rev-parse HEAD
+```
+
+The checkout path comes from the first command. Linked checkouts of the same
+repository share the second path and retain separate AI Memory workstreams.
+See [Worktree roots](configuration.md#worktree-roots) for optional directory
+settings.
+
+Install hooks with `repo-root` so linked worktrees resolve to the same AI
+Memory project. If you use a custom workspace or project marker, make its
+scope available from each checkout where the agent runs.
+
+For Codex, run
 
 ```bash
 ai-memory install-hooks --agent codex --apply --project-strategy repo-root
@@ -278,16 +308,16 @@ Resumption runs `ai-memory run --executable <harness-executable>
 with `--new <name>`. The chosen agent applies to new, resume, and Fresh,
 including a switch after confirmed termination of an active run. `--agent`
 defines the initial selection; without the argument, the configuration decides.
-The plugin does not accept arbitrary native arguments or `--yolo`. Codex
-launches use the default daemon behavior for new, resumed, Fresh, and switched
-sessions. The minimum supported AI Memory version, 2.6.0, fixes shared-daemon
-recovery for a single eligible run
+The plugin does not accept arbitrary native arguments or `--yolo`. Managed
+Codex launches in linked worktrees use `--no-daemon` so startup and resume
+hooks receive the current run's identity. Codex launches in the primary
+checkout use its default daemon behavior. The minimum supported AI Memory
+version, 2.6.0, fixes shared-daemon recovery for a single eligible run
 ([#987](https://github.com/akitaonrails/ai-memory/issues/987)). With multiple
 eligible runs in one checkout, official AI Memory 3.4.2 and 3.4.3 can still
 deliver an unrelated project handoff
 ([#2194](https://github.com/akitaonrails/ai-memory/issues/2194)). The plugin uses
-the official binary and does not install a patched build. Legacy launches with
-`--no-daemon` remain certifiable for lifecycle operations.
+the official binary and does not install a patched build.
 
 The layout reproduces `hdl`: 85% top, 15% bottom terminal, 70% editor of the top,
 and 30% agent. The original pane starts `nvim .`; the right pane receives

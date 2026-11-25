@@ -97,6 +97,25 @@ values are skipped. New launches report automatically; already running panes
 need a label refresh or the next managed relaunch. This setting does not start
 or restart agents.
 
+## Worktree roots
+
+Set the directory for new Herdr worktrees in Herdr's own configuration file.
+[Herdr worktree configuration](https://herdr.dev/tui/docs/configuration/#worktrees)
+
+```toml
+[worktrees]
+directory = "~/worktrees/herdr"
+```
+
+In the Codex desktop app, set **Settings > Worktrees > Worktree root** to
+`~/worktrees/codex`. For clients without a documented root setting, use their
+native location. [Codex worktree configuration](https://developers.openai.com/codex/app/worktrees)
+
+These settings apply to new checkouts. The picker discovers existing checkouts
+through Git, including those outside either directory. Each tool keeps its own
+cleanup policy. Codex may remove eligible managed checkouts under that policy
+even after you have opened them in Herdr.
+
 ## Environment
 
 Automatic sessions use the existing Herdr global configuration and plugin
