@@ -196,10 +196,13 @@ def _launch_target(record, selection, agent, scope, registry, herdr, reporter) -
         resume_in_pane(target, agent, selection.fresh, registry, herdr, reporter)
     else:
         client = HerdrClient(herdr, session=registry.session)
-        require_idle_launch(target, registry, client)
+        checkout = require_idle_launch(target, registry, client)
+        if checkout is not None:
+            target = replace(target, git_repository_id=checkout.repository_id)
         command = build_agent_command("new", target.workstream_name, agent,
                                        workspace=scope.workspace, project=scope.project,
-                                       project_id=scope.project_id)
+                                       project_id=scope.project_id,
+                                       linked_worktree=bool(checkout and checkout.linked))
         client.run(target.pane_id, command)
         registry.save(target)
         client.report_workstream(target.pane_id, target.workstream_name)

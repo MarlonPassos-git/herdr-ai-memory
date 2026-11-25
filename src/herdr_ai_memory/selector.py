@@ -10,6 +10,7 @@ from .confirmation import confirm, read_confirmation_key
 from .errors import PluginError
 from .models import Selection, Workstream
 from .terminal_input import read_text
+from .worktrees import GitWorktree
 
 NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 FzfExecutor = Callable[..., subprocess.CompletedProcess[str]]
@@ -50,12 +51,13 @@ class WorkstreamSelector:
         self.confirm_reader = confirm_reader
         self.switch_mode = switch_mode
 
-    def choose(self, workstreams: list[Workstream], duplicate_check: Callable[[str], bool]) -> Selection:
+    def choose(self, workstreams: list[Workstream], duplicate_check: Callable[[str], bool],
+               *, existing_worktrees: tuple[GitWorktree, ...] = ()) -> Selection:
         """Run picker until actionable; example: ``selector.choose([], lambda _: False)``."""
         fresh, worktree, selected_id = not self.switch_mode, False, None
         while True:
             key, row_id = self._run_fzf(
-                workstreams, fresh, worktree, selected_id, self.selected_agent,
+                workstreams, fresh, worktree, selected_id, self.selected_agent, existing_worktrees,
             )
             if key in {"h", "q"} or row_id is None:
                 return Selection("cancel")
@@ -70,6 +72,14 @@ class WorkstreamSelector:
             if key == "w":
                 worktree, selected_id = not worktree, row_id
                 continue
+            if row_id.startswith("__worktree_"):
+                if key in {"enter", "l"}:
+                    for index, item in enumerate(existing_worktrees):
+                        if row_id == f"__worktree_{index}":
+                            return Selection("open_worktree", checkout_root=item.checkout.root)
+                    raise PluginError(f"selected row {row_id!r}: expected a listed Git worktree")
+                if key != "n":
+                    continue
             selection = self._selection_for_row(
                 key, row_id, workstreams, fresh, worktree, duplicate_check, self.selected_agent,
             )
@@ -129,8 +139,11 @@ class WorkstreamSelector:
         return Selection("terminate", selected.name, checkout_root=selected.checkout_root)
 
     def _run_fzf(self, workstreams: list[Workstream], fresh: bool, worktree: bool,
-                 selected_id: str | None, agent: str) -> tuple[str, str | None]:
+                 selected_id: str | None, agent: str,
+                 existing_worktrees: tuple[GitWorktree, ...]) -> tuple[str, str | None]:
         lines = render_rows(workstreams)
+        if not worktree:
+            lines.extend(_worktree_row(index, item) for index, item in enumerate(existing_worktrees))
         arguments = fzf_arguments(fresh, _row_position(lines, selected_id), agent, worktree,
                                   self.switch_mode)
         output = self._invoke_fzf(arguments, lines)
@@ -207,6 +220,16 @@ def render_rows(workstreams: list[Workstream]) -> list[str]:
         row_id = item.name if duplicate_names.count(item.name) == 1 else f"{item.name}@@{index}"
         rows.append(f"{row_id}\t\x1b[2m{label}  [in use]\x1b[0m" if item.active else f"{row_id}\t{label}")
     return rows
+
+
+def _worktree_row(index: int, worktree: GitWorktree) -> str:
+    root = str(worktree.checkout.root)
+    repository = str(worktree.repository_root)
+    ref = worktree.branch or f"detached {worktree.commit[:12]}"
+    label = f"Open existing worktree · {ref} · {root} · repository {repository}"
+    visible = "".join(character if character.isprintable() else ascii(character)[1:-1]
+                      for character in label)
+    return f"__worktree_{index}\t{visible}"
 
 
 def _selected_workstream(row_id: str, workstreams: list[Workstream]) -> Workstream:

@@ -16,6 +16,7 @@ from .processes import ProcfsInspector, parse_local_lease_pid
 from .registry import LaunchRecord, LaunchRegistry
 from .sessions import session_context
 from .scope import resolve_checkout_root
+from .worktrees import GitCheckout, require_checkout
 from .pane_readiness import SHELL_READY_ATTEMPTS, _is_idle_shell, _require_pane, require_idle_pane
 
 
@@ -197,7 +198,8 @@ def selectable_workstreams(record: LaunchRecord, runner=subprocess.run,
     return frozenset(names)
 
 
-def resume_command(record: LaunchRecord, agent: str, fresh: bool) -> tuple[str, bool]:
+def resume_command(record: LaunchRecord, agent: str, fresh: bool,
+                   *, linked_worktree: bool = False) -> tuple[str, bool]:
     """Build the launch command, recreating a workstream lost to identity drift.
 
     AI Memory scopes named workstreams to the repository/worktree fingerprint.
@@ -211,10 +213,10 @@ def resume_command(record: LaunchRecord, agent: str, fresh: bool) -> tuple[str, 
     if record.workstream_name in selectable_workstreams(record):
         return build_agent_command("resume", record.workstream_name, agent, fresh,
                                    record.ai_memory_workspace, record.ai_memory_project,
-                                   record.ai_memory_project_id), False
+                                   record.ai_memory_project_id, linked_worktree=linked_worktree), False
     return build_agent_command("new", record.workstream_name, agent, fresh,
                                record.ai_memory_workspace, record.ai_memory_project,
-                               record.ai_memory_project_id), True
+                               record.ai_memory_project_id, linked_worktree=linked_worktree), True
 
 
 def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
@@ -225,9 +227,12 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
     Usage example: ``resume_in_pane(record, "claude", False, registry, "herdr")``.
     """
     client = HerdrClient(herdr, session=registry.session)
-    require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS)
+    checkout = require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS)
+    linked_worktree = bool(checkout and checkout.linked)
+    if checkout is not None and record.git_repository_id is None:
+        record = replace(record, git_repository_id=checkout.repository_id)
     try:
-        command, recreated = resume_command(record, agent, fresh)
+        command, recreated = resume_command(record, agent, fresh, linked_worktree=linked_worktree)
     except PluginError as error:
         if record.ai_memory_project_id is not None:
             raise
@@ -238,13 +243,14 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
         command, recreated = build_agent_command("resume", record.workstream_name, agent,
                                                  fresh, record.ai_memory_workspace,
                                                  record.ai_memory_project,
-                                                 record.ai_memory_project_id), False
+                                                 record.ai_memory_project_id,
+                                                 linked_worktree=linked_worktree), False
     if recreated:
         reporter(
             f"Workstream '{record.workstream_name}' left the scope of this checkout "
             "(repository identity changed); recreating with --new…",
         )
-    if record.ai_memory_project_id is not None:
+    if record.git_repository_id is not None or record.ai_memory_project_id is not None:
         require_idle_launch(record, registry, client)
     client.run(record.pane_id, command)
     replacement = replace(record, agent=agent)
@@ -254,13 +260,16 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
 
 
 def require_idle_launch(record: LaunchRecord, registry: LaunchRegistry, client: HerdrClient,
-                         *, idle_attempts: int = 1, sleeper=None) -> None:
+                         *, idle_attempts: int = 1, sleeper=None) -> GitCheckout | None:
     """Require an owned idle shell; certified handoffs may wait for prompt hooks."""
     if registry.session and record.herdr_session != registry.session_id:
         raise PluginError("legacy launch: expected live session certification before relaunch")
-    checkout = Path(record.checkout_root).resolve(strict=True)
-    require_idle_pane(client, record.workspace_id, record.pane_id, checkout,
-                      idle_attempts=idle_attempts, sleeper=sleeper)
+    root = Path(record.checkout_root)
+    checkout = require_checkout(root, record.git_repository_id)
+    require_idle_pane(client, record.workspace_id, record.pane_id, root,
+                      idle_attempts=idle_attempts, sleeper=sleeper,
+                      repository_id=checkout.repository_id if checkout else None)
+    return checkout
 
 
 def _recorded_workstream(record: LaunchRecord, candidates: list[Workstream]) -> Workstream:

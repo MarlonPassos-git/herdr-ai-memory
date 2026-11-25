@@ -6,6 +6,7 @@ import subprocess
 
 from .errors import PluginError
 from .models import ProjectScope
+from .worktrees import worktree_repository_root
 
 
 def project_contains_workstream(project: str, workspace: str, workstream_id: str,
@@ -41,9 +42,14 @@ def resolve_scope(cwd: Path, home: Path | None = None) -> ProjectScope:
     checkout_root = resolve_checkout_root(canonical_cwd)
     main_repo_root = resolve_main_repo_root(canonical_cwd, checkout_root)
     marker_path = find_nearest_marker(canonical_cwd, home or Path.home(), checkout_root)
+    project_cwd = canonical_cwd
+    if marker_path is None and main_repo_root != checkout_root:
+        marker_path = find_nearest_marker(main_repo_root, home or Path.home(), main_repo_root)
+        if marker_path is not None:
+            project_cwd = main_repo_root
     marker_values = read_marker_values(marker_path) if marker_path else {}
     workspace = marker_values.get("workspace", "default")
-    project = resolve_project(marker_values, canonical_cwd, main_repo_root)
+    project = resolve_project(marker_values, project_cwd, main_repo_root)
     return ProjectScope(workspace, project, checkout_root)
 
 
@@ -58,7 +64,7 @@ def resolve_checkout_root(cwd: Path) -> Path:
     )
     if result.returncode != 0:
         return cwd.resolve(strict=True)
-    return Path(result.stdout.strip()).resolve(strict=True)
+    return Path(result.stdout.removesuffix("\n")).resolve(strict=True)
 
 
 def resolve_main_repo_root(cwd: Path, checkout_root: Path) -> Path:
@@ -66,14 +72,7 @@ def resolve_main_repo_root(cwd: Path, checkout_root: Path) -> Path:
 
     Usage example: ``resolve_main_repo_root(Path.cwd(), Path.cwd())``.
     """
-    result = subprocess.run(
-        ["git", "-C", str(cwd), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        check=False, capture_output=True, text=True,
-    )
-    if result.returncode != 0:
-        return checkout_root
-    common_directory = Path(result.stdout.strip()).resolve(strict=True)
-    return common_directory.parent if common_directory.name == ".git" else checkout_root
+    return worktree_repository_root(cwd) or checkout_root
 
 
 def find_nearest_marker(cwd: Path, home: Path, checkout_root: Path) -> Path | None:

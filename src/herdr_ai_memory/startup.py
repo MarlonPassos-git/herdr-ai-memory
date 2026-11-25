@@ -16,6 +16,7 @@ from .registry import LaunchRecord, LaunchRegistry
 from .projects import ProjectSelectionRequired, record_scope, resolve_project_scope
 from .locking import file_lock
 from .sessions import checkout_lock_path, session_context
+from .worktrees import require_checkout
 
 
 def restore_startup(environment: dict[str, str] | None = None) -> int:
@@ -90,7 +91,9 @@ class StartupRestorer:
         """
         if self.registry.session and record.herdr_session != self.registry.session_id:
             raise PluginError("legacy launch: cannot certify session ownership during cold restore")
-        checkout = Path(record.checkout_root).resolve(strict=True)
+        checkout = Path(record.checkout_root)
+        git = require_checkout(checkout, record.git_repository_id)
+        repository_id = git.repository_id if git else None
         panes = self.herdr.list_panes(record.workspace_id)
         agent_pane = _require_pane(panes, record.pane_id, checkout)
         editor_pane_id = record.editor_pane_id or self.herdr.neighbor(record.pane_id, "left")
@@ -108,13 +111,15 @@ class StartupRestorer:
                     record = replace(record, ai_memory_project_id=scope.project_id)
             self._release_stale_run(record, checkout)
             require_idle_pane(self.herdr, record.workspace_id, record.pane_id, checkout,
-                              idle_attempts=SHELL_READY_ATTEMPTS, shell_pid=initial_info["shell_pid"])
-            if record.ai_memory_project_id is not None:
+                              idle_attempts=SHELL_READY_ATTEMPTS, shell_pid=initial_info["shell_pid"],
+                              repository_id=repository_id)
+            if record.ai_memory_project_id is not None or repository_id != record.git_repository_id:
+                record = replace(record, git_repository_id=repository_id)
                 self.registry.save(record)
             command = build_agent_command(
                 "resume", record.workstream_name, record.agent,
                 workspace=record.ai_memory_workspace, project=record.ai_memory_project,
-                project_id=record.ai_memory_project_id,
+                project_id=record.ai_memory_project_id, linked_worktree=bool(git and git.linked),
             )
             self.herdr.run(agent_pane["pane_id"], command)
             self.herdr.report_workstream(record.pane_id, record.workstream_name)

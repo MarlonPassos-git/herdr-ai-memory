@@ -5,6 +5,7 @@ from pathlib import Path
 from dataclasses import replace
 import time
 
+from .worktrees import require_checkout
 from .ai_memory_api import AiMemoryRunClient
 from .agents import HARNESS_EXECUTABLES
 from .errors import PluginError
@@ -50,6 +51,8 @@ class RunTerminator:
         snapshot = self.procfs.snapshot(wrapper_pid)
         record = self._resolve_record(workstream, checkout, workspace_id, identity, snapshot)
         endpoint, token = None, None
+        if retain_launch and record is not None:
+            require_checkout(Path(record.checkout_root), record.git_repository_id)
         if snapshot is not None and record is not None:
             endpoint, token = self._terminate_process(identity, record, snapshot)
         else:

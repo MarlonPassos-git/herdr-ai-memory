@@ -127,19 +127,37 @@ class HerdrClient:
         """Close one explicit workspace; example: ``client.close_workspace("w1")``."""
         self.invoke_json(["workspace", "close", workspace_id])
 
-    def create_worktree(self, source_workspace_id: str, branch: str) -> WorktreeTarget:
-        """Create an unfocused worktree workspace; example: ``client.create_worktree("w1", "fix")``."""
+    def worktree_source(self, repository_root: Path) -> str | Path:
+        """Prefer the existing worktree group's parent in this Herdr session."""
+        response = self.invoke_json(["workspace", "list"])
+        try:
+            workspaces = response["result"]["workspaces"]
+            for workspace in workspaces:
+                membership = workspace.get("worktree") or {}
+                if (membership.get("is_linked_worktree") is False
+                        and membership.get("checkout_path") == str(repository_root)
+                        and membership.get("repo_root") == str(repository_root)):
+                    return workspace["workspace_id"]
+        except (KeyError, AttributeError, TypeError) as error:
+            raise PluginError("Herdr worktree source: expected workspace list") from error
+
+        # Let Herdr find an ungrouped primary workspace by checkout before it
+        # creates a parent. The picker may have been opened in a linked worktree.
+        return repository_root
+
+    def create_worktree(self, source: str | Path, branch: str) -> WorktreeTarget:
+        """Create an unfocused worktree workspace from the parent ID or repository root."""
+        source_flag = "--cwd" if isinstance(source, Path) else "--workspace"
         response = self.invoke_json([
-            "worktree", "create", "--workspace", source_workspace_id,
-            "--branch", branch, "--no-focus",
+            "worktree", "create", source_flag, str(source), "--branch", branch, "--no-focus",
         ])
         return _worktree_target(response)
 
-    def open_worktree(self, source_workspace_id: str, checkout_root: Path) -> WorktreeTarget:
-        """Open existing worktree unfocused; example: ``client.open_worktree("w1", root)``."""
+    def open_worktree(self, source: str | Path, checkout_root: Path) -> WorktreeTarget:
+        """Open an existing worktree unfocused from the parent ID or repository root."""
+        source_flag = "--cwd" if isinstance(source, Path) else "--workspace"
         response = self.invoke_json([
-            "worktree", "open", "--workspace", source_workspace_id,
-            "--path", str(checkout_root), "--no-focus",
+            "worktree", "open", source_flag, str(source), "--path", str(checkout_root), "--no-focus",
         ])
         return _worktree_target(response)
 
@@ -237,7 +255,8 @@ class LayoutBuilder:
         self.client = client
 
     def apply(self, source_pane: str, tab_id: str, cwd: Path, agent_command: str,
-              after_agent_start: Callable[[str], None] = _ignore_agent_pane) -> str:
+              after_agent_start: Callable[[str], None] = _ignore_agent_pane,
+              *, before_agent_start: Callable[[str], None] = _ignore_agent_pane) -> str:
         """Create hdl-equivalent layout; example: ``builder.apply("p1", "t1", cwd, command)``."""
         created: list[str] = []
         process_started = False
@@ -246,6 +265,7 @@ class LayoutBuilder:
             created.append(bottom_pane)
             agent_pane = self.client.split(source_pane, "right", 0.70, cwd)
             created.append(agent_pane)
+            before_agent_start(agent_pane)
             self.client.rename_tab(tab_id, cwd.name)
             process_started = True
             self.client.run(agent_pane, agent_command)
@@ -269,7 +289,7 @@ class LayoutBuilder:
 
 def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
                         workspace: str | None = None, project: str | None = None,
-                        project_id: str | None = None) -> str:
+                        project_id: str | None = None, *, linked_worktree: bool = False) -> str:
     """Build shell-safe AI Memory launch with HERDR_AGENT identity.
 
     Usage example: ``build_agent_command("resume", "feature", "codex")``.
@@ -291,4 +311,8 @@ def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
     if fresh and action == "resume":
         argv.append("--fresh")
     argv.append(agent)
+    if agent == "codex" and linked_worktree:
+        # A shared Codex daemon can replay a previous run ID on SessionStart
+        # during native resume, leaving the active AI Memory run without context.
+        argv.append("--no-daemon")
     return shlex.join(argv)

@@ -29,6 +29,7 @@ class LaunchRecord:
     editor_pane_id: str | None = None
     herdr_session: str | None = None
     ai_memory_project_id: str | None = None
+    git_repository_id: str | None = None
 
 
 class LaunchRegistry:
@@ -155,7 +156,8 @@ class LaunchRegistry:
                 for field in ("workstream_name", "agent", "workspace_id", "pane_id", "checkout_root"):
                     if not isinstance(getattr(record, field), str) or not getattr(record, field):
                         raise ValueError(f"{field} {getattr(record, field)!r}: expected non-empty string")
-                for field in ("ai_memory_workspace", "ai_memory_project", "editor_pane_id", "herdr_session", "ai_memory_project_id"):
+                for field in ("ai_memory_workspace", "ai_memory_project", "editor_pane_id", "herdr_session",
+                              "ai_memory_project_id", "git_repository_id"):
                     value = getattr(record, field)
                     if value is not None and (not isinstance(value, str) or not value):
                         raise ValueError(f"{field} {value!r}: expected non-empty string or null")
