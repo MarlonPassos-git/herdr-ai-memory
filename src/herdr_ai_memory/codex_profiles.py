@@ -12,7 +12,7 @@ import tempfile
 import tomllib
 
 from .errors import PluginError
-from .models import CODEX_PROFILE_PREFIX, CodexProfiles, is_installed_codex_profile
+from .models import CODEX_PROFILE_PREFIX, CodexProfiles, is_codex_session_id, is_installed_codex_profile
 
 _SUFFIX = ".config.toml"
 ConflictResolver = Callable[[str, tuple[str, ...]], str]
@@ -117,6 +117,24 @@ def validate_profiles(selection: CodexProfiles, cwd: Path) -> None:
         raise PluginError("Codex profiles: could not validate the selection with Codex") from error
     if result.returncode:
         raise PluginError(f"Codex profiles {selection.label!r}: Codex rejected the configuration")
+
+
+def has_codex_session(home: Path, checkout: Path, session_id: str | None) -> bool:
+    """Verify the expected native rollout exists in this Codex home and checkout."""
+    if not is_codex_session_id(session_id):
+        return False
+    try:
+        rollouts = list((home / "sessions").glob(f"*/*/*/rollout-*-{session_id}.jsonl"))
+        if len(rollouts) != 1:
+            return False
+        with rollouts[0].open(encoding="utf-8") as handle:
+            meta = json.loads(handle.readline(1_048_576))
+        payload = meta.get("payload", {}) if isinstance(meta, dict) else {}
+        return (isinstance(meta, dict) and meta.get("type") == "session_meta" and isinstance(payload, dict)
+                and payload.get("id") == session_id and isinstance(payload.get("cwd"), str)
+                and Path(payload["cwd"]).resolve(strict=True) == checkout)
+    except (OSError, ValueError, RuntimeError):
+        return False
 
 
 def _read_profile(path: Path) -> dict:

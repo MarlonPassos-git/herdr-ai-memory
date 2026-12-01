@@ -119,6 +119,7 @@ class Workstream:
     checkout_root: Path | None = None
     project_name: str | None = None
     project_id: str | None = None
+    codex_session_id: str | None = None
 
 
 @dataclass(frozen=True)

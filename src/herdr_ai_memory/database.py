@@ -88,8 +88,12 @@ class WorkstreamRepository:
                 native_session = ("mr.native_session_id" if "native_session_id" in run_columns
                                   else "NULL")
                 scope_by_id = "mr.scope_by_id" if "scope_by_id" in run_columns else "0"
+                codex_session = _CODEX_SESSION if "native_session_id" in _table_columns(
+                    connection, "workstream_native_sessions",
+                ) else "NULL"
                 return connection.execute(
-                    query.format(native_session=native_session, scope_by_id=scope_by_id), parameters,
+                    query.format(native_session=native_session, scope_by_id=scope_by_id,
+                                 codex_session=codex_session), parameters,
                 ).fetchall()
         except sqlite3.Error as error:
             message = f"database {self.database_path}: expected readable AI Memory SQLite: {error}"
@@ -108,7 +112,8 @@ class WorkstreamRepository:
         matches: list[Workstream] = []
         now_micros = self.clock() // 1_000
         for row in rows:
-            name, workspace_name, project_name, cwd, selected_at, updated_at, native_agent, project_id, *run_values = row
+            (name, workspace_name, project_name, cwd, selected_at, updated_at,
+             native_agent, project_id, codex_session, *run_values) = row
             if _saved_checkout_root(Path(cwd)) != root:
                 continue
             if not isinstance(name, str) or not NAME_PATTERN.fullmatch(name):
@@ -124,7 +129,7 @@ class WorkstreamRepository:
                 agent = harness_name(agent)
             matches.append(Workstream(name, agent, max(selected_at, updated_at),
                                       active_run is not None, active_run, workspace_name, root,
-                                      project_name, project_id))
+                                      project_name, project_id, codex_session))
         return matches
 
 
@@ -211,11 +216,14 @@ def _validate_persisted_label(field: str, value: object) -> None:
         raise PluginError(f"invalid {field} {value!r}: expected non-empty text without control characters")
 
 
+_CODEX_SESSION = """(SELECT ns.native_session_id FROM workstream_native_sessions ns
+    WHERE ns.workstream_id = ws.id AND ns.agent_kind = 'codex' AND ns.is_current = 1)"""
+
 _WORKSTREAM_SELECT = """
 SELECT ws.name, w.name, p.name, ws.cwd, ws.selected_at, ws.updated_at,
        (SELECT ns.agent_kind FROM workstream_native_sessions ns
         WHERE ns.workstream_id = ws.id AND ns.is_current = 1
-        ORDER BY ns.updated_at DESC LIMIT 1) AS latest_agent, p.id,
+        ORDER BY ns.updated_at DESC LIMIT 1) AS latest_agent, p.id, {codex_session},
        mr.id, mr.workstream_id, mr.agent_kind, mr.lease_owner, mr.state,
        mr.lease_expires_at, {native_session}, ws.repo_fingerprint, ws.worktree_fingerprint, {scope_by_id}
 FROM workstreams ws

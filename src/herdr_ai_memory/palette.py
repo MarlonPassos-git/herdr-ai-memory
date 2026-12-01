@@ -13,6 +13,7 @@ import sys
 from .config import load_config
 from .confirmation import read_confirmation_key, wait_for_enter
 from .diagnostics import record_failure
+from .edit_codex_profiles import ENTRYPOINT as EDIT_CODEX_PROFILES, can_edit_codex_profiles, edit_codex_profiles
 from .errors import PluginError
 from .models import PluginConfig
 from .pane_actions import action_context, open_source_popup
@@ -56,7 +57,7 @@ def run_command_palette(environment: dict[str, str] | None = None,
         return 1
 
 
-def enabled_commands(config: PluginConfig) -> tuple[tuple[str, str], ...]:
+def enabled_commands(config: PluginConfig, *, codex_pane: bool = False) -> tuple[tuple[str, str], ...]:
     """Return enabled command id/title pairs; example: ``enabled_commands(config)``."""
     commands: list[tuple[str, str]] = []
     if config.restart_fresh_action_enabled:
@@ -64,6 +65,8 @@ def enabled_commands(config: PluginConfig) -> tuple[tuple[str, str], ...]:
     if config.switch_agent_action_enabled:
         commands.append(("switch-agent-confirm", "Switch agent"))
     commands.append(("switch-workstream", "Switch workstream"))
+    if codex_pane:
+        commands.append((EDIT_CODEX_PROFILES, "Edit Codex profiles"))
     return tuple(commands)
 
 
@@ -92,7 +95,11 @@ def palette_fzf_arguments() -> list[str]:
 def _run_palette(environment: dict[str, str], chooser, reader, reporter, waiter) -> int:
     require_runtime_context(environment)
     config_path = Path(environment["HERDR_PLUGIN_CONFIG_DIR"]) / "config.toml"
-    commands = enabled_commands(load_config(config_path))
+    try:
+        codex_pane = can_edit_codex_profiles(environment, config_path)
+    except (PluginError, OSError):
+        codex_pane = False
+    commands = enabled_commands(load_config(config_path), codex_pane=codex_pane)
     target = chooser(commands)
     if target is None:
         return 0
@@ -107,6 +114,8 @@ def _dispatch_command(environment: dict[str, str], command_id: str,
         return confirm_switch_agent(environment, reader=reader, reporter=reporter, waiter=waiter)
     if command_id == "switch-workstream":
         return confirm_switch_workstream(environment, reader=reader, reporter=reporter, waiter=waiter)
+    if command_id == EDIT_CODEX_PROFILES:
+        return edit_codex_profiles(environment, reader=reader, reporter=reporter, waiter=waiter)
     raise PluginError(f"command {command_id!r}: expected known palette entrypoint")
 
 

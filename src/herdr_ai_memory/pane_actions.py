@@ -211,11 +211,12 @@ def resume_command(record: LaunchRecord, agent: str, fresh: bool,
 
     Usage example: ``resume_command(record, "codex", True)``.
     """
-    if record.workstream_name in selectable_workstreams(record):
+    if record.codex_resume_id is not None or record.workstream_name in selectable_workstreams(record):
         return build_agent_command("resume", record.workstream_name, agent, fresh,
                                    record.ai_memory_workspace, record.ai_memory_project,
                                    record.ai_memory_project_id, linked_worktree=linked_worktree,
-                                   codex_profiles=record.codex_profiles), False
+                                   codex_profiles=record.codex_profiles,
+                                   codex_resume_id=record.codex_resume_id), False
     return build_agent_command("new", record.workstream_name, agent, fresh,
                                record.ai_memory_workspace, record.ai_memory_project,
                                record.ai_memory_project_id, linked_worktree=linked_worktree,
@@ -225,24 +226,27 @@ def resume_command(record: LaunchRecord, agent: str, fresh: bool,
 def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
                    registry: LaunchRegistry, herdr: str,
                    reporter: Callable[[str], None] = print, *,
-                   profiles: CodexProfiles | None = None, replacing: LaunchRecord | None = None) -> LaunchRecord:
+                   profiles: CodexProfiles | None = None, codex_resume_id: str | None = None,
+                   shell_pid: int | None = None, replacing: LaunchRecord | None = None,
+                   verify_started: Callable[[LaunchRecord, HerdrClient], None] | None = None) -> LaunchRecord:
     """Resume one workstream with a chosen harness in its recorded pane.
 
     Usage example: ``resume_in_pane(record, "claude", False, registry, "herdr")``.
     """
     client = HerdrClient(herdr, session=registry.session)
-    replacement = replace(record, agent=agent, codex_resume_id=None,
+    replacement = replace(record, agent=agent, codex_resume_id=codex_resume_id,
                           codex_profiles=record.codex_profiles if profiles is None else profiles)
     if agent == "codex":
         require_profiles(replacement.codex_profiles)
-    checkout = require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS)
+    checkout = require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS,
+                                   shell_pid=shell_pid)
     linked_worktree = bool(checkout and checkout.linked)
     if checkout is not None and record.git_repository_id is None:
         replacement = replace(replacement, git_repository_id=checkout.repository_id)
     try:
         command, recreated = resume_command(replacement, agent, fresh, linked_worktree=linked_worktree)
     except PluginError as error:
-        if record.ai_memory_project_id is not None:
+        if record.ai_memory_project_id is not None or codex_resume_id is not None:
             raise
         reporter(
             f"Could not confirm '{record.workstream_name}' in the checkout "
@@ -259,27 +263,45 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
             f"Workstream '{record.workstream_name}' left the scope of this checkout "
             "(repository identity changed); recreating with --new…",
         )
-    if replacement.git_repository_id is not None or record.ai_memory_project_id is not None:
-        require_idle_launch(replacement, registry, client)
-    client.run(record.pane_id, command)
-    if replacing is None:
+    if replacement.git_repository_id is not None or record.ai_memory_project_id is not None or shell_pid is not None:
+        require_idle_launch(replacement, registry, client, shell_pid=shell_pid)
+    if verify_started is not None:
         registry.save(replacement)
-    else:
-        registry.save(replacement, replacing=replacing)
+    try:
+        client.run(record.pane_id, command)
+        if verify_started is not None:
+            verify_started(replacement, client)
+    except (PluginError, OSError):
+        if verify_started is not None:
+            # An idle shell can retry with the old selection. If the new
+            # wrapper is still live, keep its exact argv provenance.
+            try:
+                require_idle_launch(record, registry, client, shell_pid=shell_pid)
+            except PluginError:
+                pass
+            else:
+                registry.save(record)
+        raise
+    if verify_started is None:
+        if replacing is None:
+            registry.save(replacement)
+        else:
+            registry.save(replacement, replacing=replacing)
     prior = replacing or record
     report_launch(client, replacement, previous_profiles=prior.codex_profiles)
     return replacement
 
 
 def require_idle_launch(record: LaunchRecord, registry: LaunchRegistry, client: HerdrClient,
-                         *, idle_attempts: int = 1, sleeper=None) -> GitCheckout | None:
+                         *, idle_attempts: int = 1, sleeper=None,
+                         shell_pid: int | None = None) -> GitCheckout | None:
     """Require an owned idle shell; certified handoffs may wait for prompt hooks."""
     if registry.session and record.herdr_session != registry.session_id:
         raise PluginError("legacy launch: expected live session certification before relaunch")
     root = Path(record.checkout_root)
     checkout = require_checkout(root, record.git_repository_id)
     require_idle_pane(client, record.workspace_id, record.pane_id, root,
-                      idle_attempts=idle_attempts, sleeper=sleeper,
+                      idle_attempts=idle_attempts, sleeper=sleeper, shell_pid=shell_pid,
                       repository_id=checkout.repository_id if checkout else None)
     return checkout
 

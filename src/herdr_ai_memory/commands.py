@@ -322,7 +322,8 @@ def report_launch(client, record, *, previous_profiles: CodexProfiles | None = N
 def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
                         workspace: str | None = None, project: str | None = None,
                         project_id: str | None = None, *, linked_worktree: bool = False,
-                        codex_profiles: CodexProfiles | None = None) -> str:
+                        codex_profiles: CodexProfiles | None = None,
+                        codex_resume_id: str | None = None) -> str:
     """Build shell-safe AI Memory launch with HERDR_AGENT identity.
 
     Usage example: ``build_agent_command("resume", "feature", "codex")``.
@@ -332,6 +333,8 @@ def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
     # explicit (akitaonrails/ai-memory#975). Herdr owns restart/switch, so
     # the wrapper must exit.
     argv = ["env", f"HERDR_AGENT={agent}"]
+    if codex_resume_id and (agent != "codex" or fresh or action != "resume"):
+        raise PluginError("Codex resume ID: expected a Codex resume without Fresh")
     if agent == "codex" and codex_profiles and codex_profiles.home:
         argv.append(f"CODEX_HOME={codex_profiles.home}")
     argv.extend(["ai-memory", "run", "--executable", HARNESS_EXECUTABLES[agent]])
@@ -346,5 +349,5 @@ def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
     if fresh and action == "resume":
         argv.append("--fresh")
     argv.append(agent)
-    argv.extend(codex_arguments(agent, codex_profiles, None, linked_worktree))
+    argv.extend(codex_arguments(agent, codex_profiles, codex_resume_id, linked_worktree))
     return shlex.join(argv)
