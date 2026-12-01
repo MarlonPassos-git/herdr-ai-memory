@@ -26,11 +26,8 @@ class CodexProfileTests(unittest.TestCase):
         path.write_text(body, encoding="utf-8")
         return path
 
-    def prepare(self, *names, resolver=None):
-        def unexpected(*_):
-            self.fail("unexpected profile conflict")
-
-        return prepare_profiles(self.home, names, resolver or unexpected)
+    def prepare(self, *names):
+        return prepare_profiles(self.home, names)
 
     def derived(self, selection):
         return self.home / f"{selection.identifier}.config.toml"
@@ -91,33 +88,33 @@ enabled = true
         selection = self.prepare("sds", "front")
         path = self.derived(selection)
         document = tomllib.loads(path.read_text())
-        self.assertEqual(document["model"], "locally-edited-model")
+        self.assertEqual(document["model"], "extra")
         self.assertEqual(document["unicode"], "ação")
         self.assertEqual(document["marker"], date(2026, 11, 30))
-        self.assertEqual(document["mcp_servers"]["shared"], {"command": "./bin/custom", "enabled": False})
+        self.assertEqual(document["mcp_servers"]["shared"], {"command": "other", "enabled": True})
         self.assertEqual(set(document["mcp_servers"]), {"shared", "front"})
         self.assertEqual(set(document["plugins"]), {"sds@local", "front@local"})
         self.assertEqual(document["skills"]["config"], [
-            {"name": "duplicate", "enabled": False}, {"name": "modern-web-guidance", "enabled": True},
+            {"name": "duplicate", "enabled": True}, {"name": "modern-web-guidance", "enabled": True},
         ])
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertEqual(list(discover_profiles(self.home)), ["front", "sds"])
         require_profiles(selection)
 
-    def test_conflicts_between_extras_offer_only_profile_names_and_key(self):
+    def test_conflicts_use_the_first_profile_with_a_value_in_catalog_order(self):
         self.write("REA", '[plugins."rea@local"]\nenabled = true')
         self.write("design", '[mcp_servers.extra]\ncommand = "relative-a"')
         self.write("work", '[mcp_servers.extra]\ncommand = "relative-b"')
-        choose = Mock(return_value="work")
-        selection = self.prepare("REA", "design", "work", resolver=choose)
-        choose.assert_called_once_with('"mcp_servers"."extra"."command"', ("design", "work"))
+        selection = self.prepare("work", "REA", "design")
+        self.assertEqual(selection, self.prepare("design", "work", "REA"))
+        self.assertEqual(selection.names, ("design", "REA", "work"))
         merged = tomllib.loads(self.derived(selection).read_text())
-        self.assertEqual(merged["mcp_servers"]["extra"]["command"], "relative-b")
+        self.assertEqual(merged["mcp_servers"]["extra"]["command"], "relative-a")
 
-    def test_competing_transport_types_use_primary_transport(self):
+    def test_competing_mcp_transports_keep_the_first_transport_in_catalog_order(self):
         self.write("design", '[mcp_servers.penpot]\ncommand = "./penpot"')
         self.write("REA", '[mcp_servers.penpot]\nurl = "http://localhost"')
-        selection = self.prepare("design", "REA")
+        selection = self.prepare("REA", "design")
         self.assertEqual(tomllib.loads(self.derived(selection).read_text())["mcp_servers"]["penpot"],
                          {"command": "./penpot"})
 
@@ -208,19 +205,37 @@ enabled = true
                             + '\n[notice.model_migrations]\nold-model = "new-model"\n')
             require_profiles(selection)
 
-    def test_selector_tab_and_enter_choose_primary(self):
+    def test_selector_uses_vim_navigation_and_space_then_applies_profiles_on_enter(self):
         self.write("sds", 'model = "sds"')
-        self.write("front", 'model_reasoning_effort = "high"')
-        answers = iter((("tab", "front"), ("tab", "sds"), ("enter", "sds"), ("enter", "sds")))
+        self.write("front", 'model = "front"')
+        self.write("back", 'model = "back"')
+        answers = iter((("space", "sds"), ("space", "back"), ("space", "front"),
+                        ("space", "back"), ("enter", "sds")))
 
         def run_fzf(arguments, input, **options):
+            self.assertIn("--disabled", arguments)
+            self.assertIn("--expect=space,enter", arguments)
+            self.assertTrue(any(argument.startswith("--bind=j:down,k:up") for argument in arguments))
             key, name = next(answers)
             row = next(line for line in input.splitlines() if line.split("\t")[0] == name)
             return subprocess.CompletedProcess(arguments, 0, f"{key}\n{row}\n", "")
 
         with patch("herdr_ai_memory.codex_profiles.validate_profiles"):
             result = choose_codex_profiles(self.home, self.home, executor=run_fzf)
-        self.assertEqual(result.names, ("sds", "front"))
+        self.assertEqual(result.names, ("front", "sds"))
+        self.assertEqual(tomllib.loads(self.derived(result).read_text())["model"], "front")
+
+    def test_selector_keeps_a_saved_order_when_the_same_profiles_have_the_same_settings(self):
+        self.write("sds", 'model = "sds"')
+        self.write("front", 'model_reasoning_effort = "high"')
+        prepared = self.prepare("sds", "front")
+        saved = CodexProfiles(("sds", "front"), prepared.identifier, prepared.digest, prepared.home)
+        enter = Mock(return_value=subprocess.CompletedProcess(["fzf"], 0, "enter\nfront\t[x] front\n", ""))
+
+        with patch("herdr_ai_memory.codex_profiles.validate_profiles"):
+            result = choose_codex_profiles(self.home, self.home, current=saved, executor=enter)
+
+        self.assertEqual(result, saved)
 
     def test_selector_enter_without_marks_chooses_default_and_escape_cancels(self):
         self.write("REA", 'model = "rea"')

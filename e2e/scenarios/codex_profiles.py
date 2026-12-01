@@ -130,7 +130,7 @@ for line in sys.stdin:
 def _exercise_profiles(sandbox, fixture, checkout, home, evidence, model, linked):
     picker = [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-picker")]
     name = "profile-pilot"
-    keys = "w,enter,tab,enter" if linked else "enter,tab,enter"
+    keys = "w,enter,space,enter" if linked else "enter,space,enter"
     picks = "__new__,__new__,sds,sds" if linked else "__new__,sds,sds"
     sandbox.run(picker, cwd=sandbox.repo, env=picker_env(
         sandbox, fixture, E2E_FZF_PICKS=picks, E2E_FZF_KEYS=keys,
@@ -151,8 +151,8 @@ def _exercise_profiles(sandbox, fixture, checkout, home, evidence, model, linked
 
     palette = [sys.executable, str(ROOT / "scripts" / "herdr-ai-memory-palette")]
     env = picker_env(sandbox, target, HERDR_AI_MEMORY_SOURCE_CWD=str(checkout),
-                     E2E_FZF_PICKS="edit-codex-profiles,front,front,sds",
-                     E2E_FZF_KEYS="enter,tab,enter,enter",
+                     E2E_FZF_PICKS="edit-codex-profiles,front,front",
+                     E2E_FZF_KEYS="enter,space,enter",
                      E2E_FZF_KEY_FILE=str(sandbox.root / "edit-profile-keys"))
     edit = subprocess.Popen(palette, cwd=checkout, env={**sandbox.env, **env},
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -165,12 +165,12 @@ def _exercise_profiles(sandbox, fixture, checkout, home, evidence, model, linked
     require(edit.returncode == 0, f"profile edit failed: {output} {errors}")
     edited = launch_registry_rows(sandbox, fixture, name)[0]
     composition = edited["codex_profiles"]["identifier"]
-    require(edited["codex_profiles"]["names"] == ["sds", "front"] and edited["pane_id"] == pane,
+    require(edited["codex_profiles"]["names"] == ["front", "sds"] and edited["pane_id"] == pane,
             f"profile edit lost selection or moved the pane: {edited!r}")
     edit_argv = wait_wrapper_argv(sandbox, "--workstream", name, "resume", before["session"], "-p", composition,
                                  workstream_name=name)
     require(("--no-daemon" in edit_argv) == linked, "incorrect Codex daemon flag after editing")
-    _assert_label(sandbox, workspace, pane, name, "sds + front")
+    _assert_label(sandbox, workspace, pane, name, "front + sds")
     _assert_sds_mcp(sandbox, checkout, composition)
     _assert_border(sandbox, checkout, workspace, name)
     resumed = _run_turn(sandbox, pane, checkout, evidence, model, PROMPTS[1], 1)
@@ -188,7 +188,7 @@ def _exercise_profiles(sandbox, fixture, checkout, home, evidence, model, linked
     require(fresh["session"] != resumed["session"], "Fresh reused the previous native conversation")
     require(launch_registry_rows(sandbox, fixture, name)[0]["codex_profiles"] == edited["codex_profiles"],
             "Fresh changed the selection")
-    _assert_label(sandbox, workspace, pane, name, "sds + front")
+    _assert_label(sandbox, workspace, pane, name, "front + sds")
     _assert_checkout(sandbox, pane, checkout)
     _submit(sandbox, pane, "/exit", "/exit")
     sandbox.wait_until("Fresh run finished", lambda: memory_request(
@@ -205,7 +205,7 @@ def _exercise_profiles(sandbox, fixture, checkout, home, evidence, model, linked
         raise E2EFailure(f"{error}\nHerdr plugin logs: {plugin_logs(sandbox)!r}") from error
     restored = _run_turn(sandbox, pane, checkout, evidence, model, PROMPTS[3], 3)
     require(restored["session"] == fresh["session"], "restore changed the Fresh conversation")
-    _assert_label(sandbox, workspace, pane, name, "sds + front")
+    _assert_label(sandbox, workspace, pane, name, "front + sds")
 
     sandbox.run(palette, cwd=checkout, env=picker_env(
         sandbox, target, HERDR_AI_MEMORY_SOURCE_CWD=str(checkout),
@@ -224,7 +224,7 @@ def _switch_profiled_workstreams(sandbox, palette, target, checkout, source, com
     sandbox.run(palette, cwd=checkout, env=picker_env(
         sandbox, target, HERDR_AI_MEMORY_SOURCE_CWD=str(checkout),
         E2E_FZF_PICKS="switch-workstream,__new__,codex,__new__,sds,sds",
-        E2E_FZF_KEYS="enter,a,enter,enter,tab,enter",
+        E2E_FZF_KEYS="enter,a,enter,enter,space,enter",
         E2E_FZF_KEY_FILE=str(sandbox.root / "profile-other-keys"),
     ), input=f"{other}\ny\n", timeout=45)
     wait_wrapper_argv(sandbox, "--new", other, "-p", "sds", workstream_name=other)
@@ -239,7 +239,7 @@ def _switch_profiled_workstreams(sandbox, palette, target, checkout, source, com
     ), input="y\n", timeout=45)
     require(keys.read_text() == "2", "switching back prompted for the saved profiles again")
     wait_wrapper_argv(sandbox, "--workstream", source, "-p", composition, workstream_name=source)
-    _assert_label(sandbox, target.workspace_id, target.pane_id, source, "sds + front")
+    _assert_label(sandbox, target.workspace_id, target.pane_id, source, "front + sds")
 
 
 def _assert_capabilities(model, prompt, *, front):
@@ -277,7 +277,7 @@ def _assert_border(sandbox, checkout, workspace, name):
                               sandbox.logs / "profile-title.tty", columns=220)
     try:
         sandbox.wait_until("rendered profile border",
-                           lambda: terminal.contains(f"codex · {name} · sds + front"), timeout=8)
+                           lambda: terminal.contains(f"codex · {name} · front + sds"), timeout=8)
     finally:
         terminal.close()
 

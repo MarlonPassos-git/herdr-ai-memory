@@ -24,7 +24,7 @@ class EditCodexProfilesTests(unittest.TestCase):
         self.home = self.checkout / "codex home"
         self.home.mkdir()
         (self.home / "front.config.toml").write_text('model = "fixture"')
-        self.profiles = prepare_profiles(self.home, ("front",), Mock())
+        self.profiles = prepare_profiles(self.home, ("front",))
         self.session = HerdrSession("main", "/tmp/edit-profiles-test.sock")
         self.registry = LaunchRegistry(self.checkout / "launches.json", self.session)
         self.record = LaunchRecord("feature", "codex", "w1", "p1", str(self.checkout),
