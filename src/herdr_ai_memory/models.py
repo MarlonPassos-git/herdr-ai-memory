@@ -47,8 +47,9 @@ class CodexProfiles:
                 or not isinstance(self.digest, str) or not _DIGEST.fullmatch(self.digest)
                 or not valid_home):
             raise ValueError("Codex profile selection: expected unique names, a digest, and an absolute home")
-        expected = self.names[0] if len(self.names) == 1 else CODEX_PROFILE_PREFIX + self.digest
-        if self.identifier != expected:
+        managed = self.identifier == CODEX_PROFILE_PREFIX + self.digest
+        installed = len(self.names) == 1 and self.identifier == self.names[0]
+        if not (managed or installed):
             raise ValueError("Codex profile identifier: expected the selected name or its composition digest")
 
     @property

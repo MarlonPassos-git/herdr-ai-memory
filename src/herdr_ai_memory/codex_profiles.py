@@ -50,8 +50,9 @@ def discover_profiles(home: Path) -> dict[str, Path]:
     return dict(sorted(profiles.items(), key=lambda item: item[0].casefold()))
 
 
-def prepare_profiles(home: Path, names: tuple[str, ...], *, cwd: Path | None = None) -> CodexProfiles:
-    """Compose installed profiles in catalog order and validate them before launch."""
+def prepare_profiles(home: Path, names: tuple[str, ...], *, cwd: Path | None = None,
+                     keep_installed_name: bool = False) -> CodexProfiles:
+    """Prepare profiles or preserve the native name of an already-running legacy selection."""
     if not names:
         return CodexProfiles()
     catalog = discover_profiles(home)
@@ -64,15 +65,19 @@ def prepare_profiles(home: Path, names: tuple[str, ...], *, cwd: Path | None = N
         if not all(configs):
             raise ValueError("empty profile")
         merged = _merge(configs, ())
+        # Live legacy certification must keep the native name already passed to Codex.
+        inherited = {} if keep_installed_name else _inherited_mcp_transports(home, merged)
+        _add_mcp_transports(merged, inherited)
         contents = _encode_profile(merged)
         if _encode_profile(tomllib.loads(contents.decode("utf-8"))) != contents:
             raise ValueError("TOML round trip changed the configuration")
     except (OSError, UnicodeError, ValueError) as error:
         raise PluginError("Codex profiles: could not prepare valid TOML for the selection") from error
     digest = hashlib.sha256(contents).hexdigest()
-    identifier = names[0] if len(names) == 1 else CODEX_PROFILE_PREFIX + digest
+    managed = len(names) > 1 or bool(inherited)
+    identifier = CODEX_PROFILE_PREFIX + digest if managed else names[0]
     selection = CodexProfiles(names, identifier, digest, str(home))
-    if len(names) > 1:
+    if managed:
         path = home / (identifier + _SUFFIX)
         try:
             _publish(_snapshot_path(path), contents, lambda existing: existing == contents)
@@ -91,7 +96,7 @@ def require_profiles(selection: CodexProfiles | None, *, unchanged: bool = False
         return
     path = Path(selection.home) / (selection.identifier + _SUFFIX)
     try:
-        if len(selection.names) == 1:
+        if selection.identifier == selection.names[0]:
             installed = _profile_settings(_read_profile(path)) if path.is_file() else {}
             if not installed or (unchanged and hashlib.sha256(_encode_profile(installed)).hexdigest()
                                  != selection.digest):
@@ -100,7 +105,7 @@ def require_profiles(selection: CodexProfiles | None, *, unchanged: bool = False
             contents = _private_contents(_snapshot_path(path))
             if hashlib.sha256(contents).hexdigest() != selection.digest:
                 raise ValueError("composition snapshot changed")
-            _publish(path, contents, lambda existing: _matches_composition(contents, existing))
+            _require_managed_profile(path, contents)
     except (OSError, UnicodeError, ValueError) as error:
         raise PluginError(f"Codex profiles {selection.label!r}: expected available profiles; "
                           "reopen Edit Codex profiles to prepare a new selection") from error
@@ -188,6 +193,37 @@ def _compatible_tables(values: list, path: tuple) -> bool:
     return len(transports) < 2
 
 
+def _inherited_mcp_transports(home: Path, config: dict) -> dict[str, tuple[str, str]]:
+    servers = config.get("mcp_servers")
+    if not isinstance(servers, dict):
+        return {}
+    incomplete = [name for name, server in servers.items()
+                  if isinstance(server, dict) and not ({"command", "url"} & server.keys())]
+    if not incomplete:
+        return {}
+    try:
+        base = _read_profile(home / "config.toml").get("mcp_servers", {})
+    except FileNotFoundError:
+        return {}
+    if not isinstance(base, dict):
+        return {}
+    inherited = {}
+    for name in incomplete:
+        server = base.get(name)
+        if not isinstance(server, dict):
+            continue
+        transports = [(key, server[key]) for key in ("command", "url") if key in server]
+        if len(transports) == 1 and isinstance(transports[0][1], str) and transports[0][1]:
+            inherited[name] = transports[0]
+    return inherited
+
+
+def _add_mcp_transports(config: dict, inherited: dict[str, tuple[str, str]]) -> None:
+    # Codex config/batchWrite validates the profile itself before the effective config.
+    for name, (key, value) in inherited.items():
+        config["mcp_servers"][name][key] = value
+
+
 def _encode_profile(config: dict) -> bytes:
     return "".join(f"{_toml_string(key)} = {_toml_value(value)}\n"
                    for key, value in sorted(config.items())).encode("utf-8")
@@ -228,12 +264,51 @@ def _private_contents(path: Path) -> bytes:
         return handle.read()
 
 
+def _require_managed_profile(path: Path, contents: bytes) -> None:
+    snapshot = tomllib.loads(contents.decode("utf-8"))
+    inherited = _inherited_mcp_transports(path.parent, snapshot)
+    if not inherited:
+        _publish(path, contents, lambda existing: _matches_composition(contents, existing))
+        return
+
+    # Keep older launch identifiers and their verified snapshots. Complete only
+    # the active file, carrying forward Codex's saved interface and model state.
+    _add_mcp_transports(snapshot, inherited)
+    completed = _encode_profile(snapshot)
+    try:
+        existing = _private_contents(path)
+    except FileNotFoundError:
+        _publish(path, completed, lambda current: _matches_composition(completed, current))
+        return
+    if _matches_composition(completed, existing):
+        return
+    if not _matches_composition(contents, existing):
+        raise ValueError("occupied composition name")
+    active = tomllib.loads(existing.decode("utf-8"))
+    _add_mcp_transports(active, inherited)
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".herdr-ai-memory-") as directory:
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as replacement:
+            replacement.write(_encode_profile(active))
+            replacement.flush()
+            os.fsync(replacement.fileno())
+        current = _private_contents(path)
+        if current == existing:
+            os.replace(replacement.name, path)
+        elif not _matches_composition(completed, current):
+            raise ValueError("composition changed while restoring its MCP transports")
+
+
 def _matches_composition(contents: bytes, existing: bytes) -> bool:
     if contents == existing:
         return True
     expected, current = (tomllib.loads(value.decode("utf-8")) for value in (contents, existing))
     expected_tui = expected.get("tui", {})
     keep_animations = isinstance(expected_tui, dict) and "animations" in expected_tui
+    model = current.get("model")
+    if (isinstance(model, str) and model and not any(character.isspace() for character in model)
+            and current.get("model_reasoning_effort") in _REASONING_EFFORTS):
+        # The TUI saves the model and explicit reasoning effort together.
+        _restore_model_defaults(expected, current)
     _normalize_model_migration(expected, current)
     return contents == _encode_profile(_profile_settings(current, keep_animations))
 
@@ -255,11 +330,7 @@ def _normalize_model_migration(expected: dict, current: dict) -> None:
             return
         if effort != expected.get("model_reasoning_effort") and effort not in _REASONING_EFFORTS:
             return
-        for key in ("model", "model_reasoning_effort"):
-            if key in expected:
-                current[key] = expected[key]
-            else:
-                current.pop(key, None)
+        _restore_model_defaults(expected, current)
 
     if "model_migrations" in expected_notice:
         notice["model_migrations"] = expected_notice["model_migrations"]
@@ -267,6 +338,14 @@ def _normalize_model_migration(expected: dict, current: dict) -> None:
         del notice["model_migrations"]
         if not notice and "notice" not in expected:
             del current["notice"]
+
+
+def _restore_model_defaults(expected: dict, current: dict) -> None:
+    for key in ("model", "model_reasoning_effort"):
+        if key in expected:
+            current[key] = expected[key]
+        else:
+            current.pop(key, None)
 
 
 def _is_migrated_model(original: object, active: object, migrations: dict[str, str]) -> bool:
