@@ -17,6 +17,9 @@ from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 from herdr_ai_memory.sessions import HerdrSession
 
 
+NATIVE_CODEX_SESSION = "12345678-1234-1234-1234-123456789abc"
+
+
 class FakeProcfs:
     def __init__(self, checkout, exit_on_interrupt=True, finish_after_polls=None):
         """Build one certified wrapper/agent process tree."""
@@ -308,6 +311,74 @@ class LifecycleTests(unittest.TestCase):
                 self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
                 self.assertEqual(len(api.calls), 1)
                 self.assertIsNone(self.registry.find(self.checkout, "feature"))
+
+    def test_existing_launch_without_resume_id_can_certify_and_terminate_exact_codex_resume(self):
+        _, row, procfs = self.existing_codex_resume()
+        api = FakeApi()
+        terminator = self.terminator(procfs, api)
+
+        terminator.terminate(row, self.checkout, "w1")
+
+        self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
+        self.assertEqual(api.calls, [(row.active_run.run_id, "http://memory.test", None)])
+        self.assertIsNone(self.registry.find(self.checkout, "feature"))
+
+    def test_codex_resume_refuses_signals_when_session_or_arguments_do_not_match(self):
+        record, row, procfs = self.existing_codex_resume()
+        foreign_id = "12345678-1234-1234-1234-123456789abd"
+        argv = procfs.wrapper.argv
+        for mismatch, active_id, wrapper_argv, recorded_id in (
+            ("foreign session", foreign_id, argv, None),
+            ("missing session", None, argv, None),
+            ("invalid session", "last", (*argv[:-1], "last"), None),
+            ("extra argument", NATIVE_CODEX_SESSION, (*argv, "-p", "sds"), None),
+            ("recorded session conflicts", NATIVE_CODEX_SESSION, argv, foreign_id),
+        ):
+            with self.subTest(mismatch=mismatch):
+                stored = replace(record, codex_resume_id=recorded_id)
+                self.registry.save(stored)
+                active = replace(row, active_run=replace(row.active_run, native_session_id=active_id))
+                procfs.wrapper = replace(procfs.wrapper, argv=wrapper_argv)
+                api = FakeApi()
+                terminator = self.terminator(procfs, api)
+
+                with self.assertRaisesRegex(PluginError, "expected ai-memory run with exact arguments"):
+                    terminator.terminate(active, self.checkout, "w1")
+
+                self.assertEqual((terminator.herdr.interrupts, procfs.signals, api.calls, api.finalized),
+                                 ([], [], [], []))
+                self.assertEqual(self.registry.find(self.checkout, "feature"), stored)
+
+    def test_unrecorded_codex_resume_requires_live_foreground_agent(self):
+        record, row, procfs = self.existing_codex_resume()
+        procfs.agent_alive = False
+        for foreground_group in (700, 100):
+            with self.subTest(foreground_group=foreground_group):
+                procfs.foreground_group = foreground_group
+                api = FakeApi()
+                terminator = self.terminator(procfs, api)
+
+                with self.assertRaises(PluginError):
+                    terminator.terminate(row, self.checkout, "w1")
+
+                self.assertEqual((terminator.herdr.interrupts, procfs.signals, api.calls, api.finalized),
+                                 ([], [], [], []))
+                self.assertEqual(self.registry.find(self.checkout, "feature"), record)
+
+    def existing_codex_resume(self):
+        """Model a scoped launch that predates recording the native resume ID."""
+        session = HerdrSession("main", str(self.checkout / "herdr.sock"))
+        record = replace(self.registry.find(self.checkout, "feature"), herdr_session=session.socket_path)
+        self.registry = LaunchRegistry(self.checkout / "scoped-launches.json", session)
+        self.registry.save(record)
+        row = replace(self.row, active_run=replace(self.row.active_run, native_session_id=NATIVE_CODEX_SESSION))
+        procfs = FakeProcfs(self.checkout)
+        command = build_agent_command("resume", "feature", "codex", workspace="default", project="project")
+        argv = (*shlex.split(command)[2:], "resume", NATIVE_CODEX_SESSION)
+        procfs.wrapper = replace(procfs.wrapper, argv=argv,
+                                 environment={"HERDR_SOCKET_PATH": session.socket_path})
+        procfs.child = replace(procfs.child, argv=("codex", "resume", NATIVE_CODEX_SESSION))
+        return record, row, procfs
 
     def test_explicit_executable_rejects_paths_wrong_harness_and_extra_arguments(self):
         commands = (
