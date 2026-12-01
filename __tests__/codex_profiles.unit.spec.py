@@ -55,6 +55,86 @@ class CodexProfileTests(unittest.TestCase):
         self.assertEqual((selection.names, selection.identifier), (("sds",), "sds"))
         self.assertEqual(list(self.home.iterdir()), [installed])
 
+    def test_generated_profiles_complete_mcp_overrides_with_base_transports(self):
+        (self.home / "config.toml").write_text("""
+[mcp_servers.local]
+command = "./run-fixture"
+enabled = false
+[mcp_servers.local.env]
+FIXTURE = "base-only"
+[mcp_servers.remote]
+url = "https://example.test/mcp"
+enabled = true
+[mcp_servers.unselected]
+command = "other"
+""")
+        overrides = "[mcp_servers.local]\nenabled = true\n[mcp_servers.remote]\nenabled = false\n"
+        installed = self.write("back", overrides)
+        self.write("sds", 'model = "fixture-model"')
+        for names in (("back",), ("back", "sds")):
+            with self.subTest(names=names):
+                selection = self.prepare(*names)
+                self.assertTrue(selection.identifier.startswith("herdr-ai-memory-"))
+                servers = tomllib.loads(self.derived(selection).read_text())["mcp_servers"]
+                self.assertEqual(servers, {
+                    "local": {"enabled": True, "command": "./run-fixture"},
+                    "remote": {"enabled": False, "url": "https://example.test/mcp"},
+                })
+                require_profiles(selection)
+        self.assertEqual(installed.read_text(), overrides)
+
+    def test_saved_composition_recovers_its_inherited_transport_and_keeps_codex_state(self):
+        self.write("back", '[mcp_servers.local]\nenabled = true')
+        self.write("sds", 'model = "old-model"')
+        selection = self.prepare("back", "sds")
+        path = self.derived(selection)
+        snapshot = self.home / f".{selection.identifier}.toml"
+        original = snapshot.read_bytes()
+        active = path.read_text().replace('"old-model"', '"new-model"')
+        path.write_text(active + '\n[notice.model_migrations]\nold-model = "new-model"\n')
+        (self.home / "config.toml").write_text('[mcp_servers.local]\ncommand = "fixture"\nenabled = false')
+
+        require_profiles(selection)
+        require_profiles(selection)
+
+        repaired = tomllib.loads(path.read_text())
+        self.assertEqual(repaired["model"], "new-model")
+        self.assertEqual(repaired["mcp_servers"]["local"], {"command": "fixture", "enabled": True})
+        self.assertEqual(snapshot.read_bytes(), original)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        path.unlink()
+        require_profiles(selection)
+        restored = tomllib.loads(path.read_text())
+        self.assertEqual(restored["mcp_servers"], repaired["mcp_servers"])
+        self.assertEqual(restored["model"], "old-model")
+
+    def test_legacy_transport_repair_refuses_an_unrelated_edit(self):
+        self.write("back", '[mcp_servers.local]\nenabled = true')
+        self.write("sds", 'model = "old-model"')
+        selection = self.prepare("back", "sds")
+        path = self.derived(selection)
+        changed = path.read_text().replace('"old-model"', '"other-model"')
+        path.write_text(changed)
+        (self.home / "config.toml").write_text('[mcp_servers.local]\ncommand = "fixture"')
+
+        with self.assertRaises(PluginError):
+            require_profiles(selection)
+
+        self.assertEqual(path.read_text(), changed)
+
+    def test_profile_can_be_reused_after_codex_saves_the_default_model_and_effort(self):
+        self.write("back", '[mcp_servers.local]\nenabled = true')
+        self.write("sds", 'model = "old-model"\nmodel_reasoning_effort = "high"')
+        (self.home / "config.toml").write_text('[mcp_servers.local]\ncommand = "fixture"')
+        selection = self.prepare("back", "sds")
+        path = self.derived(selection)
+        saved = path.read_text().replace('"old-model"', '"chosen-model"').replace('"high"', '"medium"')
+        path.write_text(saved + '\n[notice.model_migrations]\nold-model = "suggested-model"\n')
+
+        require_profiles(selection)
+        self.assertEqual(self.prepare("back", "sds"), selection)
+        self.assertEqual(tomllib.loads(path.read_text())["model"], "chosen-model")
+
     def test_combination_uses_installed_contents_and_retains_tool_identity(self):
         self.write("sds", """
 model = "locally-edited-model"
