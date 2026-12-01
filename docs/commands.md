@@ -128,7 +128,8 @@ setting. `Esc` cancels before the workstream or worktree is created.
 Fresh, resume and cold restore reuse the recorded selection. A workstream
 previously opened with Default keeps that choice. Switch workstream recalls the
 destination's selection when available and offers the picker for a new Codex
-destination.
+destination. [Configure the pane border](configuration.md#workstream-names-and-codex-profiles-on-pane-borders)
+to show the primary profile followed by its additional profiles.
 
 ### Fresh and resume
 

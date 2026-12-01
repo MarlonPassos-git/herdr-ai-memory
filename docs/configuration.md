@@ -84,7 +84,7 @@ resolution and the normal base configuration. Its reserved name starts with
 to verify it after Codex writes its interface preferences. Keep both files
 while a saved launch may reuse the selection.
 
-## Workstream names on pane borders
+## Workstream names and Codex profiles on pane borders
 
 The plugin publishes `ai_memory_workstream` pane metadata after a successful
 launch, resume, Fresh restart, agent switch, workstream switch or cold restore.
@@ -93,14 +93,18 @@ terminating a certified run clears the token; a metadata failure warns without
 undoing a successful launch or termination. Other plugins' tokens, manual pane
 names and agent identity are preserved.
 
-To display the name beside the agent, configure Herdr's `config.toml`:
+The optional `codex_profiles` token lists the primary profile first.
+Default omits the token. The plugin clears it after terminating a profiled
+run or switching the pane to a different agent.
+
+To display both tokens beside the agent, configure Herdr's `config.toml`:
 
 ```toml
 [ui]
-pane_title_tokens = ["agent", "$ai_memory_workstream"]
+pane_title_tokens = ["agent", "$ai_memory_workstream", "$codex_profiles"]
 ```
 
-This displays titles such as `codex · feature-name` on the top border. It
+This displays titles such as `codex · feature-name · sds + front` on the top border. It
 requires the pane-title-token implementation from the personal Herdr fork
 ([PR #3](https://github.com/MarlonPassos-git/herdr/pull/3)); stock Herdr can
 receive metadata without displaying it on pane borders. Missing workstream
