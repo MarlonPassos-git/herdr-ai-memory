@@ -86,10 +86,11 @@ def _edit(environment, chooser, reader, reporter):
         active = _active_run(repository, record, checkout)
         shell_pid = _shell_pid(client, record, checkout)
         if active:
-            terminator.certify_live(record, active)
+            current = terminator.certify_live(record, active).codex_profiles
         else:
             require_idle_launch(record, registry, client, shell_pid=shell_pid)
-        current = record.codex_profiles or CodexProfiles()
+            current = record.codex_profiles
+        current = current or CodexProfiles()
         home = Path(current.home) if current.home else codex_home(environment)
         profiles = chooser(home, checkout, current)
         if profiles is None:

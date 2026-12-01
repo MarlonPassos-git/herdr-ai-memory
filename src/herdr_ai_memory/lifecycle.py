@@ -8,9 +8,12 @@ import time
 from .worktrees import require_checkout
 from .ai_memory_api import AiMemoryRunClient
 from .agents import HARNESS_EXECUTABLES
+from .codex_profiles import codex_home, has_codex_session, prepare_profiles
 from .commands import codex_arguments
 from .errors import PluginError
-from .models import ActiveRunIdentity, CodexProfiles, Workstream, is_codex_session_id
+from .models import (
+    ActiveRunIdentity, CodexProfiles, Workstream, is_codex_session_id, is_installed_codex_profile,
+)
 from .pane_readiness import _is_idle_shell, _require_pane
 from .processes import (
     FORCED_SIGNAL, GRACEFUL_SIGNAL, ProcfsInspector, ProcessSnapshot, parse_local_lease_pid,
@@ -56,7 +59,14 @@ class RunTerminator:
         if retain_launch and record is not None:
             require_checkout(Path(record.checkout_root), record.git_repository_id)
         if snapshot is not None and record is not None:
-            endpoint, token = self._terminate_process(identity, record, snapshot)
+            live, legacy_profile = self._live_launch(identity, record, snapshot)
+            endpoint, token = self._terminate_process(
+                identity, live, snapshot, allow_orphan=live is record, legacy_profile=legacy_profile,
+            )
+            if legacy_profile:
+                # The old wrapper has exited. Retries now use the canonical profile command.
+                record = replace(record, codex_profiles=live.codex_profiles)
+                self.registry.save(record)
         else:
             self.reporter("Process missing; releasing stale lease…")
         self.api.cancel(identity, endpoint, token)
@@ -105,8 +115,8 @@ class RunTerminator:
         self._certify(identity, candidate, wrapper)
         return self.registry.claim_legacy(record)
 
-    def certify_live(self, record: LaunchRecord, workstream: Workstream) -> None:
-        """Verify a recorded live launch and its child without sending signals."""
+    def certify_live(self, record: LaunchRecord, workstream: Workstream) -> LaunchRecord:
+        """Return the certified live launch, including recovered options, without side effects."""
         identity = _require_active_identity(workstream)
         checkout = Path(record.checkout_root)
         self._verify_record(record, workstream, checkout, record.workspace_id)
@@ -116,22 +126,35 @@ class RunTerminator:
         wrapper = self.procfs.snapshot(parse_local_lease_pid(identity.lease_owner))
         if wrapper is None:
             raise PluginError("live launch: expected the lease owner's running process")
-        record = self._live_codex_resume_candidate(identity, record, wrapper)
-        self._certify(identity, record, wrapper)
+        live, legacy_profile = self._live_launch(identity, record, wrapper)
+        self._certify(identity, live, wrapper, legacy_profile=legacy_profile)
+        return live
 
-    def _live_codex_resume_candidate(self, identity: ActiveRunIdentity, record: LaunchRecord,
-                                     wrapper: ProcessSnapshot) -> LaunchRecord:
-        # A run can predate the resume field in the registry. The active lease
-        # supplies the ID, and certification still checks the full command and pane.
+    def _live_launch(self, identity: ActiveRunIdentity, record: LaunchRecord,
+                     wrapper: ProcessSnapshot) -> tuple[LaunchRecord, bool]:
+        if (record.agent != "codex" or identity.agent != "codex" or not record.herdr_session
+                or record.herdr_session != self.registry.session_id):
+            return record, False
+        # The registry may predate the resume field. Trust only the active lease's ID.
         resume_id = identity.native_session_id
-        if (record.agent != "codex" or identity.agent != "codex" or record.codex_resume_id is not None
-                or record.herdr_session is None or record.herdr_session != self.registry.session_id
-                or not is_codex_session_id(resume_id)):
-            return record
         argv = wrapper.argv
-        if ("codex", "resume", resume_id) in zip(argv, argv[1:], argv[2:]):
-            return replace(record, codex_resume_id=resume_id)
-        return record
+        if (record.codex_resume_id is None and is_codex_session_id(resume_id)
+                and ("codex", "resume", resume_id) in zip(argv, argv[1:], argv[2:])):
+            record = replace(record, codex_resume_id=resume_id)
+        if record.codex_profiles is not None or argv[-2:-1] != ("--profile",):
+            return record, False
+        # Older pane launches could specify an installed profile without pinning
+        # CODEX_HOME. Bind it to the operator's catalog and the lease's rollout.
+        name = argv[-1]
+        home = codex_home()
+        if (not is_installed_codex_profile(name)
+                or (record.codex_resume_id is not None and record.codex_resume_id != resume_id)
+                or not _uses_codex_home(wrapper, str(home))
+                or not has_codex_session(home, Path(record.checkout_root), resume_id)):
+            raise PluginError("legacy Codex profile: expected the installed profile and active conversation "
+                              "in the launch's Codex home", code="wrapper_arguments_mismatch")
+        profiles = prepare_profiles(home, (name,), lambda _, choices: choices[0])
+        return replace(record, codex_profiles=profiles), True
 
     def _verify_record(self, record: LaunchRecord, workstream: Workstream,
                        checkout: Path, workspace_id: str) -> None:
@@ -212,26 +235,27 @@ class RunTerminator:
         return isinstance(shell_pid, int) and same_group and self.procfs.descends_from(wrapper.pid, shell_pid)
 
     def _terminate_process(self, identity: ActiveRunIdentity, record: LaunchRecord,
-                           initial: ProcessSnapshot) -> tuple[str | None, str | None]:
-        live_record = self._live_codex_resume_candidate(identity, record, initial)
-        # An inferred resume ID needs a live foreground Codex child for the initial proof.
-        if live_record is record:
+                           initial: ProcessSnapshot, *, allow_orphan: bool,
+                           legacy_profile: bool) -> tuple[str | None, str | None]:
+        # Recovered options need the live foreground agent for the initial proof.
+        if allow_orphan:
             info = self._certify_wrapper_pane(identity, record, initial)
             if info.get("foreground_process_group_id") != initial.process_group:
                 return self._terminate_orphaned_wrapper(identity, record, initial)
-        record = live_record
-        certificate = self._certify(identity, record, initial)
+        certificate = self._certify(identity, record, initial, legacy_profile=legacy_profile)
         self.reporter("Sending graceful interrupt…")
         self.herdr.interrupt(record.pane_id)
         if self._wait_for_exit(initial.pid, initial.start_ticks, GRACEFUL_EXIT_ATTEMPTS):
             return certificate
         self._signal_verified_wrapper(
             identity, record, initial, GRACEFUL_SIGNAL, "SIGTERM", require_foreground=True,
+            legacy_profile=legacy_profile,
         )
         if self._wait_for_exit(initial.pid, initial.start_ticks, ESCALATED_EXIT_ATTEMPTS):
             return certificate
         self._signal_verified_wrapper(
             identity, record, initial, FORCED_SIGNAL, "SIGKILL", require_foreground=True,
+            legacy_profile=legacy_profile,
         )
         if not self._wait_for_exit(initial.pid, initial.start_ticks, ESCALATED_EXIT_ATTEMPTS):
             raise PluginError(f"process {initial.pid}: expected exit after SIGKILL")
@@ -251,14 +275,14 @@ class RunTerminator:
         return endpoint, initial.environment.get("AI_MEMORY_AUTH_TOKEN")
 
     def _certify(self, identity: ActiveRunIdentity, record: LaunchRecord,
-                 wrapper: ProcessSnapshot) -> tuple[str | None, str | None]:
-        info = self._certify_wrapper_pane(identity, record, wrapper)
+                 wrapper: ProcessSnapshot, *, legacy_profile: bool = False) -> tuple[str | None, str | None]:
+        info = self._certify_wrapper_pane(identity, record, wrapper, legacy_profile=legacy_profile)
         child = _verified_foreground_child(info, wrapper, identity, self.procfs, record)
         return child.environment.get("AI_MEMORY_HOOK_URL"), wrapper.environment.get("AI_MEMORY_AUTH_TOKEN")
 
     def _certify_wrapper_pane(self, identity: ActiveRunIdentity, record: LaunchRecord,
-                              wrapper: ProcessSnapshot) -> dict:
-        _verify_wrapper(wrapper, identity, record)
+                              wrapper: ProcessSnapshot, *, legacy_profile: bool = False) -> dict:
+        _verify_wrapper(wrapper, identity, record, legacy_profile=legacy_profile)
         if record.herdr_session:
             socket_path = wrapper.environment.get("HERDR_SOCKET_PATH")
             if not socket_path or str(Path(socket_path).resolve()) != record.herdr_session:
@@ -281,11 +305,14 @@ class RunTerminator:
 
     def _signal_verified_wrapper(self, identity: ActiveRunIdentity, record: LaunchRecord,
                                  initial: ProcessSnapshot, signal_number: int, label: str,
-                                 require_foreground: bool = False) -> None:
+                                 require_foreground: bool = False, legacy_profile: bool = False) -> None:
         current = self.procfs.snapshot(initial.pid)
         if current is None or current.start_ticks != initial.start_ticks:
             return
-        info = self._certify_wrapper_pane(identity, record, current)
+        if current.argv != initial.argv:
+            raise PluginError(f"process {initial.pid} argv: expected the previously certified command",
+                              code="wrapper_arguments_mismatch")
+        info = self._certify_wrapper_pane(identity, record, current, legacy_profile=legacy_profile)
         if require_foreground:
             _verify_foreground_wrapper(info, current, self.procfs)
         self.reporter(f"Wrapper persisted; sending {label}…")
@@ -306,19 +333,20 @@ def _verify_checkout_ownership(identity: ActiveRunIdentity, checkout: Path) -> N
                       code="checkout_mismatch")
 
 
-def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, record: LaunchRecord) -> None:
+def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, record: LaunchRecord,
+                    *, legacy_profile: bool = False) -> None:
     if record.ai_memory_project_id is not None and record.ai_memory_project_id != identity.project_id:
         raise PluginError("process project ID: expected the run's exact project", code="project_id_mismatch")
     if record.ai_memory_project_id is not None and not identity.scope_by_id:
         raise PluginError("process project scope: expected an ID-pinned managed run", code="project_scope_mismatch")
     command = wrapper.argv[1:] if wrapper.argv and Path(wrapper.argv[0]).name == "ai-memory" else ()
-    expected_commands = set() if record.ai_memory_project_id is not None else {
+    expected_commands = set() if legacy_profile or record.ai_memory_project_id is not None else {
         ("run", "--new", record.workstream_name, identity.agent),
         ("run", "--workstream", record.workstream_name, identity.agent),
         ("run", "--workstream", record.workstream_name, "--fresh", identity.agent),
     }
     if record.ai_memory_workspace is not None:
-        expected_commands.update(_workspace_run_commands(record, identity.agent))
+        expected_commands.update(_workspace_run_commands(record, identity.agent, named_only=legacy_profile))
     profile_home = (record.codex_profiles.home
                     if identity.agent == "codex" and record.codex_profiles else None)
     exact_native = bool(profile_home or record.codex_resume_id)
@@ -335,6 +363,8 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
             daemon_modes = (False, True)
     native = [codex_arguments(identity.agent, record.codex_profiles, record.codex_resume_id, linked)
               for linked in daemon_modes]
+    if legacy_profile:
+        native = [(*suffix[:-2], "--profile", suffix[-1]) for suffix in native]
     expected_commands = {(*argv, *suffix) for argv in expected_commands for suffix in native}
     executable = HARNESS_EXECUTABLES.get(identity.agent)
     if executable is not None:
@@ -349,7 +379,7 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
             f"expected ai-memory run with exact arguments for {record.workstream_name!r}",
             code="wrapper_arguments_mismatch",
         )
-    if profile_home and wrapper.environment.get("CODEX_HOME") != profile_home:
+    if profile_home and not _uses_codex_home(wrapper, profile_home, allow_implicit=legacy_profile):
         raise PluginError(f"process {wrapper.pid}: expected the launch's Codex home")
     if wrapper.cwd != identity.cwd.resolve() or wrapper.cwd != Path(record.checkout_root):
         raise PluginError(f"process {wrapper.pid} cwd {wrapper.cwd}: expected checkout {record.checkout_root}",
@@ -362,27 +392,32 @@ def _has_profile(record: LaunchRecord) -> bool:
     return bool(record.agent == "codex" and record.codex_profiles and record.codex_profiles.names)
 
 
-def _workspace_run_commands(record: LaunchRecord, agent: str) -> set[tuple[str, ...]]:
+def _uses_codex_home(process: ProcessSnapshot, home: str, *, allow_implicit: bool = True) -> bool:
+    explicit = process.environment.get("CODEX_HOME")
+    if explicit is not None or not allow_implicit:
+        return explicit == home
+    user_home = process.environment.get("HOME")
+    return bool(user_home and str(Path(user_home) / ".codex") == home)
+
+
+def _workspace_run_commands(record: LaunchRecord, agent: str, *, named_only: bool = False) -> set[tuple[str, ...]]:
     workspace = record.ai_memory_workspace or ""
     scope = ("run", "--workspace", workspace)
     if record.ai_memory_project_id is not None:
         scopes = [(*scope, f"--project-id={record.ai_memory_project_id}"),
                   (*scope, "--project-id", record.ai_memory_project_id)]
-        commands = set()
-        for prefix in scopes:
-            commands.update({(*prefix, "--new", record.workstream_name, agent),
-                             (*prefix, "--workstream", record.workstream_name, agent),
-                             (*prefix, "--workstream", record.workstream_name, "--fresh", agent)})
-        return commands
-    if record.ai_memory_project is not None:
-        scope = (*scope, "--project", record.ai_memory_project)
-    created = (*scope, "--new", record.workstream_name)
-    selected = (*scope, "--workstream", record.workstream_name)
-    return {
-        (*created, agent),
-        (*selected, agent), (*selected, "--fresh", agent),
-        (*scope, agent), (*scope, agent, "--fresh"),
-    }
+    else:
+        if record.ai_memory_project is not None:
+            scope = (*scope, "--project", record.ai_memory_project)
+        scopes = [scope]
+    commands = set()
+    for prefix in scopes:
+        created = (*prefix, "--new", record.workstream_name)
+        selected = (*prefix, "--workstream", record.workstream_name)
+        commands.update({(*created, agent), (*selected, agent), (*selected, "--fresh", agent)})
+    if record.ai_memory_project_id is None and not named_only:
+        commands.update({(*scope, agent), (*scope, agent, "--fresh")})
+    return commands
 
 
 def _verified_foreground_child(info: dict, wrapper: ProcessSnapshot, identity: ActiveRunIdentity,
@@ -399,7 +434,7 @@ def _verified_foreground_child(info: dict, wrapper: ProcessSnapshot, identity: A
             root = roots[0]
             if (_is_codex_command(root.argv)
                     and all(procfs.descends_from(child.pid, root.pid) for child in matches)
-                    and _has_expected_codex_profile(root, record)):
+                    and _has_expected_codex_profile(root, record, wrapper)):
                 return root
         raise PluginError("foreground Codex run: expected one direct agent with the recorded profile",
                           code="foreground_agent_mismatch")
@@ -417,11 +452,16 @@ def _is_codex_command(argv: tuple[str, ...]) -> bool:
                                   and Path(argv[1]).name in {"codex", "codex.js"})
 
 
-def _has_expected_codex_profile(child: ProcessSnapshot, record: LaunchRecord) -> bool:
+def _has_expected_codex_profile(child: ProcessSnapshot, record: LaunchRecord, wrapper: ProcessSnapshot) -> bool:
     flags = [index for index, arg in enumerate(child.argv)
              if arg in {"-p", "--profile"} or arg.startswith("--profile=")]
     if not _has_profile(record):
         return not flags
+    if wrapper.argv[-2:-1] == ("--profile",):
+        child_args = child.argv[2:] if Path(child.argv[0]).name == "node" else child.argv[1:]
+        native = codex_arguments("codex", None, record.codex_resume_id, wrapper.argv[-3] == "--no-daemon")
+        return (child_args == (*native, "--profile", record.codex_profiles.identifier)
+                and _uses_codex_home(child, record.codex_profiles.home))
     return (len(flags) == 1 and child.argv[flags[0]:flags[0] + 2]
             == ("-p", record.codex_profiles.identifier))
 
