@@ -9,6 +9,7 @@ import uuid
 
 from .errors import PluginError
 from .locking import file_lock
+from .models import is_codex_session_id
 from .sessions import HerdrSession
 
 
@@ -30,6 +31,7 @@ class LaunchRecord:
     herdr_session: str | None = None
     ai_memory_project_id: str | None = None
     git_repository_id: str | None = None
+    codex_resume_id: str | None = None
 
 
 class LaunchRegistry:
@@ -163,6 +165,10 @@ class LaunchRegistry:
                         raise ValueError(f"{field} {value!r}: expected non-empty string or null")
                 if record.herdr_session and not Path(record.herdr_session).is_absolute():
                     raise ValueError(f"herdr_session {record.herdr_session!r}: expected absolute API socket path")
+                if record.codex_resume_id is not None and (
+                    record.agent != "codex" or not is_codex_session_id(record.codex_resume_id)
+                ):
+                    raise ValueError("codex_resume_id: expected a canonical Codex session UUID")
                 if record.ai_memory_project_id is not None:
                     if str(uuid.UUID(record.ai_memory_project_id)) != record.ai_memory_project_id:
                         raise ValueError("ai_memory_project_id: expected canonical UUID")

@@ -2,6 +2,14 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+import uuid
+
+
+def is_codex_session_id(value: object) -> bool:
+    try:
+        return isinstance(value, str) and str(uuid.UUID(value)) == value
+    except ValueError:
+        return False
 
 
 @dataclass(frozen=True)

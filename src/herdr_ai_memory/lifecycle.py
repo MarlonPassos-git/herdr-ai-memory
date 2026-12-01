@@ -9,7 +9,7 @@ from .worktrees import require_checkout
 from .ai_memory_api import AiMemoryRunClient
 from .agents import HARNESS_EXECUTABLES
 from .errors import PluginError
-from .models import ActiveRunIdentity, Workstream
+from .models import ActiveRunIdentity, Workstream, is_codex_session_id
 from .processes import (
     FORCED_SIGNAL, GRACEFUL_SIGNAL, ProcfsInspector, ProcessSnapshot, parse_local_lease_pid,
 )
@@ -92,6 +92,20 @@ class RunTerminator:
         self._certify(identity, candidate, wrapper)
         return self.registry.claim_legacy(record)
 
+    def _live_codex_resume_candidate(self, identity: ActiveRunIdentity, record: LaunchRecord,
+                                     wrapper: ProcessSnapshot) -> LaunchRecord:
+        # A run can predate the resume field in the registry. The active lease
+        # supplies the ID, and certification still checks the full command and pane.
+        resume_id = identity.native_session_id
+        if (record.agent != "codex" or identity.agent != "codex" or record.codex_resume_id is not None
+                or record.herdr_session is None or record.herdr_session != self.registry.session_id
+                or not is_codex_session_id(resume_id)):
+            return record
+        argv = wrapper.argv
+        if ("codex", "resume", resume_id) in zip(argv, argv[1:], argv[2:]):
+            return replace(record, codex_resume_id=resume_id)
+        return record
+
     def _verify_record(self, record: LaunchRecord, workstream: Workstream,
                        checkout: Path, workspace_id: str) -> None:
         expected = (workspace_id, workstream.latest_agent, str(checkout))
@@ -172,9 +186,13 @@ class RunTerminator:
 
     def _terminate_process(self, identity: ActiveRunIdentity, record: LaunchRecord,
                            initial: ProcessSnapshot) -> tuple[str | None, str | None]:
-        info = self._certify_wrapper_pane(identity, record, initial)
-        if info.get("foreground_process_group_id") != initial.process_group:
-            return self._terminate_orphaned_wrapper(identity, record, initial)
+        live_record = self._live_codex_resume_candidate(identity, record, initial)
+        # An inferred resume ID needs a live foreground Codex child for the initial proof.
+        if live_record is record:
+            info = self._certify_wrapper_pane(identity, record, initial)
+            if info.get("foreground_process_group_id") != initial.process_group:
+                return self._terminate_orphaned_wrapper(identity, record, initial)
+        record = live_record
         certificate = self._certify(identity, record, initial)
         self.reporter("Sending graceful interrupt…")
         self.herdr.interrupt(record.pane_id)
@@ -208,7 +226,7 @@ class RunTerminator:
     def _certify(self, identity: ActiveRunIdentity, record: LaunchRecord,
                  wrapper: ProcessSnapshot) -> tuple[str | None, str | None]:
         info = self._certify_wrapper_pane(identity, record, wrapper)
-        child = _verified_foreground_child(info, wrapper, identity, self.procfs)
+        child = _verified_foreground_child(info, wrapper, identity, self.procfs, record)
         return child.environment.get("AI_MEMORY_HOOK_URL"), wrapper.environment.get("AI_MEMORY_AUTH_TOKEN")
 
     def _certify_wrapper_pane(self, identity: ActiveRunIdentity, record: LaunchRecord,
@@ -270,7 +288,14 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
     }
     if record.ai_memory_workspace is not None:
         expected_commands.update(_workspace_run_commands(record, identity.agent))
-    if identity.agent == "codex":
+    if record.codex_resume_id:
+        git = require_checkout(Path(record.checkout_root), record.git_repository_id)
+        suffix = ("resume", record.codex_resume_id)
+        if git and git.linked:
+            suffix += ("--no-daemon",)
+        expected_commands = {(*argv, *suffix) for argv in expected_commands
+                             if "--workstream" in argv and "--fresh" not in argv}
+    elif identity.agent == "codex":
         # Accept legacy launches with the daemon workaround without allowing arbitrary
         # native arguments or changing the certified managed-run scope.
         expected_commands.update({(*argv, "--no-daemon") for argv in expected_commands})
@@ -278,9 +303,8 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
     if executable is not None:
         # Keep legacy launches certifiable, but only accept the canonical
         # executable selected by the plugin; never allow arbitrary paths.
-        expected_commands.update({
-            ("run", "--executable", executable, *argv[1:]) for argv in expected_commands
-        })
+        explicit = {("run", "--executable", executable, *argv[1:]) for argv in expected_commands}
+        expected_commands = explicit if record.codex_resume_id else expected_commands | explicit
     if tuple(command) not in expected_commands:
         raise PluginError(
             f"process {wrapper.pid} argv {wrapper.argv!r}: "
@@ -316,14 +340,34 @@ def _workspace_run_commands(record: LaunchRecord, agent: str) -> set[tuple[str, 
 
 
 def _verified_foreground_child(info: dict, wrapper: ProcessSnapshot, identity: ActiveRunIdentity,
-                               procfs: ProcfsInspector) -> ProcessSnapshot:
+                               procfs: ProcfsInspector, record: LaunchRecord) -> ProcessSnapshot:
     _verify_foreground_wrapper(info, wrapper, procfs)
     candidates = [_matching_child(value, wrapper, identity, procfs)
                   for value in info.get("foreground_processes", [])]
     matches = [value for value in candidates if value is not None]
+    if record.codex_resume_id:
+        # MCP servers and shell tools inherit the run identity. Require one
+        # direct Codex child and prove that every other match belongs to it.
+        roots = [child for child in matches if child.parent_pid == wrapper.pid]
+        if len(roots) == 1:
+            root = roots[0]
+            if (_is_codex_command(root.argv)
+                    and all(procfs.descends_from(child.pid, root.pid) for child in matches)
+                    and not any(arg in {"-p", "--profile"} or arg.startswith("--profile=")
+                                for arg in root.argv)):
+                return root
+        raise PluginError("foreground Codex run: expected one direct Codex agent")
     if len(matches) != 1:
         raise PluginError(f"foreground run matches {len(matches)}: expected exactly one verified agent")
     return matches[0]
+
+
+def _is_codex_command(argv: tuple[str, ...]) -> bool:
+    if not argv:
+        return False
+    program = Path(argv[0]).name
+    return program == "codex" or (program == "node" and len(argv) > 1
+                                  and Path(argv[1]).name in {"codex", "codex.js"})
 
 
 def _verify_foreground_wrapper(info: dict, wrapper: ProcessSnapshot,
