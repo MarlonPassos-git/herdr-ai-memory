@@ -56,6 +56,9 @@ class FakeSelector:
 
         return self.selection
 
+    def prepare_codex_launch(self, selection, agent, checkout, saved):
+        return selection
+
 
 class TerminateThenCancelSelector(FakeSelector):
     calls = 0
@@ -196,6 +199,7 @@ class LegacyPickerFlowTests(unittest.TestCase):
         selector = Mock()
         selector.choose.return_value = Selection("resume", "feature", fresh, "codex",
                                                   checkout_root=self.root)
+        selector.prepare_codex_launch.side_effect = lambda selection, *_: selection
         with patch.multiple(
             "herdr_ai_memory.app", load_config=Mock(return_value=PluginConfig(self.database)),
             require_executables=Mock(), require_database=Mock(),

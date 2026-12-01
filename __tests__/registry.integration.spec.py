@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from herdr_ai_memory.errors import PluginError
+from herdr_ai_memory.models import CodexProfiles
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 from herdr_ai_memory.sessions import HerdrSession
 
@@ -22,6 +23,28 @@ def save_concurrently(path, barrier, index):
 
 
 class RegistryTests(unittest.TestCase):
+    def test_removed_launch_retains_profiles_by_workstream_and_herdr_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "launches.json"
+            registry = LaunchRegistry(path, FIRST)
+            profiles = CodexProfiles(("sds",), "sds", "a" * 64, str(Path(directory) / "codex"))
+            source = LaunchRecord("source", "codex", "w1", "p1", "/repo",
+                                  herdr_session=FIRST.socket_path, codex_profiles=profiles)
+            registry.save(source)
+            self.assertEqual(registry.find(Path("/repo"), "source").codex_profiles, profiles)
+            destination = replace(source, workstream_name="destination", agent="claude", codex_profiles=None)
+            registry.save(destination, replacing=source)
+            self.assertEqual(registry.all(), [destination])
+            self.assertEqual(registry.saved_codex_profiles(Path("/repo"), "source", None), profiles)
+            self.assertIsNone(LaunchRegistry(path, SECOND).saved_codex_profiles(Path("/repo"), "source", None))
+
+    def test_pre_profile_record_remains_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "launches.json"
+            path.write_text(json.dumps([{"workstream_name": "feature", "agent": "codex",
+                                        "workspace_id": "w1", "pane_id": "p1", "checkout_root": "/repo"}]))
+            self.assertIsNone(LaunchRegistry(path).find(Path("/repo"), "feature").codex_profiles)
+
     def test_equal_workstream_names_in_different_projects_keep_separate_provenance(self):
         with tempfile.TemporaryDirectory() as directory:
             registry = LaunchRegistry(Path(directory) / "launches.json", FIRST)

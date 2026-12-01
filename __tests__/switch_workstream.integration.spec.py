@@ -67,6 +67,7 @@ class SwitchWorkstreamFlowTests(unittest.TestCase):
         self.registry.save(self.record)
         self.environment = {
             "HERDR_SOCKET_PATH": "/tmp/herdr-tests.sock",
+            "CODEX_HOME": str(self.root / "codex-home"),
             "HERDR_PLUGIN_CONFIG_DIR": str(self.config_dir), "HERDR_BIN_PATH": "herdr-test",
             "HERDR_AI_MEMORY_SOURCE_WORKSPACE": "w1", "HERDR_AI_MEMORY_SOURCE_TAB": "t1",
             "HERDR_AI_MEMORY_SOURCE_PANE": "editor-pane",
@@ -129,6 +130,8 @@ class SwitchWorkstreamFlowTests(unittest.TestCase):
         self.events.append(("terminate", workstream.name))
         if not retain_launch:
             self.registry.remove(checkout, workstream.name)
+        elif self.registry.find(checkout, workstream.name) is None:
+            self.registry.save(self.record)
         return self.record
 
     def run_switch(self, outputs=("enter\nnext\tNext\n",), reader=None,
@@ -353,4 +356,5 @@ class SwitchWorkstreamFlowTests(unittest.TestCase):
             status = confirm_switch_workstream(self.environment)
         self.assertEqual(status, 0)
         self.assertEqual(factory.call_args.kwargs,
-                         {"agents": ("codex", "claude"), "initial_agent": "codex", "switch_mode": True})
+                         {"agents": ("codex", "claude"), "initial_agent": "codex", "switch_mode": True,
+                          "profiles_home": self.root / "codex-home"})

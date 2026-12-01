@@ -11,7 +11,7 @@ from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.commands import build_agent_command
 from herdr_ai_memory.agents import HARNESS_EXECUTABLES
 from herdr_ai_memory.lifecycle import RunTerminator
-from herdr_ai_memory.models import ActiveRunIdentity, Workstream
+from herdr_ai_memory.models import ActiveRunIdentity, CodexProfiles, Workstream
 from herdr_ai_memory.processes import ProcessSnapshot, parse_local_lease_pid
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 from herdr_ai_memory.sessions import HerdrSession
@@ -312,11 +312,38 @@ class LifecycleTests(unittest.TestCase):
                 self.assertEqual(len(api.calls), 1)
                 self.assertIsNone(self.registry.find(self.checkout, "feature"))
 
+    def test_profile_launch_certifies_only_its_recorded_argv(self):
+        home = self.checkout / "codex home"
+        profiles = CodexProfiles(("sds",), "sds", "a" * 64, str(home))
+        record = replace(self.registry.all()[0], codex_profiles=profiles)
+        self.registry.save(record)
+        for action, fresh in (("new", False), ("resume", False), ("resume", True)):
+            with self.subTest(action=action, fresh=fresh):
+                procfs = FakeProcfs(self.checkout)
+                command = shlex.split(build_agent_command(action, "feature", "codex", fresh,
+                                                           "default", "project", codex_profiles=profiles))
+                self.assertEqual(command[2], f"CODEX_HOME={home}")
+                self.assertEqual(command[-2:], ["-p", "sds"])
+                procfs.wrapper = replace(procfs.wrapper, argv=tuple(command[3:]),
+                                         environment={"CODEX_HOME": str(home)})
+                procfs.child = replace(procfs.child, argv=("codex", "-p", "sds"))
+                api = FakeApi()
+                terminator = self.terminator(procfs, api)
+                terminator.certify_live(record, self.row)
+                for argv in (command[3:-1] + ["front"], command[3:] + ["--extra"], command[3:-2]):
+                    procfs.wrapper = replace(procfs.wrapper, argv=tuple(argv))
+                    with self.assertRaisesRegex(PluginError, "expected ai-memory run"):
+                        terminator.certify_live(record, self.row)
+                procfs.wrapper = replace(procfs.wrapper, argv=tuple(command[3:]))
+                terminator.terminate(self.row, self.checkout, "w1", retain_launch=True)
+
     def test_existing_launch_without_resume_id_can_certify_and_terminate_exact_codex_resume(self):
-        _, row, procfs = self.existing_codex_resume()
+        record, row, procfs = self.existing_codex_resume()
         api = FakeApi()
         terminator = self.terminator(procfs, api)
 
+        terminator.certify_live(record, row)
+        self.assertEqual(self.registry.find(self.checkout, "feature"), record)
         terminator.terminate(row, self.checkout, "w1")
 
         self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
@@ -379,6 +406,20 @@ class LifecycleTests(unittest.TestCase):
                                  environment={"HERDR_SOCKET_PATH": session.socket_path})
         procfs.child = replace(procfs.child, argv=("codex", "resume", NATIVE_CODEX_SESSION))
         return record, row, procfs
+
+    def test_recovery_does_not_infer_a_profile_from_unrecorded_process_arguments(self):
+        self.registry.remove(self.checkout, "feature")
+        procfs = FakeProcfs(self.checkout)
+        procfs.wrapper = replace(procfs.wrapper, argv=(
+            "ai-memory", "run", "--executable", "codex", "--workstream", "feature", "codex", "-p", "sds",
+        ))
+        api = FakeApi()
+        terminator = self.terminator(procfs, api)
+        with self.assertRaisesRegex(PluginError, "expected ai-memory run"):
+            terminator.terminate(self.row, self.checkout, "w1")
+        self.assertEqual(api.calls, [])
+        self.assertEqual(terminator.herdr.interrupts, [])
+        self.assertEqual(self.registry.all(), [])
 
     def test_explicit_executable_rejects_paths_wrong_harness_and_extra_arguments(self):
         commands = (
