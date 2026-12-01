@@ -9,7 +9,7 @@ import subprocess
 
 from .ai_memory_api import AiMemoryRunClient
 from .codex_profiles import require_profiles
-from .commands import HerdrClient, build_agent_command
+from .commands import HerdrClient, build_agent_command, report_launch
 from .errors import PluginError
 from .lifecycle import RunTerminator
 from .models import CodexProfiles, Workstream
@@ -266,7 +266,8 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
         registry.save(replacement)
     else:
         registry.save(replacement, replacing=replacing)
-    client.report_workstream(record.pane_id, replacement.workstream_name)
+    prior = replacing or record
+    report_launch(client, replacement, previous_profiles=prior.codex_profiles)
     return replacement
 
 

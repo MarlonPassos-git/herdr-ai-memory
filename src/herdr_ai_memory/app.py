@@ -10,7 +10,7 @@ import sys
 
 from .agents import HARNESS_EXECUTABLES, canonical_harness, resolve_picker_harnesses
 from .codex_profiles import codex_home, require_profiles
-from .commands import HerdrClient, LayoutBuilder, build_agent_command
+from .commands import HerdrClient, LayoutBuilder, build_agent_command, report_launch
 from .config import PLUGIN_ID, ensure_config, load_config, plugin_config_dir
 from .confirmation import wait_for_enter
 from .database import WorkstreamRepository
@@ -357,7 +357,7 @@ def _launch_at_target(selection: Selection, registry: LaunchRegistry, pane_id: s
                               scope.project_id, checkout.repository_id if checkout else None,
                               selection.codex_profiles)
         registry.save(record)
-        client.report_workstream(agent_pane, selection.workstream_name)
+        report_launch(client, record)
     LayoutBuilder(client).apply(pane_id, tab_id, cwd, command, record_launch,
                                 before_agent_start=check_launch)
 
@@ -377,7 +377,7 @@ def _restart_agent_pane(selection: Selection, record: LaunchRecord,
                                       codex_profiles=record.codex_profiles)
         client.run(record.pane_id, command)
         registry.save(replacement)
-        client.report_workstream(record.pane_id, replacement.workstream_name)
+        report_launch(client, replacement, previous_profiles=record.codex_profiles)
         return True
     except PluginError as error:
         record_failure(os.environ, "picker_restart_fresh", error, workspace_id=record.workspace_id,

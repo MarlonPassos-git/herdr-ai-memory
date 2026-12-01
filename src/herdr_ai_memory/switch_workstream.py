@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .agents import resolve_picker_harnesses
 from .codex_profiles import codex_home, require_profiles
-from .commands import HerdrClient, build_agent_command
+from .commands import HerdrClient, build_agent_command, report_launch
 from .config import load_config
 from .confirmation import confirm, read_confirmation_key, wait_for_enter
 from .database import WorkstreamRepository
@@ -228,4 +228,4 @@ def _launch_target(record, selection, agent, scope, registry, herdr, reporter) -
                                        codex_profiles=target.codex_profiles)
         client.run(target.pane_id, command)
         registry.save(target, replacing=previous)
-        client.report_workstream(target.pane_id, target.workstream_name)
+        report_launch(client, target, previous_profiles=record.codex_profiles)

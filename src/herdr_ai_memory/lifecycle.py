@@ -10,7 +10,8 @@ from .ai_memory_api import AiMemoryRunClient
 from .agents import HARNESS_EXECUTABLES
 from .commands import codex_arguments
 from .errors import PluginError
-from .models import ActiveRunIdentity, Workstream, is_codex_session_id
+from .models import ActiveRunIdentity, CodexProfiles, Workstream, is_codex_session_id
+from .pane_readiness import _is_idle_shell, _require_pane
 from .processes import (
     FORCED_SIGNAL, GRACEFUL_SIGNAL, ProcfsInspector, ProcessSnapshot, parse_local_lease_pid,
 )
@@ -61,10 +62,21 @@ class RunTerminator:
         self.api.cancel(identity, endpoint, token)
         if not retain_launch:
             self.registry.remove(checkout, workstream.name, record.ai_memory_project_id if record else None)
-            if snapshot is not None and record is not None:
+            if snapshot is not None and record is not None and not _has_profile(record):
                 self.herdr.report_workstream(record.pane_id, None)
+        if record is not None and _has_profile(record) and (snapshot is not None or self._has_idle_pane(record)):
+            label = record.workstream_name if retain_launch else None
+            self.herdr.report_workstream(record.pane_id, label, profiles=CodexProfiles())
         self.reporter("Run terminated.")
         return record
+
+    def _has_idle_pane(self, record: LaunchRecord) -> bool:
+        """Check the pane still exists before updating metadata for a stale lease."""
+        try:
+            _require_pane(self.herdr.list_panes(record.workspace_id), record.pane_id, Path(record.checkout_root))
+            return _is_idle_shell(self.herdr.process_info(record.pane_id))
+        except (PluginError, OSError):
+            return False
 
     def _resolve_record(self, workstream: Workstream, checkout: Path, workspace_id: str,
                         identity: ActiveRunIdentity,

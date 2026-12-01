@@ -7,11 +7,13 @@ import sys
 
 from .ai_memory_api import AiMemoryRunClient
 from .codex_profiles import require_profiles
-from .commands import HerdrClient, build_agent_command
+from .commands import HerdrClient, build_agent_command, report_launch
 from .config import load_config
 from .database import WorkstreamRepository
 from .diagnostics import record_failure
 from .errors import PluginError
+from .lifecycle import RunTerminator
+from .pane_actions import record_candidates
 from .pane_readiness import SHELL_READY_ATTEMPTS, _is_idle_shell, _require_pane, require_idle_pane
 from .processes import ProcfsInspector, parse_local_lease_pid
 from .registry import LaunchRecord, LaunchRegistry
@@ -132,7 +134,12 @@ class StartupRestorer:
                 codex_profiles=record.codex_profiles,
             )
             self.herdr.run(agent_pane["pane_id"], command)
-            self.herdr.report_workstream(record.pane_id, record.workstream_name)
+            report_launch(self.herdr, record)
+        elif record.agent == "codex" and record.codex_profiles and record.codex_profiles.names:
+            runs = record_candidates(record, self.repository.active_for_checkout(checkout))
+            if len(runs) == 1:
+                RunTerminator(self.herdr, self.procfs, self.api, self.registry).certify_live(record, runs[0])
+                report_launch(self.herdr, record)
         editor_info = self.herdr.process_info(editor_pane_id)
         if _is_idle_shell(editor_info):
             require_idle_pane(self.herdr, record.workspace_id, editor_pane_id, checkout,

@@ -15,6 +15,7 @@ from .sessions import HerdrSession
 
 CommandExecutor = Callable[..., subprocess.CompletedProcess[str]]
 WORKSTREAM_TOKEN = "ai_memory_workstream"
+CODEX_PROFILES_TOKEN = "codex_profiles"
 METADATA_SOURCE = "plugin:herdr-ai-memory"
 
 
@@ -94,7 +95,8 @@ class HerdrClient:
         """
         self.invoke(["pane", "run", pane_id, command])
 
-    def report_workstream(self, pane_id: str, name: str | None) -> bool:
+    def report_workstream(self, pane_id: str, name: str | None,
+                          *, profiles: CodexProfiles | None = None) -> bool:
         """Set or clear this plugin's pane token; warn on cosmetic failures.
 
         Launches remain valid when an older or unavailable Herdr cannot accept
@@ -106,6 +108,11 @@ class HerdrClient:
             arguments.extend(["--clear-token", WORKSTREAM_TOKEN])
         else:
             arguments.extend(["--token", f"{WORKSTREAM_TOKEN}={name}"])
+        if profiles is not None:
+            if profiles.label:
+                arguments.extend(["--token", f"{CODEX_PROFILES_TOKEN}={profiles.label}"])
+            else:
+                arguments.extend(["--clear-token", CODEX_PROFILES_TOKEN])
         try:
             # Herdr's metadata CLI is silent on success; its exit status is
             # the contract, unlike pane inspection commands that return JSON.
@@ -301,6 +308,15 @@ def codex_arguments(agent: str, profiles: CodexProfiles | None, resume_id: str |
     if profiles and profiles.names:
         arguments += ("-p", profiles.identifier)
     return arguments
+
+
+def report_launch(client, record, *, previous_profiles: CodexProfiles | None = None) -> None:
+    """Publish the workstream with the current profile label when applicable."""
+    profiles = record.codex_profiles if record.agent == "codex" else None
+    if (profiles and profiles.names) or (previous_profiles and previous_profiles.names):
+        client.report_workstream(record.pane_id, record.workstream_name, profiles=profiles or CodexProfiles())
+    else:
+        client.report_workstream(record.pane_id, record.workstream_name)
 
 
 def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
