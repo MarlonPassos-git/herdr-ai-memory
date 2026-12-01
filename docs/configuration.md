@@ -73,6 +73,17 @@ installer in `~/.config/herdr/config.toml`, in blocks marked
 | `prefix+c` | `herdr-ai-memory` |
 | `prefix+Backspace` | `herdr-ai-memory-close-workspace` |
 
+## Codex profile files
+
+The picker reads installed `<name>.config.toml` files from `CODEX_HOME` or
+`~/.codex`. It refreshes the catalog every time the profile selector opens.
+A single profile uses its installed name. Multiple profiles use one private,
+content-addressed profile in the same Codex home, with its original path
+resolution and the normal base configuration. Its reserved name starts with
+`herdr-ai-memory-`. The plugin keeps a private snapshot of each composition
+to verify it after Codex writes its interface preferences. Keep both files
+while a saved launch may reuse the selection.
+
 ## Workstream names on pane borders
 
 The plugin publishes `ai_memory_workstream` pane metadata after a successful

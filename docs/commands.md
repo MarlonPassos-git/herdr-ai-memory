@@ -117,6 +117,21 @@ The header shows the current agent. `a` opens a second list without losing the
 row or the Fresh state; canceling keeps the previous agent. In search mode,
 characters filter normally and `Esc` returns to normal mode.
 
+### Codex profiles
+
+When opening a Codex workstream for the first time, mark installed profiles with
+`Tab` and confirm with `Enter`. Leave the list unmarked to use Default. For
+multiple profiles, choose the primary profile. Its settings win on conflicts.
+If only additional profiles disagree, choose which one supplies the conflicting
+setting. `Esc` cancels before the workstream or worktree is created.
+
+Fresh, resume and cold restore reuse the recorded selection. A workstream
+previously opened with Default keeps that choice. Switch workstream recalls the
+destination's selection when available and offers the picker for a new Codex
+destination.
+
+### Fresh and resume
+
 The picker starts with `Fresh: ON`. In this mode, an available workstream runs
 `--fresh`: it keeps the same workstream and memory but starts a new
 Codex/Claude/other harness session. On an `[in use]` row, `l`/`Enter` asks for
