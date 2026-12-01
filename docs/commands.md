@@ -119,11 +119,11 @@ characters filter normally and `Esc` returns to normal mode.
 
 ### Codex profiles
 
-When opening a Codex workstream for the first time, mark installed profiles with
-`Tab` and confirm with `Enter`. Leave the list unmarked to use Default. For
-multiple profiles, choose the primary profile. Its settings win on conflicts.
-If only additional profiles disagree, choose which one supplies the conflicting
-setting. `Esc` cancels before the workstream or worktree is created.
+When opening a Codex workstream for the first time, navigate with `j`/`k`, toggle
+profiles with `Space`, and confirm with `Enter`. Leave the list unmarked to use
+Default. The first selected profile in alphabetical order that defines a
+conflicting setting supplies its value. `Esc` cancels before the workstream or
+worktree is created.
 
 In the managed Codex pane, choose **Edit Codex profiles** from `prefix+m`.
 The selector opens with the current profiles marked. For an active session,
@@ -136,7 +136,7 @@ Fresh, resume and cold restore reuse the recorded selection. A workstream
 previously opened with Default keeps that choice. Switch workstream recalls the
 destination's selection when available and offers the picker for a new Codex
 destination. [Configure the pane border](configuration.md#workstream-names-and-codex-profiles-on-pane-borders)
-to show the primary profile followed by its additional profiles.
+to show the selected profiles.
 
 ### Fresh and resume
 

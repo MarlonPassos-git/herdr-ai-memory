@@ -93,9 +93,9 @@ terminating a certified run clears the token; a metadata failure warns without
 undoing a successful launch or termination. Other plugins' tokens, manual pane
 names and agent identity are preserved.
 
-The optional `codex_profiles` token lists the primary profile first.
-Default omits the token. The plugin clears it after terminating a profiled
-run or switching the pane to a different agent.
+The optional `codex_profiles` token lists the selected profiles. Default omits
+the token. The plugin clears it after terminating a profiled run or switching
+the pane to a different agent.
 
 To display both tokens beside the agent, configure Herdr's `config.toml`:
 
@@ -104,7 +104,7 @@ To display both tokens beside the agent, configure Herdr's `config.toml`:
 pane_title_tokens = ["agent", "$ai_memory_workstream", "$codex_profiles"]
 ```
 
-This displays titles such as `codex · feature-name · sds + front` on the top border. It
+This displays titles such as `codex · feature-name · front + sds` on the top border. It
 requires the pane-title-token implementation from the personal Herdr fork
 ([PR #3](https://github.com/MarlonPassos-git/herdr/pull/3)); stock Herdr can
 receive metadata without displaying it on pane borders. Missing workstream
