@@ -77,11 +77,13 @@ installer in `~/.config/herdr/config.toml`, in blocks marked
 
 The picker reads installed `<name>.config.toml` files from `CODEX_HOME` or
 `~/.codex`. It refreshes the catalog every time the profile selector opens.
-A single profile uses its installed name. Multiple profiles use one private,
-content-addressed profile in the same Codex home, with its original path
-resolution and the normal base configuration. Its reserved name starts with
-`herdr-ai-memory-`. The plugin keeps a private snapshot of each composition
-to verify it after Codex writes interface preferences or records a model
+A single profile normally uses its installed name. Multiple profiles and
+profiles that inherit an MCP server's `command` or `url` from `config.toml`
+use a private, content-addressed profile in the same Codex home. Including
+the inherited transport lets Codex save settings such as the default model
+to that profile. The reserved name starts with `herdr-ai-memory-`. The plugin
+keeps a private snapshot to verify the profile after Codex writes interface
+preferences, saves a model with its reasoning effort, or records a model
 migration. Keep both files while a saved launch may reuse the selection.
 
 ## Workstream names and Codex profiles on pane borders
