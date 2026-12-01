@@ -216,49 +216,44 @@ def choose_codex_profiles(home: Path, checkout: Path, current: CodexProfiles | N
     catalog = tuple(discover_profiles(home))
     if not catalog:
         return CodexProfiles()
-    marked = [name for name in (current.names if current else ()) if name in catalog]
+    marked = set(current.names if current else ()) & set(catalog)
     position = 1
     try:
         while True:
             lines = [f"{name}\t{'[x]' if name in marked else '[ ]'} {name}" for name in catalog]
-            key, name = _profile_fzf(
-                lines, "Codex profiles", "Tab marks · Enter confirms · none marked uses Default · Esc cancels",
-                executor, position=position, toggle=True,
-            )
-            if key != "tab":
+            key, name = _profile_fzf(lines, executor, position)
+            if key == "enter":
                 break
             position = catalog.index(name) + 1
             if name in marked:
                 marked.remove(name)
             else:
-                marked.append(name)
-        if len(marked) > 1:
-            primary = _profile_fzf(marked, "Primary profile", "Enter chooses · Esc cancels", executor)[1]
-            marked.remove(primary)
-            marked.insert(0, primary)
-
-        def resolve_conflict(path: str, choices: tuple[str, ...]) -> str:
-            return _profile_fzf(list(choices), "Profile conflict", f"Choose the source for {path}",
-                                executor)[1]
-
+                marked.add(name)
         if not marked:
             return CodexProfiles(home=str(home))
-        return prepare_profiles(home, tuple(marked), resolve_conflict, cwd=checkout)
+        profiles = prepare_profiles(home, tuple(marked), cwd=checkout)
+        if (current is not None and set(current.names) == marked
+                and current.digest == profiles.digest and current.home == profiles.home):
+            return current
+        return profiles
     except _ProfileChoiceCancelled:
         return None
 
 
-def _profile_fzf(lines: list[str], prompt: str, header: str, executor: FzfExecutor,
-                 *, position: int = 1, toggle: bool = False) -> tuple[str, str]:
-    arguments = ["fzf", "--delimiter=\t", "--with-nth=2.."] if toggle else ["fzf"]
-    arguments.extend([f"--prompt={prompt}> ", f"--header={header}", f"--bind=start:pos({position})",
-                      "--expect=tab,enter" if toggle else "--expect=enter"])
+def _profile_fzf(lines: list[str], executor: FzfExecutor, position: int) -> tuple[str, str]:
+    arguments = [
+        "fzf", "--disabled", "--no-multi", "--layout=reverse", "--delimiter=\t", "--with-nth=2..",
+        "--prompt=Codex profiles> ",
+        "--header=j/k navigate · Space marks · Enter confirms · none marked uses Default · Esc cancels",
+        "--expect=space,enter", "--bind=j:down,k:up,g:first,G:last,h:abort,q:abort,esc:abort",
+        f"--bind=load:pos({position})",
+    ]
     result = executor(arguments, input="\n".join(lines) + "\n", check=False,
                       capture_output=True, text=True)
     if result.returncode in {1, 130}:
         raise _ProfileChoiceCancelled
     output = result.stdout.splitlines()
-    if result.returncode != 0 or len(output) != 2 or output[1] not in lines:
+    if result.returncode != 0 or len(output) != 2 or output[0] not in {"space", "enter"} or output[1] not in lines:
         raise PluginError("Codex profiles: expected a selection from fzf")
     return output[0], output[1].split("\t", 1)[0]
 

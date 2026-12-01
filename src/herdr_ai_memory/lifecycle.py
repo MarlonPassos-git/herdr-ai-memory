@@ -153,7 +153,7 @@ class RunTerminator:
                 or not has_codex_session(home, Path(record.checkout_root), resume_id)):
             raise PluginError("legacy Codex profile: expected the installed profile and active conversation "
                               "in the launch's Codex home", code="wrapper_arguments_mismatch")
-        profiles = prepare_profiles(home, (name,), lambda _, choices: choices[0])
+        profiles = prepare_profiles(home, (name,))
         return replace(record, codex_profiles=profiles), True
 
     def _verify_record(self, record: LaunchRecord, workstream: Workstream,

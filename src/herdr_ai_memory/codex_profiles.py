@@ -50,19 +50,20 @@ def discover_profiles(home: Path) -> dict[str, Path]:
     return dict(sorted(profiles.items(), key=lambda item: item[0].casefold()))
 
 
-def prepare_profiles(home: Path, names: tuple[str, ...], resolve: ConflictResolver,
-                     *, cwd: Path | None = None) -> CodexProfiles:
-    """Use the installed files and validate the derived profile before launch."""
+def prepare_profiles(home: Path, names: tuple[str, ...], *, cwd: Path | None = None) -> CodexProfiles:
+    """Compose installed profiles in catalog order and validate them before launch."""
     if not names:
         return CodexProfiles()
     catalog = discover_profiles(home)
-    if len(set(names)) != len(names) or any(name not in catalog for name in names):
+    selected = set(names)
+    if len(selected) != len(names) or not selected.issubset(catalog):
         raise PluginError("Codex profiles: the selection changed on disk; reopen the selector")
+    names = tuple(name for name in catalog if name in selected)
     try:
-        configs = [(name, _profile_settings(_read_profile(catalog[name]))) for name in names]
-        if any(not config for _, config in configs):
+        configs = [_profile_settings(_read_profile(catalog[name])) for name in names]
+        if not all(configs):
             raise ValueError("empty profile")
-        merged = _merge(configs, names[0], (), resolve)
+        merged = _merge(configs, ())
         contents = _encode_profile(merged)
         if _encode_profile(tomllib.loads(contents.decode("utf-8"))) != contents:
             raise ValueError("TOML round trip changed the configuration")
@@ -149,31 +150,20 @@ def _read_profile(path: Path) -> dict:
         return tomllib.load(handle)
 
 
-def _merge(values: list[tuple[str, object]], primary: str, path: tuple[str, ...],
-           resolve: ConflictResolver) -> object:
+def _merge(values: list, path: tuple) -> object:
     if len(values) == 1:
-        return values[0][1]
-    if path == ("skills", "config") and all(_skill_entries(value) is not None for _, value in values):
-        entries = [(name, _skill_entries(value)) for name, value in values]
-        return list(_merge(entries, primary, path, resolve).values())
-    if all(isinstance(value, dict) for _, value in values) and _compatible_tables(values, path):
+        return values[0]
+    if path == ("skills", "config"):
+        entries = [_skill_entries(value) for value in values]
+        if all(entry is not None for entry in entries):
+            return list(_merge(entries, path).values())
+    if all(isinstance(value, dict) for value in values) and _compatible_tables(values, path):
         grouped = {}
-        for name, table in values:
+        for table in values:
             for key, value in table.items():
-                grouped.setdefault(key, []).append((name, value))
-        return {key: _merge(items, primary, (*path, key), resolve) for key, items in grouped.items()}
-    preferred = next((name for name, _ in values if name == primary), None)
-    if preferred is None:
-        variants = {}
-        for name, value in values:
-            variants.setdefault(_toml_value(value), name)
-        if len(variants) == 1:
-            return values[0][1]
-        choices = tuple(variants.values())
-        preferred = resolve(_key_label(path), choices)
-        if preferred not in choices:
-            raise PluginError("Codex profiles: expected a listed conflict resolution")
-    return next(value for name, value in values if name == preferred)
+                grouped.setdefault(key, []).append(value)
+        return {key: _merge(items, (*path, key)) for key, items in grouped.items()}
+    return values[0]
 
 
 def _skill_entries(value: object) -> dict | None:
@@ -191,16 +181,11 @@ def _skill_entries(value: object) -> dict | None:
     return entries
 
 
-def _compatible_tables(values: list[tuple[str, object]], path: tuple) -> bool:
+def _compatible_tables(values: list, path: tuple) -> bool:
     if len(path) != 2 or path[0] != "mcp_servers":
         return True
-    transports = {key for _, value in values for key in ("command", "url") if key in value}
+    transports = {key for value in values for key in ("command", "url") if key in value}
     return len(transports) < 2
-
-
-def _key_label(path: tuple) -> str:
-    keys = [part[1] if isinstance(part, tuple) else part for part in path]
-    return ".".join(_toml_value("<URL key>" if "://" in key else key) for key in keys)
 
 
 def _encode_profile(config: dict) -> bytes:
