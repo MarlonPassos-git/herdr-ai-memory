@@ -31,6 +31,16 @@ shell to verify the Git checkout, repository, and branch.
 python3 scripts/run_e2e.py codex-worktree-context --sandbox native
 ```
 
+The profile scenarios use a local SDS plugin and frontend skill fixtures.
+They compare SDS alone with the composed profiles, edit the session in place,
+and check profile reuse on Fresh and cold restore. The title check uses the
+Herdr fork with configurable pane title tokens.
+
+```bash
+python3 scripts/run_e2e.py codex-profiles --sandbox native
+python3 scripts/run_e2e.py codex-profiles-worktree --sandbox native
+```
+
 ## Goal
 
 The `unittest` suite covers unit and integration, but uses fakes at the

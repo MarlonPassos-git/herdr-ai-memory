@@ -9,9 +9,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
-- Select one or more installed Codex profiles for a workstream.
-  Fresh and restore reuse saved profiles. Herdr can display the selection
-  on the pane border.
+- Select one or more installed Codex profiles and edit the selection from the
+  command palette. Fresh and restore reuse saved profiles. Herdr can display
+  the selection on the pane border.
 - Open or focus an existing Git worktree from the picker, including detached
   checkouts and worktrees created outside Herdr. The picker shows the repository,
   checkout path, and branch or commit. Starting an agent is a separate action.

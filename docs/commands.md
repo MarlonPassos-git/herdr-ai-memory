@@ -125,6 +125,13 @@ multiple profiles, choose the primary profile. Its settings win on conflicts.
 If only additional profiles disagree, choose which one supplies the conflicting
 setting. `Esc` cancels before the workstream or worktree is created.
 
+In the managed Codex pane, choose **Edit Codex profiles** from `prefix+m`.
+The selector opens with the current profiles marked. For an active session,
+confirm to sync and resume the same Codex conversation in that pane. If the
+conversation is unavailable, the palette asks whether to start Fresh. A
+recorded idle pane can launch immediately when no conversation needs to be
+replaced. Selecting the same effective profiles leaves the run alone.
+
 Fresh, resume and cold restore reuse the recorded selection. A workstream
 previously opened with Default keeps that choice. Switch workstream recalls the
 destination's selection when available and offers the picker for a new Codex
