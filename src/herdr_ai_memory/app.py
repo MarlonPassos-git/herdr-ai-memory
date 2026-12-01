@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from .agents import HARNESS_EXECUTABLES, canonical_harness, resolve_picker_harnesses
+from .codex_profiles import codex_home, require_profiles
 from .commands import HerdrClient, LayoutBuilder, build_agent_command
 from .config import PLUGIN_ID, ensure_config, load_config, plugin_config_dir
 from .confirmation import wait_for_enter
@@ -18,7 +19,7 @@ from .errors import PluginError
 from .ai_memory_api import AiMemoryRunClient
 from .lifecycle import RunTerminator
 from .locking import file_lock
-from .models import PluginConfig, ProjectScope, Selection, WorktreeTarget
+from .models import CodexProfiles, PluginConfig, ProjectScope, Selection, WorktreeTarget
 from .processes import ProcfsInspector
 from .projects import ProjectSelectionCancelled, resolve_project_scope
 from .pane_actions import SHELL_READY_ATTEMPTS, require_idle_launch, require_idle_pane
@@ -103,6 +104,7 @@ def _execute_picker(environment: dict[str, str]) -> int:
     selector = WorkstreamSelector(
         agents=agents, initial_agent=initial_agent,
         branch_validator=lambda branch: validate_worktree_branch(cwd, branch),
+        profiles_home=codex_home(environment),
     )
     registry = LaunchRegistry(config_path.parent / "launches.json", session_context(herdr, environment))
     return _picker_loop(repository, selector, scope, registry, pane_id, tab_id,
@@ -158,14 +160,16 @@ def _run_picker_action(repository, selector, scope, registry, pane_id: str, tab_
             return True
         workstreams = repository.list_for_roots(scope, checkout_roots)
         return _execute_selection(selection, workstreams, scope, registry, pane_id, tab_id,
-                                  workspace_id, cwd, agent, herdr, database_path, source)
+                                  workspace_id, cwd, agent, herdr, database_path, source, selector)
 
 
 def _execute_selection(selection, workstreams, scope, registry, pane_id: str, tab_id: str,
                        workspace_id: str, cwd: Path, agent: str, herdr: str,
-                       database_path: Path, source: GitCheckout | None) -> bool:
+                       database_path: Path, source: GitCheckout | None,
+                       selector: WorkstreamSelector | None = None) -> bool:
     target_cwd = selection.checkout_root or cwd
     record = registry.find(target_cwd, selection.workstream_name or "", scope.project_id)
+    previously_launched = record
     target_workspace = record.workspace_id if record is not None else workspace_id
     if selection.action == "terminate":
         _attempt_termination(selection.workstream_name or "", workstreams, target_cwd,
@@ -192,6 +196,17 @@ def _execute_selection(selection, workstreams, scope, registry, pane_id: str, ta
         resume_in_pane(record, selection.agent or agent, selection.fresh, registry, herdr)
         HerdrClient(herdr, session=registry.session).focus_workspace(record.workspace_id)
         return True
+    target_agent = selection.agent or agent
+    if selector is not None:
+        saved = None
+        if target_agent == "codex" and selection.action == "resume":
+            saved = ((previously_launched.codex_profiles or CodexProfiles()) if previously_launched
+                     else registry.saved_codex_profiles(target_cwd, selection.workstream_name or "", scope.project_id))
+        selection = selector.prepare_codex_launch(selection, target_agent, target_cwd, saved)
+        if selection.action == "cancel":
+            return True
+    if target_agent == "codex":
+        require_profiles(selection.codex_profiles)
     if selection.worktree_branch is not None:
         _launch_worktree_selection(selection, registry, scope, agent, herdr, checkout)
         return True
@@ -224,11 +239,14 @@ def _restart_fresh(selection: Selection, workstreams, registry: LaunchRegistry,
                    agent: str, herdr: str, database_path: Path,
                    scope: ProjectScope | None = None, checkout: GitCheckout | None = None) -> bool:
     name = selection.workstream_name or ""
+    target_agent = selection.agent or agent
+    previous = registry.find(cwd, name, scope.project_id if scope is not None else None)
+    if previous is not None and target_agent == "codex":
+        require_profiles(previous.codex_profiles)
     terminated, record = _termination_result(name, workstreams, cwd, workspace_id,
                                              herdr, registry, database_path, retain_launch=True)
     if not terminated:
         return False
-    target_agent = selection.agent or agent
     fresh_selection = Selection("resume", name, True, target_agent)
     if record is not None:
         if scope is not None and scope.project_id is not None:
@@ -325,7 +343,8 @@ def _launch_at_target(selection: Selection, registry: LaunchRegistry, pane_id: s
     agent = selection.agent or agent
     command = build_agent_command(selection.action, selection.workstream_name or "",
                                   agent, selection.fresh, scope.workspace, scope.project, scope.project_id,
-                                  linked_worktree=bool(checkout and checkout.linked))
+                                  linked_worktree=bool(checkout and checkout.linked),
+                                  codex_profiles=selection.codex_profiles)
 
     def check_launch(agent_pane: str) -> None:
         if checkout is not None:
@@ -333,10 +352,11 @@ def _launch_at_target(selection: Selection, registry: LaunchRegistry, pane_id: s
                               repository_id=checkout.repository_id)
 
     def record_launch(agent_pane: str) -> None:
-        registry.save(LaunchRecord(selection.workstream_name or "", agent,
-                                   workspace_id, agent_pane, str(cwd),
-                                   scope.workspace, scope.project, pane_id, registry.session_id,
-                                   scope.project_id, checkout.repository_id if checkout else None))
+        record = LaunchRecord(selection.workstream_name or "", agent, workspace_id, agent_pane, str(cwd),
+                              scope.workspace, scope.project, pane_id, registry.session_id,
+                              scope.project_id, checkout.repository_id if checkout else None,
+                              selection.codex_profiles)
+        registry.save(record)
         client.report_workstream(agent_pane, selection.workstream_name)
     LayoutBuilder(client).apply(pane_id, tab_id, cwd, command, record_launch,
                                 before_agent_start=check_launch)
@@ -344,7 +364,7 @@ def _launch_at_target(selection: Selection, registry: LaunchRegistry, pane_id: s
 
 def _restart_agent_pane(selection: Selection, record: LaunchRecord,
                         registry: LaunchRegistry, agent: str, herdr: str) -> bool:
-    replacement = replace(record, agent=agent)
+    replacement = replace(record, agent=agent, codex_resume_id=None)
     try:
         client = HerdrClient(herdr, session=registry.session)
         checkout = require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS)
@@ -353,7 +373,8 @@ def _restart_agent_pane(selection: Selection, record: LaunchRecord,
         command = build_agent_command("resume", selection.workstream_name or "", agent, True,
                                       record.ai_memory_workspace, record.ai_memory_project,
                                       record.ai_memory_project_id,
-                                      linked_worktree=bool(checkout and checkout.linked))
+                                      linked_worktree=bool(checkout and checkout.linked),
+                                      codex_profiles=record.codex_profiles)
         client.run(record.pane_id, command)
         registry.save(replacement)
         client.report_workstream(record.pane_id, replacement.workstream_name)

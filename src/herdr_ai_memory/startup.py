@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 from .ai_memory_api import AiMemoryRunClient
+from .codex_profiles import require_profiles
 from .commands import HerdrClient, build_agent_command
 from .config import load_config
 from .database import WorkstreamRepository
@@ -109,6 +110,9 @@ class StartupRestorer:
 
         initial_info = self.herdr.process_info(agent_pane["pane_id"])
         if _is_idle_shell(initial_info):
+            original = record
+            if record.agent == "codex":
+                require_profiles(record.codex_profiles)
             if record.ai_memory_workspace and record.ai_memory_project:
                 scope = resolve_project_scope(record_scope(record, checkout), self.repository,
                                                self.registry.path.parent, interactive=False, api=self.api)
@@ -118,13 +122,14 @@ class StartupRestorer:
             require_idle_pane(self.herdr, record.workspace_id, record.pane_id, checkout,
                               idle_attempts=SHELL_READY_ATTEMPTS, shell_pid=initial_info["shell_pid"],
                               repository_id=repository_id)
-            if record.ai_memory_project_id is not None or repository_id != record.git_repository_id:
-                record = replace(record, git_repository_id=repository_id)
+            record = replace(record, git_repository_id=repository_id, codex_resume_id=None)
+            if record != original or record.ai_memory_project_id is not None:
                 self.registry.save(record)
             command = build_agent_command(
                 "resume", record.workstream_name, record.agent,
                 workspace=record.ai_memory_workspace, project=record.ai_memory_project,
                 project_id=record.ai_memory_project_id, linked_worktree=bool(git and git.linked),
+                codex_profiles=record.codex_profiles,
             )
             self.herdr.run(agent_pane["pane_id"], command)
             self.herdr.report_workstream(record.pane_id, record.workstream_name)

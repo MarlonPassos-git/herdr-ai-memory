@@ -2,7 +2,18 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import uuid
+
+
+CODEX_PROFILE_PREFIX = "herdr-ai-memory-"
+CODEX_PROFILE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
+_DIGEST = re.compile(r"[a-f0-9]{64}")
+
+
+def is_installed_codex_profile(name: object) -> bool:
+    return (isinstance(name, str) and bool(CODEX_PROFILE_NAME.fullmatch(name))
+            and not name.startswith(CODEX_PROFILE_PREFIX))
 
 
 def is_codex_session_id(value: object) -> bool:
@@ -10,6 +21,39 @@ def is_codex_session_id(value: object) -> bool:
         return isinstance(value, str) and str(uuid.UUID(value)) == value
     except ValueError:
         return False
+
+
+@dataclass(frozen=True)
+class CodexProfiles:
+    """Ordered selection and safe reference to the profile passed to Codex."""
+
+    names: tuple[str, ...] = ()
+    identifier: str | None = None
+    digest: str | None = None
+    home: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.names, (list, tuple)) or not all(
+            is_installed_codex_profile(name) for name in self.names
+        ):
+            raise ValueError("Codex profile names: expected installed profile identifiers")
+        object.__setattr__(self, "names", tuple(self.names))
+        valid_home = (isinstance(self.home, str) and Path(self.home).is_absolute()
+                      and "\x00" not in self.home)
+        if (not self.names and self.identifier is None and self.digest is None
+                and (self.home is None or valid_home)):
+            return
+        if (not self.names or len(set(self.names)) != len(self.names)
+                or not isinstance(self.digest, str) or not _DIGEST.fullmatch(self.digest)
+                or not valid_home):
+            raise ValueError("Codex profile selection: expected unique names, a digest, and an absolute home")
+        expected = self.names[0] if len(self.names) == 1 else CODEX_PROFILE_PREFIX + self.digest
+        if self.identifier != expected:
+            raise ValueError("Codex profile identifier: expected the selected name or its composition digest")
+
+    @property
+    def label(self) -> str | None:
+        return " + ".join(self.names) if self.names else None
 
 
 @dataclass(frozen=True)
@@ -103,3 +147,4 @@ class Selection:
     agent: str | None = None
     worktree_branch: str | None = None
     checkout_root: Path | None = None
+    codex_profiles: CodexProfiles | None = None

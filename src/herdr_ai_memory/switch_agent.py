@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from .agents import HARNESS_EXECUTABLES, canonical_harness, harness_label, resolve_picker_harnesses
+from .codex_profiles import require_profiles
 from .config import load_config
 from .confirmation import confirm, read_confirmation_key, wait_for_enter
 from .database import WorkstreamRepository
@@ -125,6 +126,12 @@ def _switch_locked(registry, workspace_id, pane_id, checkout, config, herdr, cho
     target, fresh = choice
     if target == current:
         return
+    profiles = None
+    if target == "codex" and record is not None:
+        profiles = record.codex_profiles
+        if profiles is None:
+            profiles = registry.saved_codex_profiles(checkout, record.workstream_name, record.ai_memory_project_id)
+        require_profiles(profiles)
     if candidates:
         prompt = _switch_prompt(record, candidates, current, target, fresh)
         if not confirm(prompt, reader):
@@ -134,7 +141,10 @@ def _switch_locked(registry, workspace_id, pane_id, checkout, config, herdr, cho
     if candidates:
         record = finalize_active_run(record, active_runs, checkout, config.database_path,
                                      workspace_id, pane_id, registry, herdr, reporter)
-    resume_in_pane(record, target, fresh, registry, herdr, reporter)
+    if profiles is None:
+        resume_in_pane(record, target, fresh, registry, herdr, reporter)
+    else:
+        resume_in_pane(record, target, fresh, registry, herdr, reporter, profiles=profiles)
 
 
 def _require_enabled(environment: dict[str, str]) -> None:

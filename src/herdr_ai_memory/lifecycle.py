@@ -8,6 +8,7 @@ import time
 from .worktrees import require_checkout
 from .ai_memory_api import AiMemoryRunClient
 from .agents import HARNESS_EXECUTABLES
+from .commands import codex_arguments
 from .errors import PluginError
 from .models import ActiveRunIdentity, Workstream, is_codex_session_id
 from .processes import (
@@ -91,6 +92,20 @@ class RunTerminator:
         candidate = replace(record, herdr_session=self.registry.session_id)
         self._certify(identity, candidate, wrapper)
         return self.registry.claim_legacy(record)
+
+    def certify_live(self, record: LaunchRecord, workstream: Workstream) -> None:
+        """Verify a recorded live launch and its child without sending signals."""
+        identity = _require_active_identity(workstream)
+        checkout = Path(record.checkout_root)
+        self._verify_record(record, workstream, checkout, record.workspace_id)
+        _verify_checkout_ownership(identity, checkout)
+        if record.herdr_session != self.registry.session_id:
+            raise PluginError("live launch: expected certified Herdr session")
+        wrapper = self.procfs.snapshot(parse_local_lease_pid(identity.lease_owner))
+        if wrapper is None:
+            raise PluginError("live launch: expected the lease owner's running process")
+        record = self._live_codex_resume_candidate(identity, record, wrapper)
+        self._certify(identity, record, wrapper)
 
     def _live_codex_resume_candidate(self, identity: ActiveRunIdentity, record: LaunchRecord,
                                      wrapper: ProcessSnapshot) -> LaunchRecord:
@@ -292,34 +307,47 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
     }
     if record.ai_memory_workspace is not None:
         expected_commands.update(_workspace_run_commands(record, identity.agent))
+    profile_home = (record.codex_profiles.home
+                    if identity.agent == "codex" and record.codex_profiles else None)
+    exact_native = bool(profile_home or record.codex_resume_id)
     if record.codex_resume_id:
-        git = require_checkout(Path(record.checkout_root), record.git_repository_id)
-        suffix = ("resume", record.codex_resume_id)
-        if git and git.linked:
-            suffix += ("--no-daemon",)
-        expected_commands = {(*argv, *suffix) for argv in expected_commands
+        expected_commands = {argv for argv in expected_commands
                              if "--workstream" in argv and "--fresh" not in argv}
-    elif identity.agent == "codex":
-        # Accept legacy launches with the daemon workaround without allowing arbitrary
-        # native arguments or changing the certified managed-run scope.
-        expected_commands.update({(*argv, "--no-daemon") for argv in expected_commands})
+    daemon_modes = (False,)
+    if identity.agent == "codex":
+        if exact_native:
+            git = require_checkout(Path(record.checkout_root), record.git_repository_id)
+            daemon_modes = (bool(git and git.linked),)
+        else:
+            # Keep legacy launches with the linked-worktree workaround certifiable.
+            daemon_modes = (False, True)
+    native = [codex_arguments(identity.agent, record.codex_profiles, record.codex_resume_id, linked)
+              for linked in daemon_modes]
+    expected_commands = {(*argv, *suffix) for argv in expected_commands for suffix in native}
     executable = HARNESS_EXECUTABLES.get(identity.agent)
     if executable is not None:
         # Keep legacy launches certifiable, but only accept the canonical
         # executable selected by the plugin; never allow arbitrary paths.
-        explicit = {("run", "--executable", executable, *argv[1:]) for argv in expected_commands}
-        expected_commands = explicit if record.codex_resume_id else expected_commands | explicit
+        explicit = {("run", "--executable", executable, *argv[1:])
+                    for argv in expected_commands}
+        expected_commands = explicit if exact_native else expected_commands | explicit
     if tuple(command) not in expected_commands:
         raise PluginError(
-            f"process {wrapper.pid} argv {wrapper.argv!r}: "
+            f"process {wrapper.pid} argv: "
             f"expected ai-memory run with exact arguments for {record.workstream_name!r}",
             code="wrapper_arguments_mismatch",
         )
+    if profile_home and wrapper.environment.get("CODEX_HOME") != profile_home:
+        raise PluginError(f"process {wrapper.pid}: expected the launch's Codex home")
     if wrapper.cwd != identity.cwd.resolve() or wrapper.cwd != Path(record.checkout_root):
         raise PluginError(f"process {wrapper.pid} cwd {wrapper.cwd}: expected checkout {record.checkout_root}",
                           code="checkout_mismatch")
     if wrapper.process_group != wrapper.pid:
         raise PluginError(f"process group {wrapper.process_group}: expected wrapper PID {wrapper.pid}")
+
+
+def _has_profile(record: LaunchRecord) -> bool:
+    return bool(record.agent == "codex" and record.codex_profiles and record.codex_profiles.names)
 
 
 def _workspace_run_commands(record: LaunchRecord, agent: str) -> set[tuple[str, ...]]:
@@ -351,7 +379,7 @@ def _verified_foreground_child(info: dict, wrapper: ProcessSnapshot, identity: A
     candidates = [_matching_child(value, wrapper, identity, procfs)
                   for value in info.get("foreground_processes", [])]
     matches = [value for value in candidates if value is not None]
-    if record.codex_resume_id:
+    if _has_profile(record) or record.codex_resume_id:
         # MCP servers and shell tools inherit the run identity. Require one
         # direct Codex child and prove that every other match belongs to it.
         roots = [child for child in matches if child.parent_pid == wrapper.pid]
@@ -359,10 +387,9 @@ def _verified_foreground_child(info: dict, wrapper: ProcessSnapshot, identity: A
             root = roots[0]
             if (_is_codex_command(root.argv)
                     and all(procfs.descends_from(child.pid, root.pid) for child in matches)
-                    and not any(arg in {"-p", "--profile"} or arg.startswith("--profile=")
-                                for arg in root.argv)):
+                    and _has_expected_codex_profile(root, record)):
                 return root
-        raise PluginError("foreground Codex run: expected one direct Codex agent",
+        raise PluginError("foreground Codex run: expected one direct agent with the recorded profile",
                           code="foreground_agent_mismatch")
     if len(matches) != 1:
         raise PluginError(f"foreground run matches {len(matches)}: expected exactly one verified agent",
@@ -376,6 +403,15 @@ def _is_codex_command(argv: tuple[str, ...]) -> bool:
     program = Path(argv[0]).name
     return program == "codex" or (program == "node" and len(argv) > 1
                                   and Path(argv[1]).name in {"codex", "codex.js"})
+
+
+def _has_expected_codex_profile(child: ProcessSnapshot, record: LaunchRecord) -> bool:
+    flags = [index for index, arg in enumerate(child.argv)
+             if arg in {"-p", "--profile"} or arg.startswith("--profile=")]
+    if not _has_profile(record):
+        return not flags
+    return (len(flags) == 1 and child.argv[flags[0]:flags[0] + 2]
+            == ("-p", record.codex_profiles.identifier))
 
 
 def _verify_foreground_wrapper(info: dict, wrapper: ProcessSnapshot,

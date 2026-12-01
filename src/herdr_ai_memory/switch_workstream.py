@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from .agents import resolve_picker_harnesses
+from .codex_profiles import codex_home, require_profiles
 from .commands import HerdrClient, build_agent_command
 from .config import load_config
 from .confirmation import confirm, read_confirmation_key, wait_for_enter
@@ -57,13 +58,14 @@ def _switch_workstream(environment, selector, reader, reporter) -> None:
     herdr = herdr_executable(environment)
     registry = LaunchRegistry(config_path.parent / "launches.json", session_context(herdr, environment))
     repository = WorkstreamRepository(config.database_path)
+    profiles_home = codex_home(environment)
     with file_lock(checkout_lock_path(config_path.parent, checkout)):
         record = workspace_record(registry, workspace_id, pane_id, checkout)
         if record is None:
             client = HerdrClient(herdr, session=registry.session)
             if _is_idle_shell(client.process_info(pane_id)):
                 _start_unassigned_pane(registry, repository, client, workspace_id, pane_id,
-                                        checkout, config, selector, reporter)
+                                        checkout, config, selector, reporter, profiles_home)
                 return
         candidates = record_candidates(record, repository.active_for_checkout(checkout))
         if record is None and len(candidates) != 1:
@@ -75,7 +77,8 @@ def _switch_workstream(environment, selector, reader, reporter) -> None:
         scope = resolve_project_scope(scope, repository, config_path.parent)
         current = record.workstream_name if record is not None else candidates[0].name
         initial = record.agent if record is not None else candidates[0].latest_agent
-        choice = _choose_destination(config, scope, repository, selector, current, initial)
+        choice = _choose_destination(config, scope, repository, registry, selector,
+                                     current, initial, profiles_home=profiles_home)
         if choice is None:
             return
         selection, agent, agents = choice
@@ -89,6 +92,8 @@ def _switch_workstream(environment, selector, reader, reporter) -> None:
         # Both the destination and the source lease may change while choosing
         # or confirming. Re-read them before any process is interrupted.
         _require_target(selection, scope, repository, registry, agents)
+        if agent == "codex":
+            require_profiles(selection.codex_profiles)
         active_runs = repository.active_for_checkout(checkout)
         current_candidates = record_candidates(record, active_runs)
         if [row.active_run for row in current_candidates] != [row.active_run for row in candidates]:
@@ -99,13 +104,14 @@ def _switch_workstream(environment, selector, reader, reporter) -> None:
         _launch_target(record, selection, agent, scope, registry, herdr, reporter)
 
 
-def _choose_destination(config, scope, repository, selector, current=None, initial=None):
+def _choose_destination(config, scope, repository, registry, selector, current=None, initial=None,
+                        *, profiles_home=None):
     agents = resolve_picker_harnesses(config.configured_agents, config.default_agent,
                                       None, config.auto_detect_agents)
     preferred = initial or config.default_agent
     initial = preferred if preferred in agents else agents[0]
     picker = selector if selector is not None else WorkstreamSelector(
-        agents=agents, initial_agent=initial, switch_mode=True,
+        agents=agents, initial_agent=initial, switch_mode=True, profiles_home=profiles_home,
     )
     rows = [row for row in repository.list_for(scope) if row.name != current]
     try:
@@ -114,11 +120,22 @@ def _choose_destination(config, scope, repository, selector, current=None, initi
         return None
     if selection.action == "cancel" or selection.workstream_name == current:
         return None
-    return selection, selection.agent or initial, agents
+    agent = selection.agent or initial
+    saved = (registry.saved_codex_profiles(scope.checkout_root, selection.workstream_name, scope.project_id)
+             if agent == "codex" and selection.action == "resume" else None)
+    if selector is None:
+        selection = picker.prepare_codex_launch(selection, agent, scope.checkout_root, saved)
+    if selection.action == "cancel":
+        return None
+    if selection.codex_profiles is None and saved is not None:
+        selection = replace(selection, codex_profiles=saved)
+    if agent == "codex":
+        require_profiles(selection.codex_profiles)
+    return selection, agent, agents
 
 
 def _start_unassigned_pane(registry, repository, client, workspace_id, pane_id,
-                            checkout, config, selector, reporter):
+                            checkout, config, selector, reporter, profiles_home):
     # This is a new, explicitly selected launch in the focused idle shell.
     # Never infer which finished workstream previously occupied an unowned pane.
     require_idle_pane(client, workspace_id, pane_id, checkout)
@@ -136,7 +153,8 @@ def _start_unassigned_pane(registry, repository, client, workspace_id, pane_id,
     ):
         raise PluginError(f"pane {editor_pane!r}: expected running Neovim to the left of the agent pane")
     scope = resolve_project_scope(resolve_scope(checkout), repository, registry.path.parent)
-    choice = _choose_destination(config, scope, repository, selector)
+    choice = _choose_destination(config, scope, repository, registry, selector,
+                                 profiles_home=profiles_home)
     if choice is None:
         return
     selection, agent, agents = choice
@@ -193,9 +211,11 @@ def _require_target(selection: Selection, scope: ProjectScope, repository,
 def _launch_target(record, selection, agent, scope, registry, herdr, reporter) -> None:
     target = replace(record, workstream_name=selection.workstream_name, agent=agent,
                      ai_memory_workspace=scope.workspace, ai_memory_project=scope.project,
-                     ai_memory_project_id=scope.project_id)
+                     ai_memory_project_id=scope.project_id, codex_profiles=selection.codex_profiles,
+                     codex_resume_id=None)
+    previous = record if record.workstream_name != target.workstream_name else None
     if selection.action == "resume":
-        resume_in_pane(target, agent, selection.fresh, registry, herdr, reporter)
+        resume_in_pane(target, agent, selection.fresh, registry, herdr, reporter, replacing=previous)
     else:
         client = HerdrClient(herdr, session=registry.session)
         checkout = require_idle_launch(target, registry, client)
@@ -204,9 +224,8 @@ def _launch_target(record, selection, agent, scope, registry, herdr, reporter) -
         command = build_agent_command("new", target.workstream_name, agent,
                                        workspace=scope.workspace, project=scope.project,
                                        project_id=scope.project_id,
-                                       linked_worktree=bool(checkout and checkout.linked))
+                                       linked_worktree=bool(checkout and checkout.linked),
+                                       codex_profiles=target.codex_profiles)
         client.run(target.pane_id, command)
-        registry.save(target)
+        registry.save(target, replacing=previous)
         client.report_workstream(target.pane_id, target.workstream_name)
-    if record.workstream_name != target.workstream_name:
-        registry.remove(scope.checkout_root, record.workstream_name, record.ai_memory_project_id)

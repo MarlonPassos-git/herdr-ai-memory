@@ -10,7 +10,7 @@ import sys
 
 from .agents import HARNESS_EXECUTABLES
 from .errors import PluginError
-from .models import WorktreeTarget
+from .models import CodexProfiles, WorktreeTarget, is_codex_session_id
 from .sessions import HerdrSession
 
 CommandExecutor = Callable[..., subprocess.CompletedProcess[str]]
@@ -287,9 +287,26 @@ class LayoutBuilder:
                 continue
 
 
+def codex_arguments(agent: str, profiles: CodexProfiles | None, resume_id: str | None,
+                    linked_worktree: bool) -> tuple[str, ...]:
+    """Return the only native arguments allowed for the recorded Codex launch."""
+    if agent != "codex":
+        return ()
+    if resume_id is not None and not is_codex_session_id(resume_id):
+        raise PluginError("Codex resume ID: expected a canonical session UUID")
+    arguments = ("resume", resume_id) if resume_id else ()
+    if linked_worktree:
+        # Native resume through a shared daemon can replay a prior run ID.
+        arguments += ("--no-daemon",)
+    if profiles and profiles.names:
+        arguments += ("-p", profiles.identifier)
+    return arguments
+
+
 def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
                         workspace: str | None = None, project: str | None = None,
-                        project_id: str | None = None, *, linked_worktree: bool = False) -> str:
+                        project_id: str | None = None, *, linked_worktree: bool = False,
+                        codex_profiles: CodexProfiles | None = None) -> str:
     """Build shell-safe AI Memory launch with HERDR_AGENT identity.
 
     Usage example: ``build_agent_command("resume", "feature", "codex")``.
@@ -298,8 +315,10 @@ def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
     # AI Memory 2.6+ offers a post-run harness menu unless --executable is
     # explicit (akitaonrails/ai-memory#975). Herdr owns restart/switch, so
     # the wrapper must exit.
-    argv = ["env", f"HERDR_AGENT={agent}", "ai-memory", "run",
-            "--executable", HARNESS_EXECUTABLES[agent]]
+    argv = ["env", f"HERDR_AGENT={agent}"]
+    if agent == "codex" and codex_profiles and codex_profiles.home:
+        argv.append(f"CODEX_HOME={codex_profiles.home}")
+    argv.extend(["ai-memory", "run", "--executable", HARNESS_EXECUTABLES[agent]])
     if workspace is not None:
         argv.extend(["--workspace", workspace])
     if project_id is not None:
@@ -311,8 +330,5 @@ def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
     if fresh and action == "resume":
         argv.append("--fresh")
     argv.append(agent)
-    if agent == "codex" and linked_worktree:
-        # A shared Codex daemon can replay a previous run ID on SessionStart
-        # during native resume, leaving the active AI Memory run without context.
-        argv.append("--no-daemon")
+    argv.extend(codex_arguments(agent, codex_profiles, None, linked_worktree))
     return shlex.join(argv)

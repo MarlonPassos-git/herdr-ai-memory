@@ -1,14 +1,17 @@
 """fzf-backed modal selector with explicit normal and search controls."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
+from pathlib import Path
 import re
 import subprocess
 
 from .agents import canonical_harness, harness_label
+from .codex_profiles import discover_profiles, prepare_profiles
 from .confirmation import confirm, read_confirmation_key
 from .errors import PluginError
-from .models import Selection, Workstream
+from .models import CodexProfiles, Selection, Workstream
 from .terminal_input import read_text
 from .worktrees import GitWorktree
 
@@ -34,7 +37,7 @@ class WorkstreamSelector:
                  agents: tuple[str, ...] = ("codex",), initial_agent: str = "codex",
                  branch_validator: BranchValidator = _accept_branch,
                  confirm_reader: ConfirmationReader = read_confirmation_key,
-                 switch_mode: bool = False):
+                 switch_mode: bool = False, profiles_home: Path | None = None):
         """Inject fzf process, interactive readers and branch validator.
 
         Switch mode resumes destinations by default and disables worktree and
@@ -50,6 +53,19 @@ class WorkstreamSelector:
         self.branch_validator = branch_validator
         self.confirm_reader = confirm_reader
         self.switch_mode = switch_mode
+        self.profiles_home = profiles_home
+
+    def prepare_codex_launch(self, selection: Selection, agent: str, checkout: Path,
+                             saved: CodexProfiles | None) -> Selection:
+        """Ask only when a Codex destination has no previous launch selection."""
+        if selection.codex_profiles is not None:
+            return selection
+        if saved is not None:
+            return replace(selection, codex_profiles=saved)
+        if agent != "codex" or self.profiles_home is None:
+            return selection
+        profiles = choose_codex_profiles(self.profiles_home, checkout, executor=self.executor)
+        return Selection("cancel") if profiles is None else replace(selection, codex_profiles=profiles)
 
     def choose(self, workstreams: list[Workstream], duplicate_check: Callable[[str], bool],
                *, existing_worktrees: tuple[GitWorktree, ...] = ()) -> Selection:
@@ -188,6 +204,63 @@ class WorkstreamSelector:
             if error is None:
                 return branch
             print(error)
+
+
+class _ProfileChoiceCancelled(Exception):
+    pass
+
+
+def choose_codex_profiles(home: Path, checkout: Path, current: CodexProfiles | None = None,
+                          executor: FzfExecutor = subprocess.run) -> CodexProfiles | None:
+    """Select installed profiles, returning an empty selection for Default."""
+    catalog = tuple(discover_profiles(home))
+    if not catalog:
+        return CodexProfiles()
+    marked = [name for name in (current.names if current else ()) if name in catalog]
+    position = 1
+    try:
+        while True:
+            lines = [f"{name}\t{'[x]' if name in marked else '[ ]'} {name}" for name in catalog]
+            key, name = _profile_fzf(
+                lines, "Codex profiles", "Tab marks · Enter confirms · none marked uses Default · Esc cancels",
+                executor, position=position, toggle=True,
+            )
+            if key != "tab":
+                break
+            position = catalog.index(name) + 1
+            if name in marked:
+                marked.remove(name)
+            else:
+                marked.append(name)
+        if len(marked) > 1:
+            primary = _profile_fzf(marked, "Primary profile", "Enter chooses · Esc cancels", executor)[1]
+            marked.remove(primary)
+            marked.insert(0, primary)
+
+        def resolve_conflict(path: str, choices: tuple[str, ...]) -> str:
+            return _profile_fzf(list(choices), "Profile conflict", f"Choose the source for {path}",
+                                executor)[1]
+
+        if not marked:
+            return CodexProfiles(home=str(home))
+        return prepare_profiles(home, tuple(marked), resolve_conflict, cwd=checkout)
+    except _ProfileChoiceCancelled:
+        return None
+
+
+def _profile_fzf(lines: list[str], prompt: str, header: str, executor: FzfExecutor,
+                 *, position: int = 1, toggle: bool = False) -> tuple[str, str]:
+    arguments = ["fzf", "--delimiter=\t", "--with-nth=2.."] if toggle else ["fzf"]
+    arguments.extend([f"--prompt={prompt}> ", f"--header={header}", f"--bind=start:pos({position})",
+                      "--expect=tab,enter" if toggle else "--expect=enter"])
+    result = executor(arguments, input="\n".join(lines) + "\n", check=False,
+                      capture_output=True, text=True)
+    if result.returncode in {1, 130}:
+        raise _ProfileChoiceCancelled
+    output = result.stdout.splitlines()
+    if result.returncode != 0 or len(output) != 2 or output[1] not in lines:
+        raise PluginError("Codex profiles: expected a selection from fzf")
+    return output[0], output[1].split("\t", 1)[0]
 
 
 def validate_new_name(name: str, duplicate_check: Callable[[str], bool]) -> str | None:

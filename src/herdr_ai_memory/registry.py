@@ -9,7 +9,7 @@ import uuid
 
 from .errors import PluginError
 from .locking import file_lock
-from .models import is_codex_session_id
+from .models import CodexProfiles, is_codex_session_id
 from .sessions import HerdrSession
 
 
@@ -31,6 +31,7 @@ class LaunchRecord:
     herdr_session: str | None = None
     ai_memory_project_id: str | None = None
     git_repository_id: str | None = None
+    codex_profiles: CodexProfiles | None = None
     codex_resume_id: str | None = None
 
 
@@ -49,7 +50,7 @@ class LaunchRegistry:
         """Return the canonical API socket identifying this registry view."""
         return self.session.socket_path if self.session else None
 
-    def save(self, record: LaunchRecord) -> None:
+    def save(self, record: LaunchRecord, *, replacing: LaunchRecord | None = None) -> None:
         """Replace one checkout-local launch record atomically.
 
         Usage example: ``registry.save(record)``.
@@ -57,7 +58,14 @@ class LaunchRegistry:
         if self.session and record.herdr_session != self.session_id:
             raise PluginError(f"launch session {record.herdr_session!r}: expected {self.session_id!r}")
         with file_lock(self.path.with_suffix(".lock")):
-            records = [item for item in self._read() if _record_key(item) != _record_key(record)
+            current = self._read()
+            if replacing is not None:
+                if (replacing not in current or
+                        (replacing.herdr_session, replacing.workspace_id, replacing.pane_id, replacing.checkout_root)
+                        != (record.herdr_session, record.workspace_id, record.pane_id, record.checkout_root)):
+                    raise PluginError("switch workstream: expected the prior launch in the same pane")
+                self._remember_profiles(replacing)
+            records = [item for item in current if item != replacing and _record_key(item) != _record_key(record)
                        and not (record.ai_memory_project_id and item.ai_memory_project_id is None
                                 and item.herdr_session == record.herdr_session
                                 and item.checkout_root == record.checkout_root
@@ -101,9 +109,26 @@ class LaunchRegistry:
                        and (project_id is None or item.ai_memory_project_id == project_id)]
             if len(matches) > 1:
                 raise PluginError("launch removal: expected an explicit Herdr session and project")
+            for item in matches:
+                self._remember_profiles(item)
             records = [item for item in current if item not in matches]
             if self.path.exists():
                 self._write(records)
+
+    def saved_codex_profiles(self, checkout: Path, name: str,
+                             project_id: str | None) -> CodexProfiles | None:
+        """Recall a selection when a workstream no longer owns a pane."""
+        matches = [item for item in self._profile_history().all()
+                   if (item.herdr_session, item.checkout_root, item.workstream_name, item.ai_memory_project_id)
+                   == (self.session_id, str(checkout), name, project_id)]
+        return matches[0].codex_profiles if matches else None
+
+    def _profile_history(self) -> "LaunchRegistry":
+        return LaunchRegistry(self.path.with_name(f"{self.path.stem}.codex-profiles.json"), self.session)
+
+    def _remember_profiles(self, record: LaunchRecord) -> None:
+        if record.agent == "codex" or record.codex_profiles is not None:
+            self._profile_history().save(replace(record, codex_profiles=record.codex_profiles or CodexProfiles()))
 
     def for_workspace(self, workspace_id: str) -> list[LaunchRecord]:
         """Return plugin launches owned by one closed Herdr workspace.
@@ -153,7 +178,12 @@ class LaunchRegistry:
             values = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(values, list):
                 raise ValueError("expected record array")
-            records = [LaunchRecord(**value) for value in values]
+            records = []
+            for value in values:
+                profiles = value.get("codex_profiles") if isinstance(value, dict) else None
+                if profiles is not None:
+                    value = {**value, "codex_profiles": CodexProfiles(**profiles)}
+                records.append(LaunchRecord(**value))
             for record in records:
                 for field in ("workstream_name", "agent", "workspace_id", "pane_id", "checkout_root"):
                     if not isinstance(getattr(record, field), str) or not getattr(record, field):

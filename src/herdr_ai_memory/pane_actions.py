@@ -8,10 +8,11 @@ import shutil
 import subprocess
 
 from .ai_memory_api import AiMemoryRunClient
+from .codex_profiles import require_profiles
 from .commands import HerdrClient, build_agent_command
 from .errors import PluginError
 from .lifecycle import RunTerminator
-from .models import Workstream
+from .models import CodexProfiles, Workstream
 from .processes import ProcfsInspector, parse_local_lease_pid
 from .registry import LaunchRecord, LaunchRegistry
 from .sessions import session_context
@@ -213,26 +214,33 @@ def resume_command(record: LaunchRecord, agent: str, fresh: bool,
     if record.workstream_name in selectable_workstreams(record):
         return build_agent_command("resume", record.workstream_name, agent, fresh,
                                    record.ai_memory_workspace, record.ai_memory_project,
-                                   record.ai_memory_project_id, linked_worktree=linked_worktree), False
+                                   record.ai_memory_project_id, linked_worktree=linked_worktree,
+                                   codex_profiles=record.codex_profiles), False
     return build_agent_command("new", record.workstream_name, agent, fresh,
                                record.ai_memory_workspace, record.ai_memory_project,
-                               record.ai_memory_project_id, linked_worktree=linked_worktree), True
+                               record.ai_memory_project_id, linked_worktree=linked_worktree,
+                               codex_profiles=record.codex_profiles), True
 
 
 def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
                    registry: LaunchRegistry, herdr: str,
-                   reporter: Callable[[str], None] = print) -> LaunchRecord:
+                   reporter: Callable[[str], None] = print, *,
+                   profiles: CodexProfiles | None = None, replacing: LaunchRecord | None = None) -> LaunchRecord:
     """Resume one workstream with a chosen harness in its recorded pane.
 
     Usage example: ``resume_in_pane(record, "claude", False, registry, "herdr")``.
     """
     client = HerdrClient(herdr, session=registry.session)
+    replacement = replace(record, agent=agent, codex_resume_id=None,
+                          codex_profiles=record.codex_profiles if profiles is None else profiles)
+    if agent == "codex":
+        require_profiles(replacement.codex_profiles)
     checkout = require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS)
     linked_worktree = bool(checkout and checkout.linked)
     if checkout is not None and record.git_repository_id is None:
-        record = replace(record, git_repository_id=checkout.repository_id)
+        replacement = replace(replacement, git_repository_id=checkout.repository_id)
     try:
-        command, recreated = resume_command(record, agent, fresh, linked_worktree=linked_worktree)
+        command, recreated = resume_command(replacement, agent, fresh, linked_worktree=linked_worktree)
     except PluginError as error:
         if record.ai_memory_project_id is not None:
             raise
@@ -244,17 +252,20 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
                                                  fresh, record.ai_memory_workspace,
                                                  record.ai_memory_project,
                                                  record.ai_memory_project_id,
-                                                 linked_worktree=linked_worktree), False
+                                                 linked_worktree=linked_worktree,
+                                                 codex_profiles=replacement.codex_profiles), False
     if recreated:
         reporter(
             f"Workstream '{record.workstream_name}' left the scope of this checkout "
             "(repository identity changed); recreating with --new…",
         )
-    if record.git_repository_id is not None or record.ai_memory_project_id is not None:
-        require_idle_launch(record, registry, client)
+    if replacement.git_repository_id is not None or record.ai_memory_project_id is not None:
+        require_idle_launch(replacement, registry, client)
     client.run(record.pane_id, command)
-    replacement = replace(record, agent=agent)
-    registry.save(replacement)
+    if replacing is None:
+        registry.save(replacement)
+    else:
+        registry.save(replacement, replacing=replacing)
     client.report_workstream(record.pane_id, replacement.workstream_name)
     return replacement
 

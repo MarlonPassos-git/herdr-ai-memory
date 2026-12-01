@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 from .config import load_config
+from .codex_profiles import require_profiles
 from .confirmation import confirm, read_confirmation_key, wait_for_enter
 from .database import WorkstreamRepository
 from .diagnostics import record_failure
@@ -69,6 +70,8 @@ def _restart_confirmed_run(environment: dict[str, str], reporter) -> None:
 
 def _restart_locked(registry, workspace_id, pane_id, checkout, config, herdr, reporter) -> None:
     record = workspace_record(registry, workspace_id, pane_id, checkout)
+    if record is not None and record.agent == "codex":
+        require_profiles(record.codex_profiles)
     repository = WorkstreamRepository(config.database_path)
     active_runs = repository.active_for_checkout(checkout)
     if not record_candidates(record, active_runs) and record is not None:
