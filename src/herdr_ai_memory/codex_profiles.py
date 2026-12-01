@@ -15,7 +15,7 @@ from .errors import PluginError
 from .models import CODEX_PROFILE_PREFIX, CodexProfiles, is_codex_session_id, is_installed_codex_profile
 
 _SUFFIX = ".config.toml"
-ConflictResolver = Callable[[str, tuple[str, ...]], str]
+_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "ultra")
 
 
 def codex_home(environment: Mapping[str, str] = os.environ) -> Path:
@@ -66,15 +66,19 @@ def prepare_profiles(home: Path, names: tuple[str, ...], resolve: ConflictResolv
         contents = _encode_profile(merged)
         if _encode_profile(tomllib.loads(contents.decode("utf-8"))) != contents:
             raise ValueError("TOML round trip changed the configuration")
-        digest = hashlib.sha256(contents).hexdigest()
-        identifier = names[0] if len(names) == 1 else CODEX_PROFILE_PREFIX + digest
-        selection = CodexProfiles(names, identifier, digest, str(home))
-        if len(names) > 1:
-            path = home / (identifier + _SUFFIX)
-            _publish(_snapshot_path(path), contents, lambda existing: existing == contents)
-            _publish(path, contents, lambda existing: _matches_composition(contents, existing))
     except (OSError, UnicodeError, ValueError) as error:
         raise PluginError("Codex profiles: could not prepare valid TOML for the selection") from error
+    digest = hashlib.sha256(contents).hexdigest()
+    identifier = names[0] if len(names) == 1 else CODEX_PROFILE_PREFIX + digest
+    selection = CodexProfiles(names, identifier, digest, str(home))
+    if len(names) > 1:
+        path = home / (identifier + _SUFFIX)
+        try:
+            _publish(_snapshot_path(path), contents, lambda existing: existing == contents)
+            _publish(path, contents, lambda existing: _matches_composition(contents, existing))
+        except (OSError, UnicodeError, ValueError) as error:
+            raise PluginError(f"Codex profiles {selection.label!r}: could not save or reuse the composed profile",
+                              code="codex_profile_composition_unavailable") from error
     if cwd is not None:
         validate_profiles(selection, cwd)
     return selection
@@ -245,7 +249,54 @@ def _matches_composition(contents: bytes, existing: bytes) -> bool:
     expected, current = (tomllib.loads(value.decode("utf-8")) for value in (contents, existing))
     expected_tui = expected.get("tui", {})
     keep_animations = isinstance(expected_tui, dict) and "animations" in expected_tui
-    return _encode_profile(expected) == _encode_profile(_profile_settings(current, keep_animations))
+    _normalize_model_migration(expected, current)
+    return contents == _encode_profile(_profile_settings(current, keep_animations))
+
+
+def _normalize_model_migration(expected: dict, current: dict) -> None:
+    # The Codex 0.172 startup prompt records the migration and saves the new model and effort.
+    notice = current.get("notice")
+    expected_notice = expected.get("notice", {})
+    if not isinstance(notice, dict) or not isinstance(expected_notice, dict):
+        return
+    migrations = notice.get("model_migrations")
+    if not isinstance(migrations, dict) or not all(isinstance(target, str) for target in migrations.values()):
+        return
+
+    original, active = expected.get("model"), current.get("model")
+    if active != original:
+        effort = current.get("model_reasoning_effort")
+        if not _is_migrated_model(original, active, migrations):
+            return
+        if effort != expected.get("model_reasoning_effort") and effort not in _REASONING_EFFORTS:
+            return
+        for key in ("model", "model_reasoning_effort"):
+            if key in expected:
+                current[key] = expected[key]
+            else:
+                current.pop(key, None)
+
+    if "model_migrations" in expected_notice:
+        notice["model_migrations"] = expected_notice["model_migrations"]
+    else:
+        del notice["model_migrations"]
+        if not notice and "notice" not in expected:
+            del current["notice"]
+
+
+def _is_migrated_model(original: object, active: object, migrations: dict[str, str]) -> bool:
+    if not isinstance(active, str) or not active:
+        return False
+    if original is None:
+        # A composition without a model can inherit the migration source from the base config.
+        return any(source != active and target == active for source, target in migrations.items())
+    for _ in migrations:
+        if not isinstance(original, str) or original not in migrations:
+            return False
+        original = migrations[original]
+        if original == active:
+            return True
+    return False
 
 
 def _profile_settings(config: dict, keep_animations: bool = False) -> dict:
