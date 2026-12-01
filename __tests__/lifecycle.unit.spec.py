@@ -401,9 +401,9 @@ class LifecycleTests(unittest.TestCase):
         self.registry.save(record)
         row = replace(self.row, active_run=replace(self.row.active_run, native_session_id=NATIVE_CODEX_SESSION))
         procfs = FakeProcfs(self.checkout)
-        command = build_agent_command("resume", "feature", "codex", workspace="default", project="project")
-        argv = (*shlex.split(command)[2:], "resume", NATIVE_CODEX_SESSION)
-        procfs.wrapper = replace(procfs.wrapper, argv=argv,
+        command = build_agent_command("resume", "feature", "codex", workspace="default", project="project",
+                                      codex_resume_id=NATIVE_CODEX_SESSION)
+        procfs.wrapper = replace(procfs.wrapper, argv=tuple(shlex.split(command)[2:]),
                                  environment={"HERDR_SOCKET_PATH": session.socket_path})
         procfs.child = replace(procfs.child, argv=("codex", "resume", NATIVE_CODEX_SESSION))
         return record, row, procfs
