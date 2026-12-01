@@ -163,6 +163,51 @@ enabled = true
         require_profiles(selection)
         self.assertNotIn("tui", tomllib.loads(path.read_text()))
 
+    def test_codex_model_migration_keeps_the_saved_composition_reusable(self):
+        self.write("sds", 'model = "old-model"\nmodel_reasoning_effort = "high"\n')
+        self.write("front", '[skills]\nconfig = [{name = "front", enabled = true}]\n')
+        selection = self.prepare("sds", "front")
+        path = self.derived(selection)
+        updated = path.read_text().replace('"old-model"', '"new-model"').replace('"high"', '"medium"')
+        updated += '\n[notice.model_migrations]\nold-model = "intermediate-model"\nintermediate-model = "new-model"\n'
+        path.write_text(updated)
+
+        require_profiles(selection)
+        self.assertEqual(self.prepare("sds", "front"), selection)
+        self.assertEqual(path.read_text(), updated)
+
+        path.unlink()
+        require_profiles(selection)
+        restored = tomllib.loads(path.read_text())
+        self.assertEqual(restored["model"], "old-model")
+        self.assertEqual(restored["model_reasoning_effort"], "high")
+
+    def test_codex_can_migrate_a_model_inherited_from_the_base_config(self):
+        (self.home / "config.toml").write_text('model = "old-model"\n')
+        self.write("front", '[skills]\nconfig = [{name = "front", enabled = true}]\n')
+        self.write("sds", '[plugins."sds@local"]\nenabled = true\n')
+        selection = self.prepare("front", "sds")
+        with self.derived(selection).open("a") as handle:
+            handle.write('model = "new-model"\nmodel_reasoning_effort = "high"\n'
+                         '[notice.model_migrations]\nold-model = "new-model"\n')
+
+        require_profiles(selection)
+        self.assertEqual(self.prepare("sds", "front"), selection)
+
+    def test_model_migration_does_not_allow_unrelated_profile_changes(self):
+        self.write("sds", 'model = "old-model"\n')
+        self.write("front", '[skills]\nconfig = [{name = "front", enabled = true}]\n')
+        selection = self.prepare("sds", "front")
+        path = self.derived(selection)
+        updated = path.read_text().replace('"old-model"', '"new-model"')
+        with self.subTest("a notice for an unrelated model"), self.assertRaises(PluginError):
+            path.write_text(updated + '\n[notice.model_migrations]\nunrelated-model = "new-model"\n')
+            require_profiles(selection)
+        with self.subTest("a valid migration alongside another change"), self.assertRaises(PluginError):
+            path.write_text(updated.replace('"enabled" = true', '"enabled" = false')
+                            + '\n[notice.model_migrations]\nold-model = "new-model"\n')
+            require_profiles(selection)
+
     def test_selector_tab_and_enter_choose_primary(self):
         self.write("sds", 'model = "sds"')
         self.write("front", 'model_reasoning_effort = "high"')
