@@ -87,8 +87,8 @@ class FakeHerdr:
         self.exposes_wrapper = True
         self.labels = []
 
-    def report_workstream(self, pane_id, name):
-        self.labels.append((pane_id, name))
+    def report_workstream(self, pane_id, name, *, profiles=None):
+        self.labels.append((pane_id, name) if profiles is None else (pane_id, name, profiles))
 
     def list_panes(self, workspace_id):
         """Return one workspace-owned pane."""
@@ -312,7 +312,7 @@ class LifecycleTests(unittest.TestCase):
                 self.assertEqual(len(api.calls), 1)
                 self.assertIsNone(self.registry.find(self.checkout, "feature"))
 
-    def test_profile_launch_certifies_only_its_recorded_argv(self):
+    def test_profile_launch_certifies_only_its_recorded_argv_and_clears_label(self):
         home = self.checkout / "codex home"
         profiles = CodexProfiles(("sds",), "sds", "a" * 64, str(home))
         record = replace(self.registry.all()[0], codex_profiles=profiles)
@@ -336,6 +336,7 @@ class LifecycleTests(unittest.TestCase):
                         terminator.certify_live(record, self.row)
                 procfs.wrapper = replace(procfs.wrapper, argv=tuple(command[3:]))
                 terminator.terminate(self.row, self.checkout, "w1", retain_launch=True)
+                self.assertEqual(terminator.herdr.labels, [("w1:p2", "feature", CodexProfiles())])
 
     def test_existing_launch_without_resume_id_can_certify_and_terminate_exact_codex_resume(self):
         record, row, procfs = self.existing_codex_resume()
