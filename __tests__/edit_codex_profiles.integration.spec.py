@@ -1,4 +1,5 @@
 from pathlib import Path
+from dataclasses import replace
 import shlex
 import tempfile
 import unittest
@@ -47,6 +48,7 @@ class EditCodexProfilesTests(unittest.TestCase):
         self.repository.active_for_checkout.return_value = []
         self.repository.list_for.return_value = [Workstream("feature", None, 1, False)]
         self.terminator = Mock()
+        self.terminator.certify_live.return_value = self.record
         self.finalize = Mock(return_value=self.record)
         self.verify_started = Mock()
         self.validate = Mock()
@@ -102,6 +104,15 @@ class EditCodexProfilesTests(unittest.TestCase):
         argv = shlex.split(self.client.run.call_args.args[1])
         self.assertEqual(argv[-5:], ["codex", "resume", NATIVE_ID, "-p", "front"])
         self.assertEqual(self.registry.all()[0].codex_resume_id, NATIVE_ID)
+
+    def test_active_legacy_profile_is_preselected_and_keeping_it_leaves_the_run_open(self):
+        self.active_session()
+        self.terminator.certify_live.return_value = replace(self.record, codex_profiles=self.profiles)
+        self.assertEqual(self.edit(), 0)
+        self.chooser.assert_called_once_with(self.home, self.checkout, self.profiles)
+        self.reader.assert_not_called()
+        self.finalize.assert_not_called()
+        self.client.run.assert_not_called()
 
     def test_active_edit_with_missing_rollout_requires_explicit_fresh_confirmation(self):
         self.active_session()

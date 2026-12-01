@@ -1,5 +1,6 @@
 from pathlib import Path
 from dataclasses import replace
+import json
 import signal
 import shlex
 import socket
@@ -12,6 +13,7 @@ from herdr_ai_memory.commands import build_agent_command
 from herdr_ai_memory.agents import HARNESS_EXECUTABLES
 from herdr_ai_memory.lifecycle import RunTerminator
 from herdr_ai_memory.models import ActiveRunIdentity, CodexProfiles, Workstream
+from herdr_ai_memory.pane_actions import resume_command
 from herdr_ai_memory.processes import ProcessSnapshot, parse_local_lease_pid
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 from herdr_ai_memory.sessions import HerdrSession
@@ -407,6 +409,102 @@ class LifecycleTests(unittest.TestCase):
                                  environment={"HERDR_SOCKET_PATH": session.socket_path})
         procfs.child = replace(procfs.child, argv=("codex", "resume", NATIVE_CODEX_SESSION))
         return record, row, procfs
+
+    def legacy_profile_launch(self):
+        record, row, procfs = self.existing_codex_resume()
+        home = self.checkout / ".codex"
+        rollouts = home / "sessions" / "2026" / "11" / "30"
+        rollouts.mkdir(parents=True)
+        (rollouts / f"rollout-fixture-{NATIVE_CODEX_SESSION}.jsonl").write_text(json.dumps({
+            "type": "session_meta", "payload": {"id": NATIVE_CODEX_SESSION, "cwd": str(self.checkout)},
+        }) + "\n")
+        (home / "design.config.toml").write_text('model = "fixture"')
+        self.enterContext(patch("herdr_ai_memory.lifecycle.codex_home", return_value=home))
+        procfs.wrapper = replace(procfs.wrapper, argv=(
+            "ai-memory", "run", "--executable", "codex", "--workspace", "default",
+            "--project", "project", "--workstream", "feature", "--fresh", "codex", "--profile", "design",
+        ), environment={**procfs.wrapper.environment, "HOME": str(home.parent)})
+        procfs.child = replace(procfs.child, argv=("codex", "--profile", "design"),
+                               environment={**procfs.child.environment, "HOME": str(home.parent)})
+        return record, row, procfs
+
+    def test_fresh_reuses_the_certified_legacy_profile_and_keeps_it_for_retry(self):
+        record, row, procfs = self.legacy_profile_launch()
+        api = FakeApi()
+        terminator = self.terminator(procfs, api)
+        live = terminator.certify_live(record, row)
+        self.assertEqual(live.codex_profiles.names, ("design",))
+        self.assertEqual(self.registry.all(), [record])
+        self.assertEqual(terminator.herdr.interrupts, [])
+
+        retained = terminator.terminate(row, self.checkout, "w1", retain_launch=True)
+        self.assertEqual(retained, live)
+        self.assertEqual(self.registry.all(), [retained])
+        self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
+        self.assertEqual(len(api.calls), 1)
+        with patch("herdr_ai_memory.pane_actions.selectable_workstreams", return_value={"feature"}):
+            command, recreated = resume_command(retained, "codex", fresh=True)
+        self.assertFalse(recreated)
+        self.assertIn(f"CODEX_HOME={self.checkout / '.codex'}", shlex.split(command))
+        self.assertEqual(shlex.split(command)[-6:], ["--workstream", "feature", "--fresh", "codex", "-p", "design"])
+
+    def test_legacy_profile_survives_a_cancel_failure_after_the_wrapper_exits(self):
+        record, row, procfs = self.legacy_profile_launch()
+        procfs.exit_on_interrupt = False
+        api = FakeApi(failure="cancel failed")
+        terminator = self.terminator(procfs, api)
+        with self.assertRaisesRegex(PluginError, "cancel failed"):
+            terminator.terminate(row, self.checkout, "w1", retain_launch=True)
+        self.assertFalse(procfs.alive)
+        self.assertEqual(procfs.signals, [(700, signal.SIGTERM), (700, signal.SIGKILL)])
+        api.failure = None
+        retained = terminator.terminate(row, self.checkout, "w1", retain_launch=True)
+        self.assertEqual((retained.pane_id, retained.codex_profiles.names), (record.pane_id, ("design",)))
+        self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
+
+    def test_legacy_profile_must_match_the_record_wrapper_foreground_child_and_conversation(self):
+        record, row, procfs = self.legacy_profile_launch()
+        wrapper, child = procfs.wrapper, procfs.child
+        invalid_wrappers = {
+            "unscoped command": replace(wrapper, argv=(*wrapper.argv[:4], *wrapper.argv[8:])),
+            "extra option": replace(wrapper, argv=(*wrapper.argv[:-2], "--extra", *wrapper.argv[-2:])),
+            "missing profile": replace(wrapper, argv=(*wrapper.argv[:-1], "uninstalled")),
+            "wrong home": replace(wrapper, environment={**wrapper.environment, "CODEX_HOME": "/other"}),
+            "foreign socket": replace(wrapper, environment={**wrapper.environment, "HERDR_SOCKET_PATH": "/other"}),
+        }
+        invalid_children = {
+            "child profile": replace(child, argv=("codex", "--profile", "other")),
+            "extra child option": replace(child, argv=("codex", "--extra", "--profile", "design")),
+            "child home": replace(child, environment={**child.environment, "CODEX_HOME": "/other"}),
+            "foreign run": replace(child, environment={**child.environment, "AI_MEMORY_RUN_ID": "other"}),
+        }
+        for mismatch in (*invalid_wrappers, *invalid_children, "explicit default", "recorded profile", "different pane",
+                         "unlinked session", "orphan", "missing record"):
+            with self.subTest(mismatch=mismatch):
+                procfs.wrapper = invalid_wrappers.get(mismatch, wrapper)
+                procfs.child = invalid_children.get(mismatch, child)
+                procfs.agent_alive = mismatch != "orphan"
+                api = FakeApi()
+                terminator = self.terminator(procfs, api)
+                terminator.herdr.exposes_wrapper = mismatch != "different pane"
+                active = row
+                if mismatch == "unlinked session":
+                    active = replace(row, active_run=replace(row.active_run, native_session_id=None))
+                if mismatch == "missing record":
+                    self.registry.remove(self.checkout, record.workstream_name)
+                elif mismatch == "explicit default":
+                    self.registry.save(replace(record, codex_profiles=CodexProfiles()))
+                elif mismatch == "recorded profile":
+                    profiles = CodexProfiles(("design",), "design", "a" * 64, str(self.checkout / ".codex"))
+                    self.registry.save(replace(record, codex_profiles=profiles))
+                else:
+                    self.registry.save(record)
+                before = self.registry.all()
+                with self.assertRaises(PluginError):
+                    terminator.terminate(active, self.checkout, "w1", retain_launch=True)
+                self.assertEqual((terminator.herdr.interrupts, procfs.signals, api.calls, api.finalized),
+                                 ([], [], [], []))
+                self.assertEqual(self.registry.all(), before)
 
     def test_recovery_does_not_infer_a_profile_from_unrecorded_process_arguments(self):
         self.registry.remove(self.checkout, "feature")
