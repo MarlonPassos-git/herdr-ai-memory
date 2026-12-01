@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Refresh the local diagnostic failure summary."""
+
+import os
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from herdr_ai_memory.diagnostics import state_directory, summarize_failures
+from herdr_ai_memory.errors import PluginError
+
+
+def main() -> int:
+    """Write the summary and leave the previous report in place on failure."""
+    directory = state_directory(os.environ)
+    if directory is None:
+        print("herdr-ai-memory: expected an absolute XDG_STATE_HOME or HOME", file=sys.stderr)
+        return 1
+    try:
+        summarize_failures(directory)
+    except (OSError, PluginError) as error:
+        print(f"herdr-ai-memory: could not refresh diagnostics: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

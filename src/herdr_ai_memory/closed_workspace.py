@@ -9,6 +9,7 @@ import time
 from .ai_memory_api import AiMemoryRunClient
 from .config import load_config
 from .database import WorkstreamRepository
+from .diagnostics import record_failure
 from .errors import PluginError
 from .processes import ProcfsInspector, parse_local_lease_pid
 from .registry import LaunchRecord, LaunchRegistry
@@ -24,6 +25,7 @@ def handle_workspace_closed(environment: dict[str, str] | None = None) -> int:
     Usage example: ``handle_workspace_closed(dict(os.environ))``.
     """
     env = dict(os.environ) if environment is None else dict(environment)
+    workspace_id = None
     try:
         workspace_id = _closed_workspace_id(env)
         config_dir = Path(env["HERDR_PLUGIN_CONFIG_DIR"])
@@ -32,6 +34,7 @@ def handle_workspace_closed(environment: dict[str, str] | None = None) -> int:
                                   session_context(env.get("HERDR_BIN_PATH", "herdr"), env))
         return _release_workspace_records(workspace_id, config.database_path, registry, env)
     except (KeyError, OSError, PluginError) as error:
+        record_failure(env, "workspace_closed", error, workspace_id=workspace_id)
         print(f"herdr-ai-memory lease recovery hook: {error}", file=sys.stderr)
         return 1
 
@@ -67,6 +70,8 @@ def _release_workspace_records(workspace_id: str, database_path: Path, registry:
                     _release_record(current, database_path, registry, environment)
         except PluginError as error:
             failures += 1
+            record_failure(environment, "workspace_closed", error, workspace_id=workspace_id,
+                           pane_id=record.pane_id, workstream=record.workstream_name)
             print(f"herdr-ai-memory lease recovery hook: {error}", file=sys.stderr)
     return 1 if failures else 0
 

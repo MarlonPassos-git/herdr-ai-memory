@@ -7,6 +7,7 @@ import sys
 from .config import load_config
 from .confirmation import confirm, read_confirmation_key, wait_for_enter
 from .database import WorkstreamRepository
+from .diagnostics import record_failure
 from .errors import PluginError
 from .pane_actions import (
     action_context, confirmation_context, finalize_active_run, herdr_executable,
@@ -26,6 +27,7 @@ def open_restart_confirmation(environment: dict[str, str] | None = None) -> int:
         open_source_popup(env, "restart-fresh-confirm", *context)
         return 0
     except (PluginError, OSError) as error:
+        record_failure(env, "open_restart_fresh", error)
         print(f"herdr-ai-memory: restart Fresh not started: {error}", file=sys.stderr)
         return 1
 
@@ -40,6 +42,7 @@ def confirm_restart_fresh(environment: dict[str, str] | None = None,
         _restart_confirmed_run(env, reporter)
         return 0
     except (PluginError, OSError) as error:
+        record_failure(env, "restart_fresh", error)
         reporter(f"Restart AI Agent Fresh failed: {error}")
         waiter("Press Enter to close…")
         return 1

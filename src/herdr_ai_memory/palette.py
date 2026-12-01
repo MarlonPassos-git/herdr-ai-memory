@@ -12,6 +12,7 @@ import sys
 
 from .config import load_config
 from .confirmation import read_confirmation_key, wait_for_enter
+from .diagnostics import record_failure
 from .errors import PluginError
 from .models import PluginConfig
 from .pane_actions import action_context, open_source_popup
@@ -32,6 +33,7 @@ def open_command_palette(environment: dict[str, str] | None = None) -> int:
         open_source_popup(env, ENTRYPOINT, *context)
         return 0
     except (PluginError, OSError) as error:
+        record_failure(env, "open_palette", error)
         print(f"herdr-ai-memory: palette not started: {error}", file=sys.stderr)
         return 1
 
@@ -48,6 +50,7 @@ def run_command_palette(environment: dict[str, str] | None = None,
     try:
         return _run_palette(env, choose, reader, reporter, waiter)
     except (PluginError, OSError) as error:
+        record_failure(env, "command_palette", error)
         reporter(f"Command palette failed: {error}")
         waiter("Press Enter to close…")
         return 1

@@ -13,6 +13,7 @@ from .commands import HerdrClient, LayoutBuilder, build_agent_command
 from .config import PLUGIN_ID, ensure_config, load_config, plugin_config_dir
 from .confirmation import wait_for_enter
 from .database import WorkstreamRepository
+from .diagnostics import record_failure
 from .errors import PluginError
 from .ai_memory_api import AiMemoryRunClient
 from .lifecycle import RunTerminator
@@ -36,11 +37,11 @@ def launch_popup(arguments: list[str] | None = None, environment: dict[str, str]
 
     Usage example: ``launch_popup(["--agent", "codex"], dict(os.environ))``.
     """
+    env = dict(os.environ) if environment is None else dict(environment)
     try:
         options = _argument_parser().parse_args(arguments)
         raw_agent = options.agent
         agent = canonical_harness(raw_agent) if raw_agent is not None else None
-        env = dict(os.environ) if environment is None else dict(environment)
         cwd = Path.cwd().resolve(strict=True)
         herdr = env.get("HERDR_BIN_PATH") or shutil.which("herdr") or "herdr"
         if not _inside_pane(env):
@@ -57,6 +58,7 @@ def launch_popup(arguments: list[str] | None = None, environment: dict[str, str]
     except ProjectSelectionCancelled:
         return 0
     except (PluginError, OSError) as error:
+        record_failure(env, "open_workstream_picker", error)
         print(f"herdr-ai-memory: {error}", file=sys.stderr)
         return 1
 
@@ -72,6 +74,7 @@ def run_picker(environment: dict[str, str] | None = None) -> int:
     except ProjectSelectionCancelled:
         return 0
     except (PluginError, OSError) as error:
+        record_failure(env, "workstream_picker", error)
         print(f"herdr-ai-memory: {error}", file=sys.stderr)
         wait_for_enter("Press Enter to close…")
         return 1
@@ -80,6 +83,7 @@ def run_picker(environment: dict[str, str] | None = None) -> int:
         try:
             finish_initial_picker(env)
         except (KeyError, OSError, PluginError) as error:
+            record_failure(env, "workstream_picker_cleanup", error)
             print(f"herdr-ai-memory: initial picker cleanup failed: {error}", file=sys.stderr)
 
 
@@ -252,6 +256,7 @@ def _termination_result(name: str, workstreams, cwd: Path, workspace_id: str,
                                       herdr, registry, database_path, retain_launch=retain_launch)
         return True, record
     except PluginError as error:
+        record_failure(os.environ, "terminate_workstream", error, workspace_id=workspace_id, workstream=name)
         print(f"Termination failed: {error}")
         input("Press Enter to return to the list…")
         return False, None
@@ -354,6 +359,8 @@ def _restart_agent_pane(selection: Selection, record: LaunchRecord,
         client.report_workstream(record.pane_id, replacement.workstream_name)
         return True
     except PluginError as error:
+        record_failure(os.environ, "picker_restart_fresh", error, workspace_id=record.workspace_id,
+                       pane_id=record.pane_id, workstream=record.workstream_name)
         print(f"Run terminated, but the Fresh session did not start: {error}")
         input("Press Enter to return to the list…")
         return False

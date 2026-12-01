@@ -9,6 +9,7 @@ from .ai_memory_api import AiMemoryRunClient
 from .commands import HerdrClient, build_agent_command
 from .config import load_config
 from .database import WorkstreamRepository
+from .diagnostics import record_failure
 from .errors import PluginError
 from .pane_readiness import SHELL_READY_ATTEMPTS, _is_idle_shell, _require_pane, require_idle_pane
 from .processes import ProcfsInspector, parse_local_lease_pid
@@ -45,9 +46,10 @@ def restore_startup(environment: dict[str, str] | None = None) -> int:
             AiMemoryRunClient(environment=env, database_path=config.database_path),
             ProcfsInspector(), registry,
         )
-        failures = restorer.restore_all()
+        failures = restorer.restore_all(env)
         return 1 if failures else 0
     except (OSError, PluginError) as error:
+        record_failure(env, "startup_restore", error)
         print(f"herdr-ai-memory restore: {error}", file=sys.stderr)
         return 1
 
@@ -62,7 +64,7 @@ class StartupRestorer:
         self.procfs = procfs
         self.registry = registry
 
-    def restore_all(self) -> list[str]:
+    def restore_all(self, environment: dict[str, str] | None = None) -> list[str]:
         """Restore every safe record and return human-readable failures."""
         failures: list[str] = []
         for record in self.registry.all():
@@ -81,6 +83,9 @@ class StartupRestorer:
             except (OSError, PluginError) as error:
                 message = f"{record.workstream_name}: {error}"
                 failures.append(message)
+                if environment is not None:
+                    record_failure(environment, "startup_restore", error, workspace_id=record.workspace_id,
+                                   pane_id=record.pane_id, workstream=record.workstream_name)
                 print(f"herdr-ai-memory restore: {message}", file=sys.stderr)
         return failures
 

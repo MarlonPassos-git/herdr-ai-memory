@@ -235,10 +235,12 @@ class RunTerminator:
         if record.herdr_session:
             socket_path = wrapper.environment.get("HERDR_SOCKET_PATH")
             if not socket_path or str(Path(socket_path).resolve()) != record.herdr_session:
-                raise PluginError(f"process {wrapper.pid}: expected launch's certified Herdr socket")
+                raise PluginError(f"process {wrapper.pid}: expected launch's certified Herdr socket",
+                                  code="herdr_socket_mismatch")
         panes = self.herdr.list_panes(record.workspace_id)
         if not any(pane.get("pane_id") == record.pane_id for pane in panes):
-            raise PluginError(f"pane {record.pane_id!r}: expected inside workspace {record.workspace_id!r}")
+            raise PluginError(f"pane {record.pane_id!r}: expected inside workspace {record.workspace_id!r}",
+                              code="pane_workspace_mismatch")
         info = self.herdr.process_info(record.pane_id)
         _verify_wrapper_ancestry(info, wrapper, self.procfs)
         return info
@@ -265,21 +267,23 @@ class RunTerminator:
 
 def _require_active_identity(workstream: Workstream) -> ActiveRunIdentity:
     if workstream.active_run is None:
-        raise PluginError(f"workstream {workstream.name!r}: expected active managed-run identity")
+        raise PluginError(f"workstream {workstream.name!r}: expected active managed-run identity",
+                          code="missing_active_run")
     return workstream.active_run
 
 
 def _verify_checkout_ownership(identity: ActiveRunIdentity, checkout: Path) -> None:
     if identity.cwd.resolve() == checkout:
         return
-    raise PluginError(f"launch ownership checkout {identity.cwd}: expected current checkout {checkout}")
+    raise PluginError(f"launch ownership checkout {identity.cwd}: expected current checkout {checkout}",
+                      code="checkout_mismatch")
 
 
 def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, record: LaunchRecord) -> None:
     if record.ai_memory_project_id is not None and record.ai_memory_project_id != identity.project_id:
-        raise PluginError("process project ID: expected the run's exact project")
+        raise PluginError("process project ID: expected the run's exact project", code="project_id_mismatch")
     if record.ai_memory_project_id is not None and not identity.scope_by_id:
-        raise PluginError("process project scope: expected an ID-pinned managed run")
+        raise PluginError("process project scope: expected an ID-pinned managed run", code="project_scope_mismatch")
     command = wrapper.argv[1:] if wrapper.argv and Path(wrapper.argv[0]).name == "ai-memory" else ()
     expected_commands = set() if record.ai_memory_project_id is not None else {
         ("run", "--new", record.workstream_name, identity.agent),
@@ -309,9 +313,11 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
         raise PluginError(
             f"process {wrapper.pid} argv {wrapper.argv!r}: "
             f"expected ai-memory run with exact arguments for {record.workstream_name!r}",
+            code="wrapper_arguments_mismatch",
         )
     if wrapper.cwd != identity.cwd.resolve() or wrapper.cwd != Path(record.checkout_root):
-        raise PluginError(f"process {wrapper.pid} cwd {wrapper.cwd}: expected checkout {record.checkout_root}")
+        raise PluginError(f"process {wrapper.pid} cwd {wrapper.cwd}: expected checkout {record.checkout_root}",
+                          code="checkout_mismatch")
     if wrapper.process_group != wrapper.pid:
         raise PluginError(f"process group {wrapper.process_group}: expected wrapper PID {wrapper.pid}")
 
@@ -356,9 +362,11 @@ def _verified_foreground_child(info: dict, wrapper: ProcessSnapshot, identity: A
                     and not any(arg in {"-p", "--profile"} or arg.startswith("--profile=")
                                 for arg in root.argv)):
                 return root
-        raise PluginError("foreground Codex run: expected one direct Codex agent")
+        raise PluginError("foreground Codex run: expected one direct Codex agent",
+                          code="foreground_agent_mismatch")
     if len(matches) != 1:
-        raise PluginError(f"foreground run matches {len(matches)}: expected exactly one verified agent")
+        raise PluginError(f"foreground run matches {len(matches)}: expected exactly one verified agent",
+                          code="foreground_agent_mismatch")
     return matches[0]
 
 
@@ -374,7 +382,8 @@ def _verify_foreground_wrapper(info: dict, wrapper: ProcessSnapshot,
                                procfs: ProcfsInspector) -> None:
     if info.get("foreground_process_group_id") != wrapper.process_group:
         found_group = info.get("foreground_process_group_id")
-        raise PluginError(f"foreground process group {found_group!r}: expected {wrapper.process_group}")
+        raise PluginError(f"foreground process group {found_group!r}: expected {wrapper.process_group}",
+                          code="foreground_group_mismatch")
     _verify_wrapper_ancestry(info, wrapper, procfs)
 
 
@@ -382,7 +391,8 @@ def _verify_wrapper_ancestry(info: dict, wrapper: ProcessSnapshot,
                              procfs: ProcfsInspector) -> None:
     shell_pid = info.get("shell_pid")
     if not isinstance(shell_pid, int) or not procfs.descends_from(wrapper.pid, shell_pid):
-        raise PluginError(f"wrapper process {wrapper.pid}: expected descendant of pane shell {shell_pid!r}")
+        raise PluginError(f"wrapper process {wrapper.pid}: expected descendant of pane shell {shell_pid!r}",
+                          code="pane_shell_mismatch")
 
 
 def _matching_child(value: dict, wrapper: ProcessSnapshot, identity: ActiveRunIdentity,

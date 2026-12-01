@@ -1,0 +1,7 @@
+[Unit]
+Description=Summarize Herdr AI Memory diagnostics
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=%h/.local/bin/herdr-ai-memory-diagnostics

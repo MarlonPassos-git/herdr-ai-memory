@@ -108,11 +108,13 @@ def parse_local_lease_pid(lease_owner: str, hostnames: set[str] | None = None) -
                    if hostnames is None else hostnames)
     host, separator, raw_pid = lease_owner.rpartition(":")
     if not separator or host not in local_names:
-        raise PluginError(f"lease owner {lease_owner!r}: expected local hostname:PID")
+        raise PluginError(f"lease owner {lease_owner!r}: expected local hostname:PID",
+                          code="foreign_lease_owner")
     try:
         return int(raw_pid)
     except ValueError as error:
-        raise PluginError(f"lease owner {lease_owner!r}: expected local hostname:PID") from error
+        raise PluginError(f"lease owner {lease_owner!r}: expected local hostname:PID",
+                          code="invalid_lease_owner") from error
 
 
 def _nul_values(path: Path) -> tuple[str, ...]:

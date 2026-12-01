@@ -9,6 +9,7 @@ from .commands import HerdrClient, build_agent_command
 from .config import load_config
 from .confirmation import confirm, read_confirmation_key, wait_for_enter
 from .database import WorkstreamRepository
+from .diagnostics import record_failure
 from .errors import PluginError
 from .locking import file_lock
 from .models import ProjectScope, Selection
@@ -42,6 +43,7 @@ def confirm_switch_workstream(environment: dict[str, str] | None = None,
     except ProjectSelectionCancelled:
         return 0
     except (PluginError, OSError) as error:
+        record_failure(env, "switch_workstream", error)
         reporter(f"Switch workstream failed: {error}")
         waiter("Press Enter to close…")
         return 1
