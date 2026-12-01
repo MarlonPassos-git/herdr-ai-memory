@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -45,7 +46,8 @@ class RecordingHerdr:
 class CloseWorkspaceCommandTests(unittest.TestCase):
     def environment(self, directory):
         return {"HERDR_SOCKET_PATH": "/tmp/herdr-tests.sock", "HERDR_ACTIVE_WORKSPACE_ID": "w1", "HERDR_ACTIVE_PANE_CWD": directory,
-                "HERDR_BIN_PATH": "herdr"}
+                "HERDR_ACTIVE_PANE_ID": "focused-editor", "HERDR_BIN_PATH": "herdr",
+                "XDG_STATE_HOME": directory}
 
     def run_close(self, directory, terminate):
         database = Path(directory) / "memory.sqlite"
@@ -100,5 +102,11 @@ class CloseWorkspaceCommandTests(unittest.TestCase):
             FakeRegistry.records = [LaunchRecord("feature", "codex", "w1", "p1", directory, herdr_session="/tmp/herdr-tests.sock")]
             FakeRepository.rows = [Workstream("feature", "codex", 1, True, Mock())]
             RecordingHerdr.closed = []
-            status = self.run_close(directory, Mock(side_effect=PluginError("unsafe target")))
+            error = PluginError("unsafe target: fixture-secret", code="wrapper_arguments_mismatch")
+            status = self.run_close(directory, Mock(side_effect=error))
             self.assertEqual((status, RecordingHerdr.closed), (1, []))
+            raw_event = (Path(directory) / "herdr-ai-memory/events.jsonl").read_text()
+            event = json.loads(raw_event)
+            self.assertEqual((event["action"], event["code"]), ("close_workspace", "wrapper_arguments_mismatch"))
+            self.assertEqual((event["workspace_id"], event["pane_id"], event["workstream"]), ("w1", "p1", "feature"))
+            self.assertNotIn("fixture-secret", raw_event)
