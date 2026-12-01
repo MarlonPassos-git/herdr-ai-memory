@@ -81,8 +81,8 @@ A single profile uses its installed name. Multiple profiles use one private,
 content-addressed profile in the same Codex home, with its original path
 resolution and the normal base configuration. Its reserved name starts with
 `herdr-ai-memory-`. The plugin keeps a private snapshot of each composition
-to verify it after Codex writes its interface preferences. Keep both files
-while a saved launch may reuse the selection.
+to verify it after Codex writes interface preferences or records a model
+migration. Keep both files while a saved launch may reuse the selection.
 
 ## Workstream names and Codex profiles on pane borders
 
