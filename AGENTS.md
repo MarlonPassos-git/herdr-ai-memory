@@ -21,6 +21,10 @@ python3 -m compileall -q src bin scripts
 python3 scripts/run_e2e.py list     # opt-in E2E (Docker or --sandbox native)
 ```
 
+When starting work on a running installation, check
+`${XDG_STATE_HOME:-$HOME/.local/state}/herdr-ai-memory/summary.json` for recent
+plugin failures if the file exists. See [diagnostics](docs/full-setup.md#6-diagnostics).
+
 ## Verification
 
 - Run `python3 scripts/run_tests.py` after changes to `src/`, `scripts/`, or the

@@ -92,6 +92,32 @@ If the picker lists nothing, confirm that AI Memory has workstreams in the
 checkout (`ai-memory workstreams --json`) and that the `database_path` in
 `config.toml` points to the right database.
 
+The plugin records command failures in
+`${XDG_STATE_HOME:-$HOME/.local/state}/herdr-ai-memory/events.jsonl`.
+Each entry contains a timestamp, action, diagnostic code, and any known Herdr
+session, workspace, pane, or workstream identifiers. The log keeps four
+generations of up to 256 KiB each. Recorded fields are limited to diagnostic
+metadata.
+
+Run `python3 scripts/herdr-ai-memory-diagnostics` from the checkout to refresh
+`summary.json` in that directory. The summary groups failures recorded since
+its last refresh that found new events. Refreshes without new events keep that
+report available.
+
+After installing the local entrypoints, enable the systemd user timer to
+refresh the summary every 15 minutes while the user manager runs.
+
+```bash
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+mkdir -p "$unit_dir"
+install -m 0644 systemd/herdr-ai-memory-diagnostics.{service,timer} "$unit_dir"
+systemctl --user daemon-reload
+systemctl --user enable --now herdr-ai-memory-diagnostics.timer
+```
+
+Use `systemctl --user disable --now herdr-ai-memory-diagnostics.timer` before
+removing the locally installed diagnostics entrypoint.
+
 ## References
 
 - [AI Memory](https://github.com/akitaonrails/ai-memory) and
