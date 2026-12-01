@@ -22,9 +22,10 @@ def _claim_terminal():
 class TerminalClient:
     """Own one PTY client; closing it must leave the Herdr server alive."""
 
-    def __init__(self, arguments: list[str], cwd: Path, environment: dict[str, str], log: Path):
+    def __init__(self, arguments: list[str], cwd: Path, environment: dict[str, str], log: Path,
+                 *, columns: int = 140):
         self.master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 140, 0, 0))
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, columns, 0, 0))
         self.log = log
         self.output = bytearray()
         try:

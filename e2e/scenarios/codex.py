@@ -406,6 +406,8 @@ class GitContextModel(BaseHTTPRequestHandler):
         for prompt in self.server.prompts:
             if prompt in messages and contexts:
                 self.server.contexts[prompt] = contexts[-1]
+                if hasattr(self.server, "turns"):
+                    self.server.turns[prompt] = messages
         reply = {"type": "message", "id": f"msg_{uuid.uuid4().hex}", "role": "assistant",
                  "content": [{"type": "output_text", "text": "Git context received.", "annotations": []}],
                  "status": "completed"}
