@@ -1,5 +1,6 @@
 from pathlib import Path
 from dataclasses import replace
+from itertools import chain, repeat
 import shlex
 import tempfile
 import unittest
@@ -95,6 +96,35 @@ class EditCodexProfilesTests(unittest.TestCase):
         self.assertEqual((pane, shlex.split(command)[-2:]), ("p1", ["-p", "front"]))
         self.assertEqual(self.registry.all()[0].codex_profiles, self.profiles)
         self.client.report_workstream.assert_called_once_with("p1", "feature", profiles=self.profiles)
+
+    def test_idle_launch_waits_for_the_same_shell_to_finish_starting(self):
+        busy = {"shell_pid": 101, "foreground_process_group_id": 102,
+                "foreground_processes": [{"pid": 102, "name": "git"}]}
+        idle = self.client.process_info.return_value
+        self.client.process_info.side_effect = chain((busy, busy), repeat(idle))
+
+        with patch("herdr_ai_memory.pane_readiness.time.sleep"):
+            self.assertEqual(self.edit(), 0)
+
+        self.assertEqual(self.registry.all()[0].codex_profiles, self.profiles)
+        self.reader.assert_not_called()
+        self.finalize.assert_not_called()
+
+    def test_busy_pane_without_active_lease_explains_how_to_continue(self):
+        self.client.process_info.return_value = {
+            "shell_pid": 101, "foreground_process_group_id": 102,
+            "foreground_processes": [{"pid": 102, "name": "codex"}],
+        }
+
+        with patch("herdr_ai_memory.pane_readiness.time.sleep"):
+            self.assertEqual(self.edit(), 1)
+
+        self.assertIn("no active AI Memory lease", self.reporter.call_args.args[0])
+        self.assertIn("Exit the foreground program", self.reporter.call_args.args[0])
+        self.chooser.assert_not_called()
+        self.finalize.assert_not_called()
+        self.client.run.assert_not_called()
+        self.assertEqual(self.registry.all(), [self.record])
 
     def test_active_edit_requires_confirmation_and_pins_native_resume(self):
         self.active_session()
