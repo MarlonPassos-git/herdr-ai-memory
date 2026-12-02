@@ -61,5 +61,6 @@ def require_idle_pane(client: HerdrClient, workspace_id: str, pane_id: str, chec
             return
         if attempt + 1 < idle_attempts:
             sleep(SHELL_READY_POLL_SECONDS)
-    raise PluginError(f"pane {pane_id!r}: expected idle shell before launch after {idle_attempts} check(s)")
+    raise PluginError(f"pane {pane_id!r}: expected idle shell before launch after {idle_attempts} check(s)",
+                      code="pane_busy")
 

@@ -19,7 +19,7 @@ from .pane_actions import (
     confirmation_context, finalize_active_run, herdr_executable, record_candidates,
     require_idle_launch, resume_in_pane, workspace_record,
 )
-from .pane_readiness import _require_pane
+from .pane_readiness import SHELL_READY_ATTEMPTS, _require_pane
 from .preflight import require_database, require_executables
 from .processes import ProcfsInspector
 from .projects import record_scope
@@ -88,7 +88,17 @@ def _edit(environment, chooser, reader, reporter):
         if active:
             current = terminator.certify_live(record, active).codex_profiles
         else:
-            require_idle_launch(record, registry, client, shell_pid=shell_pid)
+            try:
+                require_idle_launch(record, registry, client, shell_pid=shell_pid,
+                                    idle_attempts=SHELL_READY_ATTEMPTS)
+            except PluginError as error:
+                if error.code != "pane_busy":
+                    raise
+                raise PluginError(
+                    "This pane is busy and has no active AI Memory lease. "
+                    "Exit the foreground program, then reopen Edit Codex profiles from this pane.",
+                    code=error.code,
+                ) from error
             current = record.codex_profiles
         current = current or CodexProfiles()
         home = Path(current.home) if current.home else codex_home(environment)
