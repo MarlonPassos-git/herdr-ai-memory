@@ -160,6 +160,18 @@ class SwitchWorkstreamFlowTests(unittest.TestCase):
         self.assertNotIn("source\t", self.executor.calls[0][1]["input"])
         self.assertEqual(self.database.read_bytes(), before)
 
+    def test_switch_explains_when_the_current_workstream_is_the_only_one(self):
+        self.connection.execute("DELETE FROM workstreams WHERE name = 'next'")
+        self.connection.commit()
+
+        self.assertEqual(self.run_switch(("q\n__new__\tNew\n",)), 0)
+
+        picker_input = self.executor.calls[0][1]["input"]
+        self.assertIn("No other workstreams in this checkout", picker_input)
+        self.assertIn("New workstream", picker_input)
+        self.assertEqual(self.registry.all(), [self.record])
+        self.assertEqual(self.events, [])
+
     def test_new_workstream_can_choose_another_agent_without_changing_layout(self):
         outputs = ("a\n__new__\tNew\n", "claude\tClaude Code\n", "n\n__new__\tNew\n")
         self.assertEqual(self.run_switch(outputs), 0)
