@@ -1,13 +1,12 @@
-from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
 import uuid
+from pathlib import Path
 
 from herdr_ai_memory.database import WorkstreamRepository
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.models import ProjectScope
-
 
 PROJECT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001").bytes
 

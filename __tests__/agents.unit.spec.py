@@ -1,7 +1,11 @@
 import unittest
 
 from herdr_ai_memory.agents import (
-    agent_kind, canonical_harness, harness_label, harness_name, resolve_picker_harnesses,
+    agent_kind,
+    canonical_harness,
+    harness_label,
+    harness_name,
+    resolve_picker_harnesses,
 )
 from herdr_ai_memory.errors import PluginError
 

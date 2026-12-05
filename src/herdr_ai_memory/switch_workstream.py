@@ -1,7 +1,7 @@
 """Replace a managed workstream in its existing Herdr agent pane."""
 
-from dataclasses import replace
 import os
+from dataclasses import replace
 from pathlib import Path
 
 from .agents import resolve_picker_harnesses
@@ -15,12 +15,18 @@ from .errors import PluginError
 from .locking import file_lock
 from .models import ProjectScope, Selection
 from .pane_actions import (
-    confirmation_context, finalize_active_run, herdr_executable, record_candidates,
-    require_idle_launch, require_idle_pane, resume_in_pane, workspace_record,
+    confirmation_context,
+    finalize_active_run,
+    herdr_executable,
+    record_candidates,
+    require_idle_launch,
+    require_idle_pane,
+    resume_in_pane,
+    workspace_record,
 )
 from .preflight import require_database, require_executables
-from .registry import LaunchRecord, LaunchRegistry
 from .projects import ProjectSelectionCancelled, record_scope, resolve_project_scope
+from .registry import LaunchRecord, LaunchRegistry
 from .scope import resolve_scope
 from .selector import WorkstreamSelector, validate_new_name
 from .sessions import checkout_lock_path, session_context

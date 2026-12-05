@@ -3,6 +3,7 @@
 from e2e.registry import scenario
 from e2e.sandbox import Sandbox, require
 
+
 @scenario("doctor")
 def scenario_doctor(sandbox: Sandbox) -> None:
     """Prove the sandbox carries working Herdr and AI Memory binaries."""

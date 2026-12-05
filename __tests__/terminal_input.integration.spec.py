@@ -1,9 +1,9 @@
-from io import StringIO
 import os
 import pty
 import termios
 import tty
 import unittest
+from io import StringIO
 
 from herdr_ai_memory.terminal_input import read_text
 

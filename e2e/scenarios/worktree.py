@@ -12,6 +12,7 @@ from e2e.sandbox import Sandbox, require
 from e2e.support import LaunchFixture, picker_env, prepare_launch_sandbox
 from e2e.terminal import TerminalClient
 
+
 @scenario("worktree")
 def scenario_worktree(sandbox: Sandbox) -> None:
     """Create a real Git worktree and launch a new workstream on it."""

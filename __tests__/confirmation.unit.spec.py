@@ -1,8 +1,8 @@
-from io import StringIO
 import os
 import pty
 import termios
 import unittest
+from io import StringIO
 
 from herdr_ai_memory.confirmation import confirm, read_confirmation_key, wait_for_enter
 

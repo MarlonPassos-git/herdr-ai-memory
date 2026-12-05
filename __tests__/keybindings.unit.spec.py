@@ -1,10 +1,9 @@
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.keybindings import sync_managed_bindings
-
 
 ALL_ENABLED = {
     "restart-fresh-action": True,

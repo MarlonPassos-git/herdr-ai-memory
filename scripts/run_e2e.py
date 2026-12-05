@@ -10,13 +10,13 @@ Usage examples:
     python3 scripts/run_e2e.py switch-agent --sandbox native
 """
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from e2e.cli import main
+from e2e.cli import main  # noqa: E402 - The script adds the repo root to sys.path.
 
 if __name__ == "__main__":
     raise SystemExit(main())

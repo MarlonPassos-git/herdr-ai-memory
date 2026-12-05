@@ -7,6 +7,7 @@ from e2e.config import PLUGIN_ID, ROOT
 from e2e.registry import scenario
 from e2e.sandbox import Sandbox, require
 
+
 @scenario("install-local")
 def scenario_install_local(sandbox: Sandbox) -> None:
     """Install and uninstall the local plugin wiring in an isolated HOME."""

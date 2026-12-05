@@ -1,11 +1,11 @@
 """Shared context and certified handoff for pane-scoped agent actions."""
 
-from collections.abc import Callable
-from dataclasses import replace
 import json
-from pathlib import Path
 import shutil
 import subprocess
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
 
 from .ai_memory_api import AiMemoryRunClient
 from .codex_profiles import require_profiles
@@ -13,12 +13,15 @@ from .commands import HerdrClient, build_agent_command, report_launch
 from .errors import PluginError
 from .lifecycle import RunTerminator
 from .models import CodexProfiles, Workstream
+from .pane_readiness import (
+    SHELL_READY_ATTEMPTS,
+    require_idle_pane,
+)
 from .processes import ProcfsInspector, parse_local_lease_pid
 from .registry import LaunchRecord, LaunchRegistry
-from .sessions import session_context
 from .scope import resolve_checkout_root
+from .sessions import session_context
 from .worktrees import GitCheckout, require_checkout
-from .pane_readiness import SHELL_READY_ATTEMPTS, _is_idle_shell, _require_pane, require_idle_pane
 
 
 def action_context(environment: dict[str, str]) -> tuple[str, str, str, str]:

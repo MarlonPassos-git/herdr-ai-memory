@@ -1,8 +1,8 @@
 """Edit a managed Codex pane and resume its exact native conversation."""
 
 import os
-from pathlib import Path
 import time
+from pathlib import Path
 
 from .ai_memory_api import AiMemoryRunClient
 from .codex_profiles import codex_home, has_codex_session, validate_profiles
@@ -16,8 +16,13 @@ from .lifecycle import RunTerminator
 from .locking import file_lock
 from .models import CodexProfiles
 from .pane_actions import (
-    confirmation_context, finalize_active_run, herdr_executable, record_candidates,
-    require_idle_launch, resume_in_pane, workspace_record,
+    confirmation_context,
+    finalize_active_run,
+    herdr_executable,
+    record_candidates,
+    require_idle_launch,
+    resume_in_pane,
+    workspace_record,
 )
 from .pane_readiness import SHELL_READY_ATTEMPTS, _require_pane
 from .preflight import require_database, require_executables

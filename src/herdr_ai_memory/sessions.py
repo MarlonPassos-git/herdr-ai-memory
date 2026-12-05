@@ -1,11 +1,11 @@
 """Identify Herdr servers using the official session list and socket precedence."""
 
-from dataclasses import dataclass
 import hashlib
 import json
-from pathlib import Path
 import re
 import subprocess
+from dataclasses import dataclass
+from pathlib import Path
 
 from .errors import PluginError
 

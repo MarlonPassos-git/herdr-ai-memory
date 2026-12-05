@@ -1,13 +1,13 @@
-from dataclasses import replace
-from pathlib import Path
-from unittest.mock import Mock, patch
-import sqlite3
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
 import unittest
 import uuid
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 from herdr_ai_memory.commands import HerdrClient
 from herdr_ai_memory.errors import PluginError
@@ -15,7 +15,6 @@ from herdr_ai_memory.models import Selection
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 from herdr_ai_memory.selector import WorkstreamSelector
 from herdr_ai_memory.switch_workstream import confirm_switch_workstream
-
 
 PROJECT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001").bytes
 
@@ -214,7 +213,10 @@ class SwitchWorkstreamFlowTests(unittest.TestCase):
         self.assertIn("already active", self.reporter.call_args.args[0])
 
     def test_destination_activated_during_confirmation_is_rejected(self):
-        reader = lambda _: self.activate("next") or "y"
+        def reader(_):
+            self.activate("next")
+            return "y"
+
         self.assertEqual(self.run_switch(reader=reader), 1)
         self.assertEqual(self.events, [])
         self.assertEqual(self.registry.all(), [self.record])

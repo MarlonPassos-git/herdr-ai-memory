@@ -11,6 +11,7 @@ from typing import NamedTuple
 from e2e.config import PLUGIN_ID, ROOT
 from e2e.sandbox import Sandbox, require
 
+
 class LaunchFixture(NamedTuple):
     """Carry the prepared workspace coordinates across launch scenarios."""
 

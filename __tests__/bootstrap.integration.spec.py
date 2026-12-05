@@ -1,8 +1,8 @@
 import json
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from herdr_ai_memory.app import launch_popup

@@ -20,6 +20,7 @@ from pathlib import Path
 from e2e.config import BASE_ENV_KEYS, ROOT
 from e2e.fakes import FAKE_FZF, FAKE_HARNESS
 
+
 class E2EFailure(RuntimeError):
     """Report one failed scenario precondition or assertion."""
 

@@ -1,8 +1,8 @@
 """Single-key y/n confirmation prompts shared by popups and the picker."""
 
-from collections.abc import Callable
 import sys
 import termios
+from collections.abc import Callable
 
 from .terminal_input import ESCAPE, read_keypress
 

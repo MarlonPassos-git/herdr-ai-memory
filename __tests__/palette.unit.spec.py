@@ -1,12 +1,15 @@
-from pathlib import Path
-from unittest.mock import patch
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from herdr_ai_memory.models import PluginConfig
 from herdr_ai_memory.palette import (
-    choose_palette_command, enabled_commands, open_command_palette, palette_fzf_arguments,
+    choose_palette_command,
+    enabled_commands,
+    open_command_palette,
+    palette_fzf_arguments,
 )
 
 

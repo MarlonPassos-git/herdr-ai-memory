@@ -1,23 +1,25 @@
-from dataclasses import replace
-from pathlib import Path
 import sqlite3
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
 import uuid
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import Mock, patch
 
-from herdr_ai_memory.database import WorkstreamRepository
 from herdr_ai_memory.bootstrap import _prepare_workspace
+from herdr_ai_memory.database import WorkstreamRepository
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.models import ProjectScope
 from herdr_ai_memory.projects import (
-    ProjectSelectionCancelled, ProjectSelectionRequired, choose_project, resolve_project_scope,
+    ProjectSelectionCancelled,
+    ProjectSelectionRequired,
+    choose_project,
+    resolve_project_scope,
 )
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 from herdr_ai_memory.sessions import HerdrSession
 from herdr_ai_memory.startup import StartupRestorer
-
 
 SCHEMA = """
 CREATE TABLE workspaces (id BLOB, name TEXT);

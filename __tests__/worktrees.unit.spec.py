@@ -1,6 +1,6 @@
-from pathlib import Path
 import subprocess
 import unittest
+from pathlib import Path
 
 from herdr_ai_memory.worktrees import validate_worktree_branch
 

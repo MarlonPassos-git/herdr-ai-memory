@@ -8,7 +8,6 @@ import subprocess
 import sys
 import time
 import uuid
-from pathlib import Path
 
 import e2e.scenarios  # noqa: F401 - importing registers every scenario
 from e2e.config import (
@@ -19,6 +18,7 @@ from e2e.config import (
 )
 from e2e.registry import SCENARIOS
 from e2e.sandbox import E2EFailure, Sandbox
+
 
 def build_image(args: argparse.Namespace) -> int:
     """Build the sandbox image with pinned binary versions."""

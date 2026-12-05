@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import re
@@ -14,16 +13,17 @@ import socket
 import sqlite3
 import subprocess
 import sys
-from threading import Thread
 import time
-from urllib.parse import urlencode
 import urllib.request
 import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
+from urllib.parse import urlencode
 
+from e2e.config import ROOT
 from e2e.registry import scenario
 from e2e.sandbox import E2EFailure, Sandbox, require
-from e2e.config import ROOT
 from e2e.support import launch_registry_rows, picker_env, prepare_launch_sandbox
 
 sys.path.insert(0, str(ROOT / "src"))

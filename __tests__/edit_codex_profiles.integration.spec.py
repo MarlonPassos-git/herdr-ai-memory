@@ -1,16 +1,21 @@
-from pathlib import Path
-from dataclasses import replace
-from itertools import chain, repeat
 import shlex
 import tempfile
 import unittest
+from dataclasses import replace
+from itertools import chain, repeat
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from herdr_ai_memory.codex_profiles import prepare_profiles
 from herdr_ai_memory.commands import HerdrClient
 from herdr_ai_memory.edit_codex_profiles import edit_codex_profiles
 from herdr_ai_memory.errors import PluginError
-from herdr_ai_memory.models import ActiveRunIdentity, CodexProfiles, PluginConfig, Workstream
+from herdr_ai_memory.models import (
+    ActiveRunIdentity,
+    CodexProfiles,
+    PluginConfig,
+    Workstream,
+)
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 from herdr_ai_memory.sessions import HerdrSession
 

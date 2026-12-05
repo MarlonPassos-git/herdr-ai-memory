@@ -1,12 +1,12 @@
 """Persist bounded local diagnostics without storing raw terminal output."""
 
-from collections.abc import Mapping
-from datetime import UTC, datetime
 import json
 import os
-from pathlib import Path
 import re
 import sys
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 

@@ -1,14 +1,20 @@
-from pathlib import Path
 import json
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock
 
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.scope import (
-    find_nearest_marker, parse_marker_line, read_marker_values, resolve_checkout_root,
-    resolve_main_repo_root, resolve_project, resolve_scope, project_contains_workstream,
+    find_nearest_marker,
+    parse_marker_line,
+    project_contains_workstream,
+    read_marker_values,
+    resolve_checkout_root,
+    resolve_main_repo_root,
+    resolve_project,
+    resolve_scope,
 )
 
 

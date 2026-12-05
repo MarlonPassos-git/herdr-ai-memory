@@ -1,14 +1,19 @@
-from concurrent.futures import ThreadPoolExecutor
-from datetime import date
-from pathlib import Path
 import stat
 import subprocess
 import tempfile
 import tomllib
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-from herdr_ai_memory.codex_profiles import codex_home, discover_profiles, prepare_profiles, require_profiles
+from herdr_ai_memory.codex_profiles import (
+    codex_home,
+    discover_profiles,
+    prepare_profiles,
+    require_profiles,
+)
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.models import CodexProfiles
 from herdr_ai_memory.selector import choose_codex_profiles

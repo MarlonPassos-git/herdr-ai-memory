@@ -1,8 +1,8 @@
 """Read and initialize user-editable plugin configuration."""
 
-from pathlib import Path
 import subprocess
 import tomllib
+from pathlib import Path
 
 from .agents import canonical_harness
 from .errors import PluginError

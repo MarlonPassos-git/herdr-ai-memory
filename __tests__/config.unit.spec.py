@@ -1,11 +1,15 @@
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 from herdr_ai_memory.config import (
-    DEFAULT_DATABASE_PATH, ensure_config, ensure_restart_fresh_option, ensure_switch_agent_option,
-    load_config, plugin_config_dir,
+    DEFAULT_DATABASE_PATH,
+    ensure_config,
+    ensure_restart_fresh_option,
+    ensure_switch_agent_option,
+    load_config,
+    plugin_config_dir,
 )
 from herdr_ai_memory.errors import PluginError
 

@@ -4,10 +4,10 @@
 Usage example: ``python scripts/run_tests.py``.
 """
 
-from pathlib import Path
 import importlib.util
 import sys
 import unittest
+from pathlib import Path
 
 
 def main() -> int:

@@ -1,7 +1,7 @@
 """Canonical AI Memory managed-harness allowlist."""
 
-from collections.abc import Callable
 import shutil
+from collections.abc import Callable
 
 from .errors import PluginError
 

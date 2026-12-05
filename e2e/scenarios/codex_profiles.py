@@ -1,18 +1,30 @@
 """Verify native Codex profile selection, same-session edit, and Fresh."""
 
 import hashlib
-from http.server import ThreadingHTTPServer
 import json
-from pathlib import Path
 import subprocess
 import sys
+from http.server import ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
 
 from e2e.config import ROOT
 from e2e.registry import scenario
 from e2e.sandbox import E2EFailure, Sandbox, require
-from e2e.scenarios.codex import GitContextModel, install_recorded_hook, memory_request, real_codex
-from e2e.support import LaunchFixture, launch_registry_rows, picker_env, plugin_logs, prepare_launch_sandbox, wait_wrapper_argv
+from e2e.scenarios.codex import (
+    GitContextModel,
+    install_recorded_hook,
+    memory_request,
+    real_codex,
+)
+from e2e.support import (
+    LaunchFixture,
+    launch_registry_rows,
+    picker_env,
+    plugin_logs,
+    prepare_launch_sandbox,
+    wait_wrapper_argv,
+)
 from e2e.terminal import TerminalClient
 
 FRONT_SKILLS = ("modern-web-guidance", "impeccable", "frontend-qa-debugger", "performance-fix-cls")

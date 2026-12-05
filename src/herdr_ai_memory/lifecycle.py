@@ -1,25 +1,33 @@
 """Fail-closed lifecycle orchestration for plugin-owned managed runs."""
 
-from collections.abc import Callable
-from pathlib import Path
-from dataclasses import replace
 import time
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
 
-from .worktrees import require_checkout
-from .ai_memory_api import AiMemoryRunClient
 from .agents import HARNESS_EXECUTABLES
+from .ai_memory_api import AiMemoryRunClient
 from .codex_profiles import codex_home, has_codex_session, prepare_profiles
 from .commands import codex_arguments
 from .errors import PluginError
 from .models import (
-    ActiveRunIdentity, CodexProfiles, Workstream, is_codex_session_id, is_installed_codex_profile,
+    ActiveRunIdentity,
+    CodexProfiles,
+    Workstream,
+    is_codex_session_id,
+    is_installed_codex_profile,
 )
 from .pane_readiness import _is_idle_shell, _require_pane
 from .processes import (
-    FORCED_SIGNAL, GRACEFUL_SIGNAL, ProcfsInspector, ProcessSnapshot, parse_local_lease_pid,
+    FORCED_SIGNAL,
+    GRACEFUL_SIGNAL,
+    ProcessSnapshot,
+    ProcfsInspector,
+    parse_local_lease_pid,
 )
 from .registry import LaunchRecord, LaunchRegistry
 from .scope import project_contains_workstream
+from .worktrees import require_checkout
 
 GRACEFUL_EXIT_ATTEMPTS = 150
 ESCALATED_EXIT_ATTEMPTS = 20

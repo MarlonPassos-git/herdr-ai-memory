@@ -1,13 +1,17 @@
-from pathlib import Path
 import subprocess
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from herdr_ai_memory.models import Workstream
-from herdr_ai_memory.worktrees import GitCheckout, GitWorktree
 from herdr_ai_memory.selector import (
-    WorkstreamSelector, agent_fzf_arguments, fzf_arguments, render_rows, validate_new_name,
+    WorkstreamSelector,
+    agent_fzf_arguments,
+    fzf_arguments,
+    render_rows,
+    validate_new_name,
 )
+from herdr_ai_memory.worktrees import GitCheckout, GitWorktree
 
 
 class QueueExecutor:
@@ -141,7 +145,10 @@ class SelectorTests(unittest.TestCase):
 
     def test_worktree_branch_can_be_edited_and_retries_invalid_value(self):
         answers = iter(["new-one", "bad branch", "fix/new-one"])
-        errors = lambda branch: "invalid branch" if " " in branch else None
+
+        def errors(branch):
+            return "invalid branch" if " " in branch else None
+
         executor = QueueExecutor(["w\n__new__\t+ New\n", "n\n__new__\t+ New\n"])
         with patch("builtins.print") as printer:
             selected = WorkstreamSelector(

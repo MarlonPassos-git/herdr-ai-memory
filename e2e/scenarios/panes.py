@@ -8,9 +8,9 @@ from e2e.config import PLUGIN_ID, ROOT
 from e2e.registry import scenario
 from e2e.sandbox import Sandbox, require
 from e2e.support import (
+    LaunchFixture,
     _run_with_state,
     _run_without_state,
-    LaunchFixture,
     active_run_row,
     assert_launch_outcome,
     launch_picker,
@@ -20,6 +20,7 @@ from e2e.support import (
     wait_plugin_log,
     wait_wrapper_argv,
 )
+
 
 @scenario("switch-agent")
 def scenario_switch_agent(sandbox: Sandbox) -> None:

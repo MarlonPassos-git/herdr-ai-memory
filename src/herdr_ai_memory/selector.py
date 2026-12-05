@@ -1,11 +1,11 @@
 """fzf-backed modal selector with explicit normal and search controls."""
 
+import re
+import subprocess
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-import re
-import subprocess
 
 from .agents import canonical_harness, harness_label
 from .codex_profiles import discover_profiles, prepare_profiles

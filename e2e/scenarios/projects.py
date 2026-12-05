@@ -1,24 +1,23 @@
 """Validate project collision recovery against the native AI Memory 3.3 API."""
 
-from dataclasses import replace
 import json
-from pathlib import Path
 import shlex
 import socket
 import sqlite3
 import sys
+import uuid
+from dataclasses import replace
+from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
-import uuid
 
+from e2e.config import PLUGIN_ID, ROOT
 from e2e.registry import scenario
 from e2e.sandbox import Sandbox, require
-from e2e.config import PLUGIN_ID, ROOT
 from e2e.support import LaunchFixture, picker_env
 from herdr_ai_memory.ai_memory_api import AiMemoryRunClient
-from herdr_ai_memory.commands import build_agent_command
+from herdr_ai_memory.commands import HerdrClient, build_agent_command
 from herdr_ai_memory.database import WorkstreamRepository
-from herdr_ai_memory.commands import HerdrClient
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.lifecycle import RunTerminator
 from herdr_ai_memory.models import ProjectScope

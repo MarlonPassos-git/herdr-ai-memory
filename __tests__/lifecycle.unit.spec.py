@@ -1,22 +1,21 @@
-from pathlib import Path
-from dataclasses import replace
 import json
-import signal
 import shlex
+import signal
 import socket
 import tempfile
 import unittest
+from dataclasses import replace
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-from herdr_ai_memory.errors import PluginError
-from herdr_ai_memory.commands import build_agent_command
 from herdr_ai_memory.agents import HARNESS_EXECUTABLES
+from herdr_ai_memory.commands import build_agent_command
+from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.lifecycle import RunTerminator
 from herdr_ai_memory.models import ActiveRunIdentity, CodexProfiles, Workstream
 from herdr_ai_memory.processes import ProcessSnapshot, parse_local_lease_pid
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 from herdr_ai_memory.sessions import HerdrSession
-
 
 NATIVE_CODEX_SESSION = "12345678-1234-1234-1234-123456789abc"
 

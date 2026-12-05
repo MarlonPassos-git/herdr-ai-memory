@@ -1,10 +1,10 @@
 """Manage the Herdr keybindings owned by this plugin's pane actions."""
 
+import os
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-import os
-import tomllib
 
 from .errors import PluginError
 

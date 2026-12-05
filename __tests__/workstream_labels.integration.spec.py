@@ -1,13 +1,13 @@
-from contextlib import redirect_stderr
-from io import StringIO
 import json
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
+from pathlib import Path
 
 from herdr_ai_memory.app import _launch_at_target
-from herdr_ai_memory.commands import HerdrClient, METADATA_SOURCE, WORKSTREAM_TOKEN
+from herdr_ai_memory.commands import METADATA_SOURCE, WORKSTREAM_TOKEN, HerdrClient
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.models import Selection
 from herdr_ai_memory.registry import LaunchRegistry

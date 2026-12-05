@@ -2,7 +2,6 @@
 
 import fcntl
 import os
-from pathlib import Path
 import pty
 import re
 import select
@@ -10,6 +9,7 @@ import struct
 import subprocess
 import termios
 import time
+from pathlib import Path
 
 from e2e.sandbox import require
 

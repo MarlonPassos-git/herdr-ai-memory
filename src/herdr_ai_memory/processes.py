@@ -1,10 +1,10 @@
 """Read Linux process identity and deliver signals through narrow interfaces."""
 
-from dataclasses import dataclass
 import os
-from pathlib import Path
 import signal
 import socket
+from dataclasses import dataclass
+from pathlib import Path
 
 from .errors import PluginError
 

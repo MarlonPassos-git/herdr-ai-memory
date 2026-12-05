@@ -4,16 +4,17 @@ Herdr allows a single plugin popup at a time, so the palette runs the chosen
 command in-process instead of opening the command's own popup.
 """
 
-from collections.abc import Callable
 import os
-from pathlib import Path
 import subprocess
 import sys
+from collections.abc import Callable
+from pathlib import Path
 
 from .config import load_config
 from .confirmation import read_confirmation_key, wait_for_enter
 from .diagnostics import record_failure
-from .edit_codex_profiles import ENTRYPOINT as EDIT_CODEX_PROFILES, can_edit_codex_profiles, edit_codex_profiles
+from .edit_codex_profiles import ENTRYPOINT as EDIT_CODEX_PROFILES
+from .edit_codex_profiles import can_edit_codex_profiles, edit_codex_profiles
 from .errors import PluginError
 from .models import PluginConfig
 from .pane_actions import action_context, open_source_popup

@@ -1,14 +1,20 @@
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from herdr_ai_memory.app import _picker_harnesses, launch_popup, run_picker
 from herdr_ai_memory.commands import HerdrClient
 from herdr_ai_memory.database import WorkstreamRepository
 from herdr_ai_memory.errors import PluginError
-from herdr_ai_memory.models import PluginConfig, ProjectScope, Selection, Workstream, WorktreeTarget
+from herdr_ai_memory.models import (
+    PluginConfig,
+    ProjectScope,
+    Selection,
+    Workstream,
+    WorktreeTarget,
+)
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 from herdr_ai_memory.sessions import HerdrSession
 

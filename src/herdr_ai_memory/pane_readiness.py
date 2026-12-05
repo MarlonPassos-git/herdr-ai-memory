@@ -1,7 +1,7 @@
 """Validate pane ownership and wait for the same shell to become idle."""
 
-from pathlib import Path
 import time
+from pathlib import Path
 
 from .commands import HerdrClient
 from .errors import PluginError

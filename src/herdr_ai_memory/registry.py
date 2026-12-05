@@ -1,11 +1,11 @@
 """Persist plugin-owned pane provenance without touching AI Memory storage."""
 
-from dataclasses import asdict, dataclass, replace
 import json
 import os
-from pathlib import Path
 import tempfile
 import uuid
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
 
 from .errors import PluginError
 from .locking import file_lock

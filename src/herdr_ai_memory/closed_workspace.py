@@ -2,20 +2,20 @@
 
 import json
 import os
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 
 from .ai_memory_api import AiMemoryRunClient
 from .config import load_config
 from .database import WorkstreamRepository
 from .diagnostics import record_failure
 from .errors import PluginError
-from .processes import ProcfsInspector, parse_local_lease_pid
-from .registry import LaunchRecord, LaunchRegistry
-from .projects import record_scope
-from .scope import resolve_scope
 from .locking import file_lock
+from .processes import ProcfsInspector, parse_local_lease_pid
+from .projects import record_scope
+from .registry import LaunchRecord, LaunchRegistry
+from .scope import resolve_scope
 from .sessions import checkout_lock_path, session_context
 
 

@@ -1,12 +1,16 @@
-from contextlib import redirect_stderr
 import io
 import json
+import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 
-from herdr_ai_memory.diagnostics import record_failure, state_directory, summarize_failures
+from herdr_ai_memory.diagnostics import (
+    record_failure,
+    state_directory,
+    summarize_failures,
+)
 from herdr_ai_memory.errors import PluginError
 
 

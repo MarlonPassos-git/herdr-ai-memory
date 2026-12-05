@@ -1,14 +1,14 @@
 """Explicit project selection and checkout-local UUID bindings."""
 
-from dataclasses import replace
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
-from urllib.parse import urlsplit, urlunsplit
 import uuid
+from dataclasses import replace
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from .ai_memory_api import AiMemoryRunClient
 from .database import AmbiguousProjectError

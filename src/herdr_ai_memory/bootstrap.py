@@ -1,13 +1,13 @@
 """Open or reconnect a checkout's Herdr UI in the calling terminal."""
 
-from dataclasses import dataclass, replace
 import json
-from pathlib import Path
 import re
 import subprocess
 import sys
 import time
 import uuid
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 from .ai_memory_api import AiMemoryRunClient
 from .commands import HerdrClient
@@ -16,14 +16,18 @@ from .database import WorkstreamRepository
 from .errors import PluginError
 from .lifecycle import RunTerminator
 from .locking import file_lock
-from .preflight import require_database, require_executables
 from .pane_readiness import _is_idle_shell, _require_pane
+from .preflight import require_database, require_executables
 from .processes import ProcfsInspector, parse_local_lease_pid
 from .projects import record_scope, resolve_project_scope
 from .registry import LaunchRegistry
 from .scope import resolve_checkout_root
 from .sessions import (
-    HerdrSession, automatic_session_name, checkout_lock_path, list_sessions, session_from_row,
+    HerdrSession,
+    automatic_session_name,
+    checkout_lock_path,
+    list_sessions,
+    session_from_row,
 )
 from .startup import StartupRestorer
 

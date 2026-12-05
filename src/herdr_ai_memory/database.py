@@ -1,9 +1,9 @@
 """Read AI Memory workstreams through a fail-closed SQLite adapter."""
 
-from pathlib import Path
 import sqlite3
 import time
 import uuid
+from pathlib import Path
 
 from .agents import harness_name
 from .errors import PluginError

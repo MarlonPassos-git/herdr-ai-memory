@@ -1,9 +1,9 @@
 """Bounded Linux file locks shared by plugin processes."""
 
-from contextlib import contextmanager
 import fcntl
-from pathlib import Path
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 from .errors import PluginError
 

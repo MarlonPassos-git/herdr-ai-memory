@@ -1,6 +1,5 @@
 """Run lifecycle scenarios: termination, close events and cold restore."""
 
-import json
 import os
 import signal
 import sys
@@ -18,6 +17,7 @@ from e2e.support import (
     picker_env,
     prepare_launch_sandbox,
 )
+
 
 @scenario("terminate-smoke")
 def scenario_terminate_smoke(sandbox: Sandbox) -> None:

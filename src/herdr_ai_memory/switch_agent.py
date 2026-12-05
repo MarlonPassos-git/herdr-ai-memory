@@ -1,25 +1,35 @@
 """Switch the managed AI harness inside its current Herdr pane."""
 
-from collections.abc import Callable
 import os
-from pathlib import Path
 import subprocess
 import sys
+from collections.abc import Callable
+from pathlib import Path
 
-from .agents import HARNESS_EXECUTABLES, canonical_harness, harness_label, resolve_picker_harnesses
+from .agents import (
+    HARNESS_EXECUTABLES,
+    canonical_harness,
+    harness_label,
+    resolve_picker_harnesses,
+)
 from .codex_profiles import require_profiles
 from .config import load_config
 from .confirmation import confirm, read_confirmation_key, wait_for_enter
 from .database import WorkstreamRepository
 from .diagnostics import record_failure
 from .errors import PluginError
+from .locking import file_lock
 from .pane_actions import (
-    action_context, finalize_active_run, herdr_executable, open_source_popup,
-    record_candidates, resume_in_pane, workspace_record,
+    action_context,
+    finalize_active_run,
+    herdr_executable,
+    open_source_popup,
+    record_candidates,
+    resume_in_pane,
+    workspace_record,
 )
 from .preflight import require_database, require_runtime_context
 from .registry import LaunchRegistry
-from .locking import file_lock
 from .sessions import checkout_lock_path, session_context
 
 ENTRYPOINT = "switch-agent-confirm"

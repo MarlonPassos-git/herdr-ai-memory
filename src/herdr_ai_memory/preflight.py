@@ -1,8 +1,8 @@
 """Fail-fast validation before any Herdr layout mutation."""
 
+import shutil
 from collections.abc import Callable
 from pathlib import Path
-import shutil
 
 from .agents import HARNESS_EXECUTABLES
 from .errors import PluginError

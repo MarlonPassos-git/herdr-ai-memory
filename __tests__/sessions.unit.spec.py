@@ -1,11 +1,15 @@
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 from herdr_ai_memory.commands import HerdrClient
 from herdr_ai_memory.errors import PluginError
-from herdr_ai_memory.sessions import HerdrSession, automatic_session_name, session_context
+from herdr_ai_memory.sessions import (
+    HerdrSession,
+    automatic_session_name,
+    session_context,
+)
 
 
 class SessionTests(unittest.TestCase):

@@ -1,9 +1,9 @@
 """Context-aware graceful close for plugin-managed Herdr workspaces."""
 
 import os
-from pathlib import Path
 import shutil
 import sys
+from pathlib import Path
 
 from .ai_memory_api import AiMemoryRunClient
 from .commands import HerdrClient
@@ -12,11 +12,11 @@ from .database import WorkstreamRepository
 from .diagnostics import record_failure
 from .errors import PluginError
 from .lifecycle import RunTerminator
-from .processes import ProcfsInspector
-from .registry import LaunchRecord, LaunchRegistry
-from .projects import record_scope
-from .scope import resolve_scope
 from .locking import file_lock
+from .processes import ProcfsInspector
+from .projects import record_scope
+from .registry import LaunchRecord, LaunchRegistry
+from .scope import resolve_scope
 from .sessions import checkout_lock_path, session_context
 
 

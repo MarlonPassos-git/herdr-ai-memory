@@ -1,8 +1,8 @@
 """Resolve AI Memory scope and checkout identity without mutations."""
 
-from pathlib import Path
 import json
 import subprocess
+from pathlib import Path
 
 from .errors import PluginError
 from .models import ProjectScope

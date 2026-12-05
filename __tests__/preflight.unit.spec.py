@@ -1,10 +1,14 @@
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.models import PluginConfig
-from herdr_ai_memory.preflight import require_database, require_executables, require_runtime_context
+from herdr_ai_memory.preflight import (
+    require_database,
+    require_executables,
+    require_runtime_context,
+)
 
 
 class PreflightTests(unittest.TestCase):

@@ -1,15 +1,15 @@
 import io
 import json
-from dataclasses import replace
 import subprocess
-import unittest
 import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
 from unittest.mock import Mock
 
 from herdr_ai_memory.ai_memory_api import AiMemoryRunClient
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.models import ActiveRunIdentity
-from pathlib import Path
 
 
 class FakeResponse:
@@ -35,7 +35,11 @@ class ApiTests(unittest.TestCase):
         requests = []
         status = b'{"run_id":"r1","workstream_id":"w1","agent":"codex","state":"active"}'
         payloads = iter([status, b""])
-        opener = lambda request, timeout: requests.append((request.method, request.full_url, timeout)) or FakeResponse(next(payloads))
+
+        def opener(request, timeout):
+            requests.append((request.method, request.full_url, timeout))
+            return FakeResponse(next(payloads))
+
         AiMemoryRunClient({}, opener).cancel(self.identity(), "http://memory")
         self.assertEqual([item[0] for item in requests], ["GET", "POST"])
         self.assertTrue(requests[1][1].endswith("/workstream/runs/r1/cancel"))
@@ -56,7 +60,11 @@ class ApiTests(unittest.TestCase):
             requests = []
             status = b'{"run_id":"r1","workstream_id":"w1","agent":"codex","state":"active"}'
             payloads = iter([status, b""])
-            opener = lambda request, timeout: requests.append(request) or FakeResponse(next(payloads))
+
+            def opener(request, timeout):
+                requests.append(request)
+                return FakeResponse(next(payloads))
+
             AiMemoryRunClient({}, opener, database).cancel(self.identity())
             self.assertTrue(requests[0].full_url.startswith("http://configured/"))
             self.assertEqual(requests[0].get_header("Authorization"), "Bearer secret")
@@ -71,7 +79,11 @@ class ApiTests(unittest.TestCase):
             requests = []
             status = b'{"run_id":"r1","workstream_id":"w1","agent":"codex","state":"active"}'
             payloads = iter([status, b""])
-            opener = lambda request, timeout: requests.append(request) or FakeResponse(next(payloads))
+
+            def opener(request, timeout):
+                requests.append(request)
+                return FakeResponse(next(payloads))
+
             AiMemoryRunClient({}, opener, database).cancel(self.identity())
             self.assertEqual(requests[0].get_header("Authorization"), "Bearer stored-secret")
 
@@ -85,16 +97,22 @@ class ApiTests(unittest.TestCase):
             requests = []
             status = b'{"run_id":"r1","workstream_id":"w1","agent":"codex","state":"active"}'
             payloads = iter([status, b""])
-            opener = lambda request, timeout: requests.append(request) or FakeResponse(next(payloads))
+
+            def opener(request, timeout):
+                requests.append(request)
+                return FakeResponse(next(payloads))
+
             client = AiMemoryRunClient({"AI_MEMORY_AUTH_TOKEN": "environment-secret"}, opener, database)
             client.cancel(self.identity())
             self.assertEqual(requests[0].get_header("Authorization"), "Bearer environment-secret")
 
     def test_exact_native_session_is_finalized_in_explicit_scope(self):
         commands = []
-        runner = lambda command, **options: (
-            commands.append((command, options)) or subprocess.CompletedProcess(command, 0, "{}", "")
-        )
+
+        def runner(command, **options):
+            commands.append((command, options))
+            return subprocess.CompletedProcess(command, 0, "{}", "")
+
         identity = ActiveRunIdentity(
             "r1", "w1", "codex", "host:1", Path("/repo"), "repo", "tree", "session-1",
         )
@@ -118,7 +136,11 @@ class ApiTests(unittest.TestCase):
         requests = []
         status = b'{"run_id":"r1","workstream_id":"w1","agent":"open-code","state":"active"}'
         payloads = iter([status, b""])
-        opener = lambda request, timeout: requests.append(request.method) or FakeResponse(next(payloads))
+
+        def opener(request, timeout):
+            requests.append(request.method)
+            return FakeResponse(next(payloads))
+
         identity = ActiveRunIdentity("r1", "w1", "opencode", "host:1", Path("/repo"), "repo", "tree")
         AiMemoryRunClient({}, opener).cancel(identity, "http://memory")
         self.assertEqual(requests, ["GET", "POST"])
@@ -130,6 +152,7 @@ class ApiTests(unittest.TestCase):
         status = {"run_id": "r1", "workstream_id": "w1", "agent": "codex", "state": "active",
                   "native_session_id": "native-1", "native_session_linked": True}
         payloads = iter([status, {"accepted": 1, "results": [{"index": 0, "outcome": "stored"}]}])
+
         def opener(request, timeout):
             requests.append(request)
             return FakeResponse(json.dumps(next(payloads)).encode())
@@ -158,6 +181,7 @@ class ApiTests(unittest.TestCase):
                 payloads = iter([{**status, **change},
                                  {"accepted": 1, "results": [{"index": 0, "outcome": outcome}]}])
                 requests = []
+
                 def opener(request, timeout):
                     requests.append(request)
                     return FakeResponse(json.dumps(next(payloads)).encode())
@@ -182,9 +206,11 @@ class ApiTests(unittest.TestCase):
 
     def test_finalize_session_sends_ai_memory_agent_kind(self):
         commands = []
-        runner = lambda command, **options: (
-            commands.append(command) or subprocess.CompletedProcess(command, 0, "{}", "")
-        )
+
+        def runner(command, **options):
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 0, "{}", "")
+
         identity = ActiveRunIdentity(
             "r1", "w1", "opencode", "host:1", Path("/repo"), "repo", "tree", "session-1",
         )

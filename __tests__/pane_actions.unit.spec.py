@@ -1,12 +1,13 @@
 import os
+import unittest
 from dataclasses import replace
 from pathlib import Path
-import unittest
 from unittest.mock import Mock, patch
 
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.pane_actions import (
-    require_idle_launch, resume_in_pane,
+    require_idle_launch,
+    resume_in_pane,
 )
 from herdr_ai_memory.registry import LaunchRecord
 from herdr_ai_memory.sessions import HerdrSession

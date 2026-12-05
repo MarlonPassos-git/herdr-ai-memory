@@ -1,9 +1,9 @@
 """Rehydrate plugin-owned editor and managed-agent panes after cold restore."""
 
 import os
+import sys
 from dataclasses import replace
 from pathlib import Path
-import sys
 
 from .ai_memory_api import AiMemoryRunClient
 from .codex_profiles import require_profiles
@@ -13,12 +13,17 @@ from .database import WorkstreamRepository
 from .diagnostics import record_failure
 from .errors import PluginError
 from .lifecycle import RunTerminator
-from .pane_actions import record_candidates
-from .pane_readiness import SHELL_READY_ATTEMPTS, _is_idle_shell, _require_pane, require_idle_pane
-from .processes import ProcfsInspector, parse_local_lease_pid
-from .registry import LaunchRecord, LaunchRegistry
-from .projects import ProjectSelectionRequired, record_scope, resolve_project_scope
 from .locking import file_lock
+from .pane_actions import record_candidates
+from .pane_readiness import (
+    SHELL_READY_ATTEMPTS,
+    _is_idle_shell,
+    _require_pane,
+    require_idle_pane,
+)
+from .processes import ProcfsInspector, parse_local_lease_pid
+from .projects import ProjectSelectionRequired, record_scope, resolve_project_scope
+from .registry import LaunchRecord, LaunchRegistry
 from .sessions import checkout_lock_path, session_context
 from .worktrees import require_checkout
 

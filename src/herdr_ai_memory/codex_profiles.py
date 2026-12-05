@@ -1,18 +1,23 @@
 """Discover installed Codex profiles and prepare one private native profile."""
 
-from collections.abc import Callable, Mapping
-from datetime import date, datetime, time
 import hashlib
 import json
 import os
-from pathlib import Path
 import stat
 import subprocess
 import tempfile
 import tomllib
+from collections.abc import Callable, Mapping
+from datetime import date, datetime, time
+from pathlib import Path
 
 from .errors import PluginError
-from .models import CODEX_PROFILE_PREFIX, CodexProfiles, is_codex_session_id, is_installed_codex_profile
+from .models import (
+    CODEX_PROFILE_PREFIX,
+    CodexProfiles,
+    is_codex_session_id,
+    is_installed_codex_profile,
+)
 
 _SUFFIX = ".config.toml"
 _REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "ultra")

@@ -1,14 +1,14 @@
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock
 
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.pane_readiness import require_idle_pane
-from herdr_ai_memory.scope import resolve_scope
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
+from herdr_ai_memory.scope import resolve_scope
 from herdr_ai_memory.startup import StartupRestorer
 from herdr_ai_memory.worktrees import discover_worktrees, git_checkout, require_checkout
 

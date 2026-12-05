@@ -1,14 +1,15 @@
 """Composition root for external launcher and popup workflow."""
 
 import argparse
-from dataclasses import replace
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
+from pathlib import Path
 
 from .agents import HARNESS_EXECUTABLES, canonical_harness, resolve_picker_harnesses
+from .ai_memory_api import AiMemoryRunClient
 from .codex_profiles import codex_home, require_profiles
 from .commands import HerdrClient, LayoutBuilder, build_agent_command, report_launch
 from .config import PLUGIN_ID, ensure_config, load_config, plugin_config_dir
@@ -16,20 +17,23 @@ from .confirmation import wait_for_enter
 from .database import WorkstreamRepository
 from .diagnostics import record_failure
 from .errors import PluginError
-from .ai_memory_api import AiMemoryRunClient
 from .lifecycle import RunTerminator
 from .locking import file_lock
 from .models import CodexProfiles, PluginConfig, ProjectScope, Selection, WorktreeTarget
-from .processes import ProcfsInspector
-from .projects import ProjectSelectionCancelled, resolve_project_scope
 from .pane_actions import SHELL_READY_ATTEMPTS, require_idle_launch, require_idle_pane
 from .preflight import require_database, require_executables, require_runtime_context
+from .processes import ProcfsInspector
+from .projects import ProjectSelectionCancelled, resolve_project_scope
 from .registry import LaunchRecord, LaunchRegistry
 from .scope import resolve_scope
-from .sessions import checkout_lock_path, session_context
 from .selector import WorkstreamSelector
+from .sessions import checkout_lock_path, session_context
 from .worktrees import (
-    GitCheckout, discover_worktrees, require_checkout, validate_worktree_branch, worktree_repository_root,
+    GitCheckout,
+    discover_worktrees,
+    require_checkout,
+    validate_worktree_branch,
+    worktree_repository_root,
 )
 
 

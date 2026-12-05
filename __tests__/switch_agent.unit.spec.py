@@ -1,11 +1,14 @@
-from pathlib import Path
-from unittest.mock import patch
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from herdr_ai_memory.switch_agent import (
-    choose_switch_agent, open_switch_agent, render_switch_agent_rows, switch_agent_fzf_arguments,
+    choose_switch_agent,
+    open_switch_agent,
+    render_switch_agent_rows,
+    switch_agent_fzf_arguments,
 )
 
 

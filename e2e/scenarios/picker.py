@@ -13,6 +13,7 @@ from e2e.support import (
     wait_wrapper_argv,
 )
 
+
 @scenario("picker-agent")
 def scenario_picker_agent(sandbox: Sandbox) -> None:
     """Choose a different harness inside the picker before resuming."""

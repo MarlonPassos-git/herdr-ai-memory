@@ -1,12 +1,12 @@
-from pathlib import Path
-from unittest.mock import Mock, patch
 import socket
 import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
+from unittest.mock import Mock, patch
 
-from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.agents import HARNESS_EXECUTABLES
+from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.models import ActiveRunIdentity, Workstream
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 from herdr_ai_memory.restart_fresh import confirm_restart_fresh

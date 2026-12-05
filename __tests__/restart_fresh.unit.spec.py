@@ -1,10 +1,13 @@
-from pathlib import Path
-from unittest.mock import patch
 import json
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from herdr_ai_memory.restart_fresh import confirm_restart_fresh, open_restart_confirmation
+from herdr_ai_memory.restart_fresh import (
+    confirm_restart_fresh,
+    open_restart_confirmation,
+)
 
 
 class RestartFreshActionTests(unittest.TestCase):

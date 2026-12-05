@@ -1,10 +1,10 @@
 """Discover and validate local Git checkouts."""
 
+import os
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
-import os
 from pathlib import Path
-import subprocess
 
 from .errors import PluginError
 

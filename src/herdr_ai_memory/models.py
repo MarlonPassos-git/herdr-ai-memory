@@ -1,10 +1,9 @@
 """Immutable values shared across plugin modules."""
 
-from dataclasses import dataclass
-from pathlib import Path
 import re
 import uuid
-
+from dataclasses import dataclass
+from pathlib import Path
 
 CODEX_PROFILE_PREFIX = "herdr-ai-memory-"
 CODEX_PROFILE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")

@@ -1,10 +1,10 @@
 """Bootstrap, concurrent attach, and cold restore in real calling terminals."""
 
 import json
-from pathlib import Path
 import shlex
 import sqlite3
 import sys
+from pathlib import Path
 
 from e2e.config import PLUGIN_ID, ROOT
 from e2e.registry import scenario
