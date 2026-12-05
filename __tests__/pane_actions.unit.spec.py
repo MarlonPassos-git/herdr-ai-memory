@@ -71,6 +71,15 @@ class ShellHandoffTests(unittest.TestCase):
         self.preparing_prompt = {**self.idle, "foreground_processes": [{"pid": os.getpid() + 1}]}
         self.sleeper = Mock()
 
+    def test_relaunch_refuses_a_replacement_shell_before_dispatch(self):
+        self.client.process_info.side_effect = [self.idle, {**self.idle, "shell_pid": 200}]
+        with patch("herdr_ai_memory.pane_actions.HerdrClient", return_value=self.client):
+            with self.assertRaisesRegex(PluginError, "expected unchanged shell"):
+                resume_in_pane(self.record, "codex", True, self.registry, "herdr")
+
+        self.client.run.assert_not_called()
+        self.registry.save.assert_not_called()
+
     def test_certified_handoff_waits_for_prompt_subprocess_to_finish(self):
         self.client.process_info.side_effect = [self.preparing_prompt, self.idle]
         require_idle_launch(self.record, self.registry, self.client,

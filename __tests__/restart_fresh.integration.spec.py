@@ -141,7 +141,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             idle = RecordingHerdrClient("herdr-test").process_info("p1")
             preparing = {**idle, "foreground_processes": [{"pid": 100}, {"pid": 101}]}
             with patches[0], patches[1], patches[2], patches[3], patches[4], \
-                 patch.object(RecordingHerdrClient, "process_info", side_effect=[preparing, idle]), \
+                 patch.object(RecordingHerdrClient, "process_info", side_effect=[preparing, idle, idle]), \
                  patch("herdr_ai_memory.pane_readiness.time.sleep"):
                 status = confirm_restart_fresh(
                     self.environment(str(config_dir), root), lambda _: "y", Mock(), Mock(),
@@ -151,7 +151,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             self.assertEqual(len(RecordingHerdrClient.runs), 1)
             self.assertIn("--workstream feature --fresh codex", RecordingHerdrClient.runs[0][1])
 
-    def test_relaunch_waits_when_prompt_becomes_busy_after_finalization(self):
+    def test_relaunch_waits_when_prompt_becomes_busy_before_submission(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config_dir, workstream = self.fixtures(root)
@@ -160,7 +160,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             idle = RecordingHerdrClient("herdr-test").process_info("p1")
             preparing = {**idle, "foreground_processes": [{"pid": 100}, {"pid": 101}]}
             with patches[0], patches[1], patches[2], patches[3], patches[4], \
-                 patch.object(RecordingHerdrClient, "process_info", side_effect=[idle, preparing, idle]), \
+                 patch.object(RecordingHerdrClient, "process_info", side_effect=[idle, idle, preparing, idle]), \
                  patch("herdr_ai_memory.pane_readiness.time.sleep"):
                 status = confirm_restart_fresh(
                     self.environment(str(config_dir), root), lambda _: "y", Mock(), Mock(),
@@ -168,6 +168,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             self.assertEqual(status, 0)
             terminator.terminate.assert_called_once()
             self.assertEqual(len(RecordingHerdrClient.runs), 1)
+            self.assertIn("--workstream feature --fresh codex", RecordingHerdrClient.runs[0][1])
 
     def test_finished_run_keeps_occupied_pane_untouched_after_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
