@@ -157,7 +157,7 @@ class WorkstreamSelector:
     def _run_fzf(self, workstreams: list[Workstream], fresh: bool, worktree: bool,
                  selected_id: str | None, agent: str,
                  existing_worktrees: tuple[GitWorktree, ...]) -> tuple[str, str | None]:
-        lines = render_rows(workstreams)
+        lines = render_rows(workstreams, switch_mode=self.switch_mode)
         if not worktree:
             lines.extend(_worktree_row(index, item) for index, item in enumerate(existing_worktrees))
         arguments = fzf_arguments(fresh, _row_position(lines, selected_id), agent, worktree,
@@ -270,14 +270,15 @@ def validate_new_name(name: str, duplicate_check: Callable[[str], bool]) -> str 
     return None
 
 
-def render_rows(workstreams: list[Workstream]) -> list[str]:
+def render_rows(workstreams: list[Workstream], *, switch_mode: bool = False) -> list[str]:
     """Render stable ids plus user-facing rows, dimming active runs.
 
     Usage example: ``render_rows([])[0].startswith('__new__')``.
     """
     rows = ["__new__\t+ New workstream"]
     if not workstreams:
-        rows.append("__empty__\t\x1b[2mNo workstream in this checkout\x1b[0m")
+        empty = "No other workstreams in this checkout" if switch_mode else "No workstream in this checkout"
+        rows.append(f"__empty__\t\x1b[2m{empty}\x1b[0m")
         return rows
     duplicate_names = [item.name for item in workstreams]
     for index, item in enumerate(workstreams):
