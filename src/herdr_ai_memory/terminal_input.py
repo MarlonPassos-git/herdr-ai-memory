@@ -57,7 +57,7 @@ def _read_text_keys(fd: int, sink, encoding: str) -> str:
                 characters.pop()
                 sink.write("\b \b")
             decoder.reset()
-        elif key and key >= b" ":
+        elif key >= b" ":
             character = decoder.decode(key)
             if character:
                 characters.append(character)

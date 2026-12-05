@@ -96,9 +96,7 @@ class WorkstreamSelector:
                 match key:
                     case "enter" | "l":
                         return _select_existing_worktree(row_id, existing_worktrees)
-                    case "n":
-                        pass
-                    case _:
+                    case _ if key != "n":
                         continue
             selection = self._selection_for_row(
                 key, row_id, workstreams, fresh, worktree, duplicate_check, self.selected_agent,
