@@ -13,7 +13,6 @@ from herdr_ai_memory.commands import build_agent_command
 from herdr_ai_memory.agents import HARNESS_EXECUTABLES
 from herdr_ai_memory.lifecycle import RunTerminator
 from herdr_ai_memory.models import ActiveRunIdentity, CodexProfiles, Workstream
-from herdr_ai_memory.pane_actions import resume_command
 from herdr_ai_memory.processes import ProcessSnapshot, parse_local_lease_pid
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
 from herdr_ai_memory.sessions import HerdrSession
@@ -319,11 +318,13 @@ class LifecycleTests(unittest.TestCase):
         profiles = CodexProfiles(("sds",), "sds", "a" * 64, str(home))
         record = replace(self.registry.all()[0], codex_profiles=profiles)
         self.registry.save(record)
-        for action, fresh in (("new", False), ("resume", False), ("resume", True)):
-            with self.subTest(action=action, fresh=fresh):
+        for action, fresh, or_new in (("new", False, False), ("resume", False, False),
+                                      ("resume", True, False), ("resume", True, True)):
+            with self.subTest(action=action, fresh=fresh, or_new=or_new):
                 procfs = FakeProcfs(self.checkout)
                 command = shlex.split(build_agent_command(action, "feature", "codex", fresh,
-                                                           "default", "project", codex_profiles=profiles))
+                                                           "default", "project", codex_profiles=profiles,
+                                                           or_new=or_new))
                 self.assertEqual(command[2], f"CODEX_HOME={home}")
                 self.assertEqual(command[-2:], ["-p", "sds"])
                 procfs.wrapper = replace(procfs.wrapper, argv=tuple(command[3:]),
@@ -442,9 +443,10 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.registry.all(), [retained])
         self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
         self.assertEqual(len(api.calls), 1)
-        with patch("herdr_ai_memory.pane_actions.selectable_workstreams", return_value={"feature"}):
-            command, recreated = resume_command(retained, "codex", fresh=True)
-        self.assertFalse(recreated)
+        command = build_agent_command(
+            "resume", retained.workstream_name, "codex", True, retained.ai_memory_workspace,
+            retained.ai_memory_project, codex_profiles=retained.codex_profiles,
+        )
         self.assertIn(f"CODEX_HOME={self.checkout / '.codex'}", shlex.split(command))
         self.assertEqual(shlex.split(command)[-6:], ["--workstream", "feature", "--fresh", "codex", "-p", "design"])
 

@@ -30,7 +30,7 @@ from herdr_ai_memory.sessions import HerdrSession
 
 @scenario("project-id-recovery")
 def scenario_project_id_recovery(sandbox: Sandbox) -> None:
-    """Choose and remember colliding projects, resume by ID, and finalize the exact pinned orphan (3.3+)."""
+    """Choose and remember colliding projects, resume by ID, and finalize the exact pinned orphan."""
     sandbox.init_repo()
     (sandbox.repo / ".ai-memory.toml").write_text('workspace = "default"\nproject = "widget"\n')
     sandbox.start_ai_memory()
@@ -42,8 +42,6 @@ def scenario_project_id_recovery(sandbox: Sandbox) -> None:
     # Only historical project metadata is synthesized, offline in this disposable
     # database. All workstream/run/session mutations below use official endpoints.
     with sqlite3.connect(database) as connection:
-        columns = {row[1] for row in connection.execute("PRAGMA table_info(managed_runs)")}
-        require("scope_by_id" in columns, "project-id-recovery requires AI Memory 3.3+")
         workspace = connection.execute("SELECT id FROM workspaces WHERE name='default'").fetchone()[0]
         for identifier, name in ((first, "widget"), (second, "acme-widget")):
             connection.execute(

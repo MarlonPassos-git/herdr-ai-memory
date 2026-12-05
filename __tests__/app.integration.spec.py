@@ -284,9 +284,7 @@ class LegacyPickerFlowTests(unittest.TestCase):
         self.registry.save(LaunchRecord("feature", "codex", "w2", "w2:p3", str(self.root),
                                         "default", "project", herdr_session=self.session.socket_path))
         self.client.list_panes.return_value.append({"pane_id": "w2:p3", "cwd": str(self.root)})
-        with patch("herdr_ai_memory.pane_actions.selectable_workstreams",
-                   return_value=frozenset({"feature"})):
-            status, waiter, _ = self.run_selection()
+        status, waiter, _ = self.run_selection()
         self.assertEqual(status, 0)
         waiter.assert_not_called()
         self.client.split.assert_not_called()

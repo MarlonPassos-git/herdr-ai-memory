@@ -66,8 +66,6 @@ class SwitchAgentFlowTests(unittest.TestCase):
             patch("herdr_ai_memory.pane_actions.HerdrClient", RecordingHerdrClient),
             patch("herdr_ai_memory.pane_actions.ProcfsInspector"),
             patch("herdr_ai_memory.pane_actions.AiMemoryRunClient"),
-            patch("herdr_ai_memory.pane_actions.selectable_workstreams",
-                  Mock(return_value=frozenset({"feature"}))),
         )
 
     def test_current_agent_cancels_without_termination(self):
@@ -76,7 +74,7 @@ class SwitchAgentFlowTests(unittest.TestCase):
             config_dir, _ = self.fixtures(root)
             terminator = Mock()
             stack, patches = self.flow_patches([], terminator)
-            with stack, patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            with stack, patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
                 status = confirm_switch_agent(
                     self.environment(str(config_dir), root),
                     lambda agents, current: ("codex", False),
@@ -94,7 +92,7 @@ class SwitchAgentFlowTests(unittest.TestCase):
             terminator.terminate.return_value = record
             stack, patches = self.flow_patches([active], terminator)
             prompts = []
-            with stack, patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            with stack, patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
                 status = confirm_switch_agent(
                     self.environment(str(config_dir), root),
                     lambda agents, current: ("claude", False),
@@ -117,7 +115,7 @@ class SwitchAgentFlowTests(unittest.TestCase):
             terminator = Mock()
             stack, patches = self.flow_patches([], terminator)
             reader = Mock()
-            with stack, patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            with stack, patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
                 status = confirm_switch_agent(
                     self.environment(str(config_dir), root),
                     lambda agents, current: ("claude", True),
@@ -137,7 +135,7 @@ class SwitchAgentFlowTests(unittest.TestCase):
             terminator = Mock()
             terminator.terminate.return_value = record
             stack, patches = self.flow_patches([active], terminator)
-            with stack, patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            with stack, patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
                 status = confirm_switch_agent(
                     self.environment(str(config_dir), root),
                     lambda agents, current: ("claude", False),
@@ -156,7 +154,7 @@ class SwitchAgentFlowTests(unittest.TestCase):
             terminator.terminate.side_effect = PluginError("unsafe target")
             stack, patches = self.flow_patches([active], terminator)
             reporter = Mock()
-            with stack, patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            with stack, patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
                 status = confirm_switch_agent(
                     self.environment(str(config_dir), root),
                     lambda agents, current: ("claude", False),
@@ -174,7 +172,7 @@ class SwitchAgentFlowTests(unittest.TestCase):
             terminator = Mock()
             stack, patches = self.flow_patches([], terminator)
             reporter = Mock()
-            with stack, patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            with stack, patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
                 status = confirm_switch_agent(
                     self.environment(str(config_dir), root),
                     lambda agents, current: ("claude", False),
@@ -194,7 +192,7 @@ class SwitchAgentFlowTests(unittest.TestCase):
             terminator.terminate.return_value = agent_pane
             active = SimpleNamespace(latest_agent="codex", name="feature", workspace_name="default")
             stack, patches = self.flow_patches([active], terminator)
-            with stack, patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            with stack, patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
                 status = confirm_switch_agent(
                     self.environment(str(config_dir), root),
                     lambda agents, current: ("claude", False),

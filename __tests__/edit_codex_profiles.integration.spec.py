@@ -65,7 +65,6 @@ class EditCodexProfilesTests(unittest.TestCase):
                            validate_profiles=self.validate, finalize_active_run=self.finalize,
                            _verify_started=self.verify_started),
             patch("herdr_ai_memory.pane_actions.HerdrClient", return_value=self.client),
-            patch("herdr_ai_memory.pane_actions.selectable_workstreams", return_value={"feature"}),
         )
         for boundary in boundaries:
             boundary.start()

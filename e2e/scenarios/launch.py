@@ -4,13 +4,29 @@ import sys
 
 from e2e.config import ROOT
 from e2e.registry import scenario
-from e2e.sandbox import Sandbox
+from e2e.sandbox import Sandbox, require
 from e2e.support import (
     assert_launch_outcome,
     launch_picker,
-    picker_env,
     prepare_launch_sandbox,
 )
+
+sys.path.insert(0, str(ROOT / "src"))
+from herdr_ai_memory.commands import build_agent_command
+
+
+@scenario("managed-server-required")
+def scenario_managed_server_required(sandbox: Sandbox) -> None:
+    """Refuse to start a harness when its managed server is unreachable."""
+    sandbox.init_repo()
+    sandbox.run(["ai-memory", "init"])
+    command = build_agent_command("new", "offline", "codex",
+                                  workspace="default", project="repo")
+    result = sandbox.run(["sh", "-c", command], cwd=sandbox.repo, check=False)
+    require(result.returncode != 0, "managed launch succeeded without a reachable server")
+    require("the agent was not started" in result.stderr, "expected managed launch refusal from AI Memory")
+    require(not (sandbox.logs / "harness.log").exists(), "managed launch started a harness without a lease")
+
 
 @scenario("launch-smoke")
 def scenario_launch_smoke(sandbox: Sandbox) -> None:

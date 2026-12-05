@@ -22,14 +22,16 @@ PROJECT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001").bytes
 
 SCHEMA = """
 CREATE TABLE workspaces (id BLOB, name TEXT);
-CREATE TABLE projects (id BLOB, workspace_id BLOB, name TEXT);
+CREATE TABLE projects (id BLOB, workspace_id BLOB, name TEXT,
+                       canonical_name TEXT DEFAULT '', legacy_name TEXT DEFAULT '');
 CREATE TABLE workstreams (id BLOB, workspace_id BLOB, project_id BLOB, repo_fingerprint TEXT,
                           worktree_fingerprint TEXT, name TEXT, cwd TEXT, selected_at INTEGER,
                           updated_at INTEGER);
 CREATE TABLE workstream_native_sessions (workstream_id BLOB, agent_kind TEXT, is_current INTEGER,
-                                         updated_at INTEGER);
+                                         updated_at INTEGER, native_session_id TEXT);
 CREATE TABLE managed_runs (id BLOB, workstream_id BLOB, agent_kind TEXT, lease_owner TEXT,
-                           state TEXT, lease_expires_at INTEGER, started_at INTEGER);
+                           state TEXT, lease_expires_at INTEGER, started_at INTEGER,
+                           native_session_id TEXT, scope_by_id INTEGER DEFAULT 0);
 """
 
 
@@ -56,7 +58,7 @@ class SwitchWorkstreamFlowTests(unittest.TestCase):
         self.addCleanup(self.connection.close)
         self.connection.executescript(SCHEMA)
         self.connection.execute("INSERT INTO workspaces VALUES (?, ?)", (b"w", "team"))
-        self.connection.execute("INSERT INTO projects VALUES (?, ?, ?)", (PROJECT_ID, b"w", "project"))
+        self.connection.execute("INSERT INTO projects (id, workspace_id, name) VALUES (?, ?, ?)", (PROJECT_ID, b"w", "project"))
         (self.root / ".ai-memory.toml").write_text('workspace = "team"\nproject = "project"\n')
         self.insert_workstream("source", active=True)
         self.insert_workstream("next")
@@ -101,7 +103,6 @@ class SwitchWorkstreamFlowTests(unittest.TestCase):
             patch("herdr_ai_memory.switch_workstream.HerdrClient", return_value=self.client),
             patch("herdr_ai_memory.pane_actions.HerdrClient", return_value=self.client),
             patch("herdr_ai_memory.pane_actions.RunTerminator", return_value=self.terminator),
-            patch("herdr_ai_memory.pane_actions.selectable_workstreams", return_value={"next"}),
         )
         for boundary in patches:
             boundary.start()
@@ -119,7 +120,7 @@ class SwitchWorkstreamFlowTests(unittest.TestCase):
 
     def activate(self, name):
         self.connection.execute(
-            "INSERT INTO managed_runs VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO managed_runs (id, workstream_id, agent_kind, lease_owner, state, lease_expires_at, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (uuid.uuid4().bytes, uuid.uuid5(uuid.NAMESPACE_OID, name).bytes,
              "codex", f"{socket.gethostname()}:7", "active",
              time.time_ns() // 1_000 + 3_600_000_000, 1),

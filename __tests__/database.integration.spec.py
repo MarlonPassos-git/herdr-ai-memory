@@ -14,14 +14,16 @@ PROJECT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001").bytes
 
 SCHEMA = """
 CREATE TABLE workspaces (id BLOB, name TEXT);
-CREATE TABLE projects (id BLOB, workspace_id BLOB, name TEXT);
+CREATE TABLE projects (id BLOB, workspace_id BLOB, name TEXT,
+                       canonical_name TEXT DEFAULT '', legacy_name TEXT DEFAULT '');
 CREATE TABLE workstreams (id BLOB, workspace_id BLOB, project_id BLOB, repo_fingerprint TEXT,
                           worktree_fingerprint TEXT, name TEXT, cwd TEXT, selected_at INTEGER,
                           updated_at INTEGER);
 CREATE TABLE workstream_native_sessions (workstream_id BLOB, agent_kind TEXT, is_current INTEGER,
-                                         updated_at INTEGER);
+                                         updated_at INTEGER, native_session_id TEXT);
 CREATE TABLE managed_runs (id BLOB, workstream_id BLOB, agent_kind TEXT, lease_owner TEXT,
-                           state TEXT, lease_expires_at INTEGER, started_at INTEGER);
+                           state TEXT, lease_expires_at INTEGER, started_at INTEGER,
+                           native_session_id TEXT, scope_by_id INTEGER DEFAULT 0);
 """
 
 
@@ -33,7 +35,7 @@ class DatabaseTests(unittest.TestCase):
         self.connection = sqlite3.connect(self.database_path)
         self.connection.executescript(SCHEMA)
         self.connection.execute("INSERT INTO workspaces VALUES (?, ?)", (b"w", "default"))
-        self.connection.execute("INSERT INTO projects VALUES (?, ?, ?)", (PROJECT_ID, b"w", "project"))
+        self.connection.execute("INSERT INTO projects (id, workspace_id, name) VALUES (?, ?, ?)", (PROJECT_ID, b"w", "project"))
 
     def tearDown(self):
         """Close fixture database before removing temporary tree."""
@@ -46,11 +48,11 @@ class DatabaseTests(unittest.TestCase):
             (identifier, b"w", PROJECT_ID, "repo", "worktree", name, str(cwd), selected, selected),
         )
         if agent:
-            self.connection.execute("INSERT INTO workstream_native_sessions VALUES (?, ?, 1, ?)", (identifier, agent, selected))
+            self.connection.execute("INSERT INTO workstream_native_sessions (workstream_id, agent_kind, is_current, updated_at) VALUES (?, ?, 1, ?)", (identifier, agent, selected))
         if run:
             run_id = uuid.uuid5(uuid.NAMESPACE_OID, name).bytes
             self.connection.execute(
-                "INSERT INTO managed_runs VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO managed_runs (id, workstream_id, agent_kind, lease_owner, state, lease_expires_at, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (run_id, identifier, run[0], run[1], *run[2:]),
             )
         self.connection.commit()
@@ -86,12 +88,11 @@ class DatabaseTests(unittest.TestCase):
         with self.assertRaisesRegex(PluginError, "expected UUID"):
             repository.list_for(scope)
 
-    def test_v2_native_session_identity_is_available_for_orphan_finalization(self):
+    def test_native_session_identity_is_available_for_orphan_finalization(self):
         identifier = uuid.uuid4().bytes
         now = 2_000_000
         self.insert_workstream(identifier, "feature", self.root, 10,
                                run=("codex", "host:7", "active", now + 1, 1))
-        self.connection.execute("ALTER TABLE managed_runs ADD COLUMN native_session_id TEXT")
         native_session = str(uuid.uuid4())
         self.connection.execute("UPDATE managed_runs SET native_session_id = ?", (native_session,))
         self.connection.commit()
@@ -135,7 +136,6 @@ class DatabaseTests(unittest.TestCase):
         identifier = uuid.uuid4().bytes
         self.insert_workstream(identifier, "footer", self.root, 10,
                                run=("codex", "host:7", "active", now + 1, 1))
-        self.connection.execute("ALTER TABLE projects ADD COLUMN legacy_name TEXT NOT NULL DEFAULT ''")
         self.connection.execute("UPDATE projects SET name = ?, legacy_name = ?",
                                 ("owner-project", "project"))
         self.connection.commit()
@@ -157,8 +157,6 @@ class DatabaseTests(unittest.TestCase):
         self.insert_workstream(b"1", "local", self.root, 10)
         self.insert_workstream(b"2", "linked", linked, 20)
         self.insert_workstream(b"3", "hidden-checkout", unrelated, 30)
-        for column in ("canonical_name", "legacy_name"):
-            self.connection.execute(f"ALTER TABLE projects ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
         self.connection.execute("UPDATE projects SET name = ?, canonical_name = ?, legacy_name = ?",
                                 ("renamed-project", "owner-project", "project"))
         self.connection.execute("INSERT INTO workspaces VALUES (?, ?)", (b"other-w", "other"))
@@ -182,7 +180,6 @@ class DatabaseTests(unittest.TestCase):
 
     def test_ambiguous_project_keys_fail_closed_even_with_an_exact_name(self):
         self.insert_workstream(b"1", "feature", self.root, 10)
-        self.connection.execute("ALTER TABLE projects ADD COLUMN legacy_name TEXT NOT NULL DEFAULT ''")
         self.connection.execute("INSERT INTO projects (id, workspace_id, name, legacy_name) VALUES (?, ?, ?, ?)",
                                 (uuid.uuid5(uuid.NAMESPACE_OID, "other-p").bytes, b"w", "owner-project", "project"))
         self.connection.commit()
@@ -196,7 +193,7 @@ class DatabaseTests(unittest.TestCase):
         identifier = uuid.uuid4().bytes
         now = 2_000_000
         self.connection.execute("INSERT INTO workspaces VALUES (?, ?)", (workspace_id, "eengs-6426"))
-        self.connection.execute("INSERT INTO projects VALUES (?, ?, ?)",
+        self.connection.execute("INSERT INTO projects (id, workspace_id, name) VALUES (?, ?, ?)",
                                 (project_id, workspace_id, "project"))
         self.connection.execute(
             "INSERT INTO workstreams VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -204,7 +201,7 @@ class DatabaseTests(unittest.TestCase):
              str(self.root), 10, 10),
         )
         run_id = uuid.uuid4().bytes
-        self.connection.execute("INSERT INTO managed_runs VALUES (?, ?, ?, ?, ?, ?, ?)",
+        self.connection.execute("INSERT INTO managed_runs (id, workstream_id, agent_kind, lease_owner, state, lease_expires_at, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                                 (run_id, identifier, "codex", "host:13", "active", now + 1, 1))
         self.connection.commit()
         rows = WorkstreamRepository(self.database_path, clock=lambda: now * 1_000).active_for_checkout(
@@ -231,6 +228,13 @@ class DatabaseTests(unittest.TestCase):
         sqlite3.connect(broken).close()
         with self.assertRaisesRegex(PluginError, "expected compatible AI Memory managed-workstream columns"):
             WorkstreamRepository(broken).list_for(scope)
+
+    def test_schema_without_run_scope_refuses_to_read_managed_runs(self):
+        self.connection.execute("ALTER TABLE managed_runs RENAME COLUMN scope_by_id TO old_scope")
+        self.connection.commit()
+
+        with self.assertRaisesRegex(PluginError, "managed_runs missing .*scope_by_id"):
+            WorkstreamRepository(self.database_path).active_for_checkout(self.root.resolve())
 
     def test_corrupt_sqlite_and_control_characters_fail_closed(self):
         corrupt = self.root / "corrupt.sqlite"

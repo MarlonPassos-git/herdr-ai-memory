@@ -78,30 +78,16 @@ class RestartFreshFlowTests(unittest.TestCase):
             config_dir, workstream = self.fixtures(root)
             terminator = Mock()
             patches = self.flow_patches(root, workstream, terminator)
-            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+            terminator.terminate.return_value = replace(
+                terminator.terminate.return_value, ai_memory_workspace="default", ai_memory_project="project",
+            )
+            with patches[0], patches[1], patches[2], patches[3], patches[4]:
                 status = confirm_restart_fresh(self.environment(str(config_dir), root), lambda _: "y")
             self.assertEqual(status, 0)
             terminator.terminate.assert_called_once()
             self.assertEqual(RecordingHerdrClient.runs[0][0], "p1")
             self.assertEqual(RecordingHerdrClient.labels, [("p1", "feature")])
-            self.assertIn("--workstream feature --fresh codex", RecordingHerdrClient.runs[0][1])
-
-    def test_identity_drift_recreates_workstream_after_termination(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            config_dir, workstream = self.fixtures(root)
-            terminator = Mock()
-            reporter = Mock()
-            patches = self.flow_patches(root, workstream, terminator, selectable=frozenset())
-            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
-                status = confirm_restart_fresh(
-                    self.environment(str(config_dir), root), lambda _: "y", reporter,
-                )
-            self.assertEqual(status, 0)
-            terminator.terminate.assert_called_once()
-            self.assertIn("--new feature codex", RecordingHerdrClient.runs[0][1])
-            self.assertNotIn("--workstream", RecordingHerdrClient.runs[0][1])
-            self.assertIn("recreating with --new", reporter.call_args.args[0])
+            self.assertIn("--project project --workstream feature --or-new --fresh codex", RecordingHerdrClient.runs[0][1])
 
     def test_finalization_failure_never_relaunches(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -110,7 +96,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             terminator = Mock()
             terminator.terminate.side_effect = PluginError("lease failure")
             patches = self.flow_patches(root, workstream, terminator)
-            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+            with patches[0], patches[1], patches[2], patches[3], patches[4]:
                 status = confirm_restart_fresh(
                     self.environment(str(config_dir), root), lambda _: "y", Mock(),
                     waiter=lambda _: "")
@@ -124,7 +110,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             finished = Workstream("feature", "codex", 1, False, None)
             terminator = Mock()
             patches = self.flow_patches(root, finished, terminator)
-            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+            with patches[0], patches[1], patches[2], patches[3], patches[4]:
                 status = confirm_restart_fresh(self.environment(str(config_dir), root), lambda _: "Y")
             self.assertEqual(status, 0)
             terminator.terminate.assert_not_called()
@@ -137,7 +123,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             other = replace(source, name="other")
             terminator = Mock()
             patches = self.flow_patches(root, other, terminator)
-            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+            with patches[0], patches[1], patches[2], patches[3], patches[4]:
                 status = confirm_restart_fresh(
                     self.environment(str(config_dir), root), lambda _: "y", Mock(), Mock(),
                 )
@@ -154,7 +140,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             patches = self.flow_patches(root, finished, terminator)
             idle = RecordingHerdrClient("herdr-test").process_info("p1")
             preparing = {**idle, "foreground_processes": [{"pid": 100}, {"pid": 101}]}
-            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], \
+            with patches[0], patches[1], patches[2], patches[3], patches[4], \
                  patch.object(RecordingHerdrClient, "process_info", side_effect=[preparing, idle]), \
                  patch("herdr_ai_memory.pane_readiness.time.sleep"):
                 status = confirm_restart_fresh(
@@ -173,7 +159,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             patches = self.flow_patches(root, workstream, terminator)
             idle = RecordingHerdrClient("herdr-test").process_info("p1")
             preparing = {**idle, "foreground_processes": [{"pid": 100}, {"pid": 101}]}
-            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], \
+            with patches[0], patches[1], patches[2], patches[3], patches[4], \
                  patch.object(RecordingHerdrClient, "process_info", side_effect=[idle, preparing, idle]), \
                  patch("herdr_ai_memory.pane_readiness.time.sleep"):
                 status = confirm_restart_fresh(
@@ -193,7 +179,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             busy = {"shell_pid": 100, "foreground_process_group_id": 200,
                     "foreground_processes": [{"pid": 200}]}
             reporter = Mock()
-            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], \
+            with patches[0], patches[1], patches[2], patches[3], patches[4], \
                  patch.object(RecordingHerdrClient, "process_info", return_value=busy), \
                  patch("herdr_ai_memory.pane_readiness.time.sleep"):
                 status = confirm_restart_fresh(
@@ -220,7 +206,7 @@ class RestartFreshFlowTests(unittest.TestCase):
 
             terminator.terminate.side_effect = terminate
             patches = self.flow_patches(root, workstream, terminator)
-            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], \
+            with patches[0], patches[1], patches[2], patches[3], patches[4], \
                  patch.object(RecordingHerdrClient, "run", side_effect=PluginError("command failed")):
                 status = confirm_restart_fresh(
                     self.environment(str(config_dir), root), lambda _: "y", Mock(), Mock(),
@@ -232,7 +218,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             finished = replace(workstream, active=False, active_run=None)
             patches = self.flow_patches(root, finished, terminator)
             terminator.terminate.reset_mock()
-            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+            with patches[0], patches[1], patches[2], patches[3], patches[4]:
                 self.assertEqual(confirm_restart_fresh(
                     self.environment(str(config_dir), root), lambda _: "y", Mock(), Mock(),
                 ), 0)
@@ -246,7 +232,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             terminator = Mock()
             missing_procfs = Mock(snapshot=Mock(return_value=None))
             patches = self.flow_patches(root, workstream, terminator, missing_procfs)
-            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+            with patches[0], patches[1], patches[2], patches[3], patches[4]:
                 status = confirm_restart_fresh(self.environment(str(config_dir), root), lambda _: "y")
             self.assertEqual(status, 0)
             missing_procfs.snapshot.assert_not_called()
@@ -261,7 +247,7 @@ class RestartFreshFlowTests(unittest.TestCase):
                                     workstream.active_run, "eengs-6426")
             terminator = Mock()
             patches = self.flow_patches(root, workstream, terminator)
-            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+            with patches[0], patches[1], patches[2], patches[3], patches[4]:
                 status = confirm_restart_fresh(self.environment(str(config_dir), root), lambda _: "y")
             self.assertEqual(status, 0)
             terminator.terminate.assert_called_once()
@@ -283,7 +269,7 @@ class RestartFreshFlowTests(unittest.TestCase):
                 workstream = Workstream("feature", agent, 1, True, identity)
                 terminator = Mock()
                 patches = self.flow_patches(root, workstream, terminator, target_pane="agent-pane")
-                with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+                with patches[0], patches[1], patches[2], patches[3], patches[4]:
                     status = confirm_restart_fresh(
                         self.environment(str(config_dir), root), lambda _: "y",
                     )
@@ -303,7 +289,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             terminator = Mock()
             reporter = Mock()
             patches = self.flow_patches(root, workstream, terminator)
-            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+            with patches[0], patches[1], patches[2], patches[3], patches[4]:
                 status = confirm_restart_fresh(
                     self.environment(str(config_dir), root), lambda _: "y", reporter,
                     waiter=lambda _: "",
@@ -313,8 +299,7 @@ class RestartFreshFlowTests(unittest.TestCase):
             self.assertEqual(RecordingHerdrClient.runs, [])
             self.assertIn("expected exactly one run for checkout", reporter.call_args.args[0])
 
-    def flow_patches(self, root, workstream, terminator, procfs=None, target_pane="p1",
-                     selectable=frozenset({"feature", "default"})):
+    def flow_patches(self, root, workstream, terminator, procfs=None, target_pane="p1"):
         RecordingHerdrClient.checkout = root
         RecordingHerdrClient.pane_id = target_pane
         RecordingHerdrClient.busy = not LaunchRegistry(root / "config" / "launches.json").find(root, "feature")
@@ -336,6 +321,4 @@ class RestartFreshFlowTests(unittest.TestCase):
             patch("herdr_ai_memory.pane_actions.ProcfsInspector",
                   return_value=procfs or RecoverableProcfs(root)),
             patch("herdr_ai_memory.pane_actions.AiMemoryRunClient"),
-            patch("herdr_ai_memory.pane_actions.selectable_workstreams",
-                  Mock(return_value=selectable)),
         )

@@ -46,7 +46,7 @@ def scenario_switch_agent(sandbox: Sandbox) -> None:
     require("Run terminated." in result.stdout, "expected confirmed run termination")
     require("Wrapper persisted" not in result.stdout,
             f"expected graceful exit without a post-run menu: {result.stdout}")
-    argv = wait_wrapper_argv(sandbox, "--workstream", "smoke", "claude", timeout=60)
+    argv = wait_wrapper_argv(sandbox, "--require-server", "--workstream", "smoke", "--or-new", "claude", timeout=60)
     record = sandbox.wait_until(
         "registry agent change",
         lambda: next((row for row in launch_registry_rows(sandbox, fixture) if row["agent"] == "claude"), None),
@@ -80,7 +80,9 @@ def scenario_restart_fresh(sandbox: Sandbox) -> None:
     require("Run terminated." in result.stdout, "expected confirmed run termination")
     require("Wrapper persisted" not in result.stdout,
             f"expected graceful exit without a post-run menu: {result.stdout}")
-    argv = wait_wrapper_argv(sandbox, "--workstream", "smoke", "--fresh", "codex", timeout=60)
+    argv = wait_wrapper_argv(
+        sandbox, "--require-server", "--workstream", "smoke", "--or-new", "--fresh", "codex", timeout=60,
+    )
     print(f"restart-fresh: relaunched with --fresh ({' '.join(argv)})")
 
 

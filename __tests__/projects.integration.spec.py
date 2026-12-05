@@ -21,11 +21,12 @@ from herdr_ai_memory.startup import StartupRestorer
 
 SCHEMA = """
 CREATE TABLE workspaces (id BLOB, name TEXT);
-CREATE TABLE projects (id BLOB, workspace_id BLOB, name TEXT, legacy_name TEXT);
+CREATE TABLE projects (id BLOB, workspace_id BLOB, name TEXT,
+                       canonical_name TEXT DEFAULT '', legacy_name TEXT DEFAULT '');
 CREATE TABLE workstreams (id BLOB, workspace_id BLOB, project_id BLOB, repo_fingerprint TEXT,
  worktree_fingerprint TEXT, name TEXT, cwd TEXT, selected_at INTEGER, updated_at INTEGER);
 CREATE TABLE workstream_native_sessions (workstream_id BLOB, agent_kind TEXT, is_current INTEGER,
- updated_at INTEGER);
+ updated_at INTEGER, native_session_id TEXT);
 CREATE TABLE managed_runs (id BLOB, workstream_id BLOB, agent_kind TEXT, lease_owner TEXT,
  state TEXT, lease_expires_at INTEGER, started_at INTEGER, native_session_id TEXT, scope_by_id INTEGER);
 """
@@ -45,7 +46,7 @@ class ProjectSelectionTests(unittest.TestCase):
             connection.executescript(SCHEMA)
             connection.execute("INSERT INTO workspaces VALUES (?, 'default')", (b"w",))
             for choice in self.choices:
-                connection.execute("INSERT INTO projects VALUES (?, ?, ?, ?)",
+                connection.execute("INSERT INTO projects (id, workspace_id, name, legacy_name) VALUES (?, ?, ?, ?)",
                                    (uuid.UUID(choice.project_id).bytes, b"w", choice.project, "widget"))
                 connection.execute("INSERT INTO workstreams VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                                    (uuid.uuid4().bytes, b"w", uuid.UUID(choice.project_id).bytes,
