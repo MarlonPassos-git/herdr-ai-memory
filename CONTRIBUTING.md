@@ -92,6 +92,14 @@ python3 scripts/run_e2e.py build     # build the image (once)
 python3 scripts/run_e2e.py doctor    # validate the sandbox
 ```
 
+### README demos
+
+Store feature GIFs under `docs/assets/features/demos/` and link each thumbnail
+to the full GIF. Record real interactions with a disposable Herdr session and
+AI Memory server, using demo harnesses when the focus is on plugin behavior.
+Review the opening state, actions, and outcome before exporting. Keep clips
+short and check readability and file size after conversion.
+
 ## Conventions
 
 - Python 3.11+ and the standard library only; do not add third-party

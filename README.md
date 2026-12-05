@@ -11,21 +11,19 @@
   </p>
 </div>
 
-![Herdr AI Memory workstream picker](docs/assets/picker.gif)
-
 ## Features
 
-- Opens or reconnects Herdr in the calling terminal, keeping existing agents and panes.
-- Restores the managed layout and workstreams after a Herdr server restart.
-- Opens a TUI with the workstreams of the current checkout: search, keyboard navigation, and confirmations.
-- Remembers your project choice when AI Memory finds overlapping project names.
-- Vim-style navigation and actions: `j`/`k`, `l`/`Enter`, `h`/`q`, and `/` to search.
-- Switches the agent in the same pane, keeping the layout and the open Neovim instance.
-- Reuses the agent pane for another existing or new workstream through `Switch workstream` in the command palette.
-- Restarts the agent in the same pane with `Restart Fresh`, starting a new session in the same workstream and preserving its memory.
-- Creates a worktree, branch, and Herdr workspace to run several workstreams in parallel.
-- Resumes Codex, Claude, and other harness sessions, with portable history across them.
-- Terminates runs only after verifying the process, releasing the lease safely.
+| Feature | Demo |
+| --- | --- |
+| **Workstream picker**<br>Search and open a workstream with Vim-style shortcuts. | <a href="docs/assets/features/demos/workstream-picker.gif"><img src="docs/assets/features/demos/workstream-picker.gif" width="460" alt="Type a search query and open the selected workstream in Neovim, agent, and shell panes"></a> |
+| **Reconnect to Herdr**<br>Detach and reopen Herdr in the calling terminal with your panes and agents still running. | <a href="docs/assets/features/demos/reconnect.gif"><img src="docs/assets/features/demos/reconnect.gif" width="460" alt="Detach from Herdr and reconnect to the same running workspace"></a> |
+| **Restore after a restart**<br>Resume managed workstreams and restore their layout after stopping and reopening Herdr. | <a href="docs/assets/features/demos/cold-restore.gif"><img src="docs/assets/features/demos/cold-restore.gif" width="460" alt="Stop the Herdr server, reopen it, and watch it restore the agent and editor"></a> |
+| **Choose an AI Memory project**<br>Resolve overlapping project names once and reuse the saved choice for this checkout. | <a href="docs/assets/features/demos/choose-project.gif"><img src="docs/assets/features/demos/choose-project.gif" width="460" alt="Filter overlapping project names, select one, and open its workstream"></a> |
+| **Switch agents**<br>Continue with Codex, Claude, or another supported harness in the same pane, with portable history. | <a href="docs/assets/features/demos/switch-agent.gif"><img src="docs/assets/features/demos/switch-agent.gif" width="460" alt="Switch a running workstream from Codex to Claude while keeping the Neovim pane"></a> |
+| **Switch workstreams**<br>Open another existing or new workstream in the agent pane through the command palette. | <a href="docs/assets/features/demos/switch-workstream.gif"><img src="docs/assets/features/demos/switch-workstream.gif" width="460" alt="Choose Switch workstream and confirm a different workstream in the same pane"></a> |
+| **Restart Fresh**<br>Start a new agent session in the current workstream and preserve its memory. | <a href="docs/assets/features/demos/restart-fresh.gif"><img src="docs/assets/features/demos/restart-fresh.gif" width="460" alt="Confirm Restart AI Agent Fresh and watch Codex restart in its original pane"></a> |
+| **Run workstreams in parallel**<br>Create a Git branch, worktree, and Herdr workspace for a new workstream. | <a href="docs/assets/features/demos/create-worktree.gif"><img src="docs/assets/features/demos/create-worktree.gif" width="460" alt="Create a preview worktree and open it beside the original active workspace"></a> |
+| **Terminate a managed run**<br>Verify the process before sending a signal and release its AI Memory lease. | <a href="docs/assets/features/demos/terminate-run.gif"><img src="docs/assets/features/demos/terminate-run.gif" width="460" alt="Confirm termination of the selected worktree run and see its pane return to the shell"></a> |
 
 You can also manage workstreams directly with the AI Memory and Herdr CLIs.
 The plugin brings common actions into the picker and command palette.
