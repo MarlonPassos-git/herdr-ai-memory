@@ -1,0 +1,4 @@
+[run]
+source = src
+relative_files = True
+branch = True

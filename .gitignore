@@ -1,6 +1,8 @@
 __pycache__/
 *.py[cod]
 .coverage
+/coverage.xml
+/.scannerwork/
 .pytest_cache/
 .venv/
 nvim.log
