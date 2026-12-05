@@ -16,9 +16,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   checkouts and worktrees created outside Herdr. The picker shows the repository,
   checkout path, and branch or commit. Starting an agent is a separate action.
 - Add `codex-concurrent-context` E2E coverage for ambiguous shared-daemon startup,
-  exact native-session resume, and isolation from another task's project handoff.
+  native resume with a stale run ID, and isolation from another task's project handoff.
 - Recover ambiguous AI Memory project names through an explicit project choice
-  on AI Memory 3.3+. Remember the UUID per checkout and server, and preserve it
+  in AI Memory. Remember the UUID per checkout and server, and preserve it
   through launch, resume, Fresh, switching, close and cold restore.
 - `Switch workstream` in the command palette reuses the managed agent pane for
   another existing or new workstream, preserving the editor and layout. Active
@@ -33,9 +33,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Reuse running Herdr sessions across checkouts instead of creating one per
   project. Offer explicit session choices and `--new-session NAME` /
   `--session NAME`, with readable state, workstream, and agent labels.
-- Require AI Memory 2.6.0+. Codex uses its default daemon in the primary checkout
-  and `--no-daemon` in linked worktrees so its hooks receive the current managed
-  run's identity.
+- Require AI Memory 3.7.3+ on the client and server. Managed launches require
+  the server to be reachable before starting an agent.
+- Restart Fresh and Switch agent use AI Memory's select-or-create behavior
+  for a recorded workstream in an explicit project scope. The lookup and any
+  necessary creation happen during the launch.
 - Verify the Git checkout and the agent shell's working directory before
   launching, resuming, switching agents, or restoring a managed workstream.
 - Standardized all project text in English: documentation, plugin UI strings,
@@ -79,17 +81,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   preventing terminal events from appearing as raw text in the popup.
 - Accept the Codex `--no-daemon` launch option during lifecycle certification
   so Fresh restart can terminate the verified run before relaunching it.
-- Select each harness's canonical `--executable` so AI Memory 2.6's post-run
+- Select each harness's canonical `--executable` so AI Memory's post-run
   menu cannot delay Fresh restart, agent switching, or graceful termination.
   Legacy launches remain certifiable; arbitrary executable overrides are refused.
 
 ### Known issues
 
-- Official AI Memory 3.4.2/3.4.3 can deliver another task's project handoff when
-  shared-daemon startup recovery has multiple eligible runs in one checkout
-  ([upstream #2194](https://github.com/akitaonrails/ai-memory/issues/2194)).
-  `codex-concurrent-context` detects this failure and records startup observations;
-  the plugin keeps using the official binary.
 - The README demo GIF (`docs/assets/picker.gif`) still shows the Portuguese UI
   and needs to be re-recorded.
 

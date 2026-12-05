@@ -9,7 +9,7 @@ install and use it, see the [README](README.md) and the
 - Linux;
 - Python 3.11+ — the project uses the standard library only, without third-party
   dependencies;
-- Herdr 0.8+ and AI Memory 2.6.0+ to exercise the plugin manually;
+- Herdr 0.8+ and AI Memory 3.7.3+ (client and server) to exercise the plugin manually;
 - Neovim, fzf 0.74+, and the chosen harness on `PATH` (`codex` by default) for
   the full workflows.
 
@@ -214,16 +214,15 @@ never interrupts a foreground command to make a restored pane available.
 - SQLite opens with the URI `mode=ro` and `PRAGMA query_only`.
 - The expected schema is validated before the query; an incompatible change
   fails explicitly.
-- Project lookup accepts the current name and AI Memory's optional
-  `canonical_name` and `legacy_name` keys within the selected workspace.
+- Project lookup accepts the current name and the `canonical_name` and
+  `legacy_name` aliases within the selected workspace.
   Ambiguous keys require an explicit selection from the official writable
-  project candidates (AI Memory 3.3+). The selected UUID is persisted per
+  project candidates. The selected UUID is persisted per
   checkout/server/repository identity and carried through scope, provenance,
   listing, launch, restore and process certification. The official CLI checks
   current permissions and checkout fingerprints before reusing a binding.
   Unattended restore defers unresolved selections; it never picks the first
-  candidate. Older name-only launches remain certifiable and older schemas
-  without alias keys keep exact-name lookup.
+  candidate. Older name-only launches remain certifiable.
 - Queries use parameters and no mutable statement.
 - A new name must match `^[a-z0-9][a-z0-9._-]{0,63}$` and be unique in the
   checkout.
@@ -254,16 +253,16 @@ concurrent-run context incident and the upstream correction required to keep
 shared-daemon startup isolated between tasks.
 
 Reviewed the installed 2.6.1 CLI and the 2.6.2 release on 2026-10-09. The
-plugin now requires AI Memory 2.6.0+ for shared-daemon context recovery.
+plugin required AI Memory 2.6.0+ at the time of this review.
 
 | Surface | Integration decision |
 | --- | --- |
 | Post-run harness menu ([#975](https://github.com/akitaonrails/ai-memory/pull/975)) | Launch with the canonical `--executable` from the existing harness map. This is the documented way to keep custom-executable runs from offering the menu, so the plugin can restart or switch without waiting and escalating. The option predates 2.6. |
-| Codex shared-daemon recovery ([#987](https://github.com/akitaonrails/ai-memory/issues/987)) | 2.6.0 recovers the sole eligible live run within the authorized checkout and operator scope. Launch Codex with its default daemon behavior; certify legacy launches with `--no-daemon` for lifecycle operations. Multiple eligible runs can still receive unrelated handoffs on official 3.4.2/3.4.3 ([#2194](https://github.com/akitaonrails/ai-memory/issues/2194)); the concurrent native scenario remains a failing upstream regression, not a dependency on a custom build. |
-| `workstreams --json` / `POST /workstream/recent` | Keep the official CLI for selectable-name checks and SQLite for active-run discovery. The public summaries lack run IDs, lease owners, lease expiry, and checkout paths. Calling HTTP directly also requires repository/worktree fingerprints already owned by the CLI. |
+| Codex shared-daemon recovery ([#987](https://github.com/akitaonrails/ai-memory/issues/987)) | 2.6.0 recovers the sole eligible live run within the authorized checkout and operator scope. Launch Codex with its default daemon behavior; certify legacy launches with `--no-daemon` for lifecycle operations. Multiple eligible runs can still receive unrelated handoffs on official 3.4.2/3.4.3 ([#2194](https://github.com/akitaonrails/ai-memory/issues/2194)); the upstream fix shipped in 3.4.6. The current scenario verifies context refusal and handoff preservation on 3.7.3. |
+| `workstreams --json` / `POST /workstream/recent` | Keep the official CLI for project-scope verification and SQLite for active-run discovery. The public summaries lack run IDs, lease owners, lease expiry, and checkout paths. Calling HTTP directly also requires repository/worktree fingerprints already owned by the CLI. |
 | `GET /workstream/runs/{id}` and `POST .../cancel` | Keep the official status-before-cancel flow. Cancellation releases a lease; it does not stop the local process or import its transcript. Process and pane certification remain necessary. |
 | `finalize-session --session-id` | Keep exact-ID finalization for recorded orphan recovery. It owns session scope, operator filtering, and synthetic SessionEnd delivery, avoiding a second implementation in the plugin. |
-| `--require-server` / `AI_MEMORY_RUN_REQUIRE_SERVER=true` | On 2.6, an unreachable server otherwise starts the harness without a managed lease. Use the opt-in environment setting when managed operation is mandatory; a future minimum-version change can make the CLI flag part of every plugin launch. |
+| `--require-server` / `AI_MEMORY_RUN_REQUIRE_SERVER=true` | On 2.6, an unreachable server otherwise starts the harness without a managed lease. The plugin now passes `--require-server` on every managed launch. |
 | Read-only `/api/v1`, `memory_briefing`, session observations, and named run profiles | Useful for a future memory-status pane or multiple-account configuration. They do not replace the current workstream lifecycle, and no new UI or credential configuration is needed for this fix. |
 
 Contracts and behavior are documented in the upstream

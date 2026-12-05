@@ -15,7 +15,7 @@
 
 - Opens or reconnects Herdr in the calling terminal, keeping existing agents and panes.
 - Opens a TUI with the workstreams of the current checkout: search, keyboard navigation, and confirmations.
-- Remembers your project choice when AI Memory finds overlapping project names (AI Memory 3.3+).
+- Remembers your project choice when AI Memory finds overlapping project names.
 - Vim-style navigation and actions: `j`/`k`, `l`/`Enter`, `h`/`q`, and `/` to search.
 - Switches the agent in the same pane, keeping the layout and the open Neovim instance.
 - Reuses the agent pane for another existing or new workstream through `Switch workstream` in the command palette.
@@ -30,7 +30,7 @@
 - Linux
 - [Herdr](https://herdr.dev/) >= 0.8.0
 - [Python](https://www.python.org/) >= 3.11
-- [AI Memory](https://github.com/akitaonrails/ai-memory) >= 2.6.0
+- [AI Memory](https://github.com/akitaonrails/ai-memory) >= 3.7.3 (client and server)
 - [fzf](https://github.com/junegunn/fzf) >= 0.74
 - [Neovim](https://neovim.io/)
 

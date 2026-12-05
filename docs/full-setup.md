@@ -7,7 +7,8 @@ configuration file, see [Configuration](configuration.md).
 ## 1. AI Memory
 
 The plugin does not replace AI Memory: it lists and resumes workstreams that
-already exist in the project. Configure AI Memory first, following the
+already exist in the project. Use AI Memory 3.7.3 or newer on the client and
+server. Configure AI Memory first, following the
 [project README](https://github.com/akitaonrails/ai-memory).
 
 ```bash

@@ -90,7 +90,7 @@ original run is live; unassigned records are never resumed from guessed pane IDs
 ## Workstream picker
 
 If several AI Memory projects match the checkout's project name, an additional
-project selector appears first (AI Memory 3.3+). Choose the intended project with
+project selector appears first. Choose the intended project with
 the arrow keys and Enter; Escape cancels. Only projects you may write are
 offered. The choice is remembered for this checkout and server. Later launches
 and cold restores reuse the selected project without asking again. The
@@ -98,8 +98,7 @@ workstream controls and layout stay the same.
 
 An unattended startup defers an unresolved collision. Run `herdr-ai-memory`
 from a standalone terminal to choose the project and resume its recorded idle
-panes, or open the picker inside Herdr. Older launches and unambiguous names
-continue to work with AI Memory 2.6+.
+panes, or open the picker inside Herdr.
 
 | Key | Action |
 |---|---|
@@ -316,31 +315,26 @@ keybindings and the environment precedence.
 
 ## Repository identity and resumption
 
-Named workstreams belong to `(workspace, project, repository fingerprint,
-worktree fingerprint)`, and the repository fingerprint derives from the Git
-remotes. If the remote changes during the session (for example, the agent adds
-`origin`), the old name starts responding 404 on `--workstream`. Before
-relaunching, Fresh and Switch agent query `ai-memory workstreams --json` in the
-checkout; when the name is no longer selectable, the plugin recreates the
-workstream with `--new` in the same pane and warns in the popup, instead of
-terminating the agent and leaving the pane without a process.
+Named workstreams belong to a workspace, project, repository, and worktree.
+AI Memory keeps repository and worktree fingerprints stable when `origin`
+changes. An unpinned project name can still change when inferred from the
+remote. The plugin uses the project scope stored with the launch.
 
-Resumption runs `ai-memory run --executable <harness-executable>
---workspace <workspace> --project <project>
---workstream <name> [--fresh] <agent>`. Creation uses the same scope arguments
-with `--new <name>`. The chosen agent applies to new, resume, and Fresh,
-including a switch after confirmed termination of an active run. `--agent`
-defines the initial selection; without the argument, the configuration decides.
-The plugin does not accept arbitrary native arguments or `--yolo`. Managed
+Managed launches use `ai-memory run --require-server --executable <harness>`
+with the selected project scope. If the server is unreachable, AI Memory
+refuses to start the agent. On a recorded launch with explicit scope,
+the **Restart Fresh** and **Switch agent** actions pass
+`--workstream <name> --or-new` so AI Memory can reopen the recorded name or
+create it if missing. AI Memory reports whether it reopened or created the
+workstream. The picker still uses `--new <name>` for explicit creation and
+`--workstream <name>` to open existing workstreams. Resuming a specific Codex
+conversation also requires an existing workstream.
+
+The chosen agent applies to new, resume, and Fresh. `--agent` defines the
+initial selection; without the argument, the configuration decides. Managed
 Codex launches in linked worktrees use `--no-daemon` so startup and resume
 hooks receive the current run's identity. Codex launches in the primary
-checkout use its default daemon behavior. The minimum supported AI Memory
-version, 2.6.0, fixes shared-daemon recovery for a single eligible run
-([#987](https://github.com/akitaonrails/ai-memory/issues/987)). With multiple
-eligible runs in one checkout, official AI Memory 3.4.2 and 3.4.3 can still
-deliver an unrelated project handoff
-([#2194](https://github.com/akitaonrails/ai-memory/issues/2194)). The plugin uses
-the official binary and does not install a patched build.
+checkout use its default daemon behavior.
 
 The layout reproduces `hdl`: 85% top, 15% bottom terminal, 70% editor of the top,
 and 30% agent. The original pane starts `nvim .`; the right pane receives

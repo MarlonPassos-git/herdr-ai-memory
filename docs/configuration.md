@@ -59,8 +59,6 @@ The UUID is carried in `launches.json` so existing launches keep their selected
 project through resume, Fresh, agent/workstream switching, close and restore.
 The official AI Memory CLI rechecks the selected scope before reuse; a revoked
 permission or unreachable server does not silently select another project.
-Project-ID recovery needs AI Memory 3.3+ on both client and server. Existing
-name-based launches remain supported on 2.6+.
 
 ## Herdr keybindings
 

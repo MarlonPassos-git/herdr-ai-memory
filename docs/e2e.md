@@ -11,7 +11,7 @@ launch, reconnection, session ownership, and restoration. The native
 Codex scenarios validate context recovery, isolation, and checkout identity. Nothing here runs in
 `python3 scripts/run_tests.py`.
 
-`project-id-recovery` additionally requires AI Memory 3.3+ and validates explicit
+`project-id-recovery` validates explicit
 selection of populated projects with overlapping names, separate same-name
 workstreams, a remembered UUID, real Herdr launch/termination/cold restore, and
 run-bound SessionEnd of the exact native session while another project's session
@@ -199,7 +199,8 @@ scenarios with the new image before merging the PR.
 | `actions-disabled` | Configures both Actions as disabled and invokes each one | Logs `failed` with the configuration error; palette workstream switching still requires a managed source |
 | `install-local` | Installs and uninstalls the local wiring in an isolated HOME | Symlink entrypoints, `prefix+f/a/m` bindings marked in the Herdr config, plugin linked/unlinked |
 | `codex-daemon-context` | Opens two real Codex sessions in one persistent backend holding the first run's environment | Current native session linked, `context_delivered=true`, current context delivered, previous context excluded |
-| `codex-concurrent-context` | Keeps two runs eligible in the same checkout and a foreign task's project handoff | Ambiguous first turn stops; exact native resume receives only selected history, preserving the other run and handoff |
+| `managed-server-required` | Runs the plugin's managed launch with the AI Memory server offline | AI Memory refuses the launch before starting the harness |
+| `codex-concurrent-context` | Keeps two runs eligible in the same checkout and a foreign task's project handoff | Startup and native resume refuse managed context while preserving both runs, native history, and the handoff |
 | `terminal-reconnect` | Starts the external launcher in a controlling PTY and attaches a second client while the picker is pending | One picker, three panes, stable run ID/PID/count through detach, subdirectory reconnection with another `--agent`, and terminal HUP |
 | `terminal-restore` | Stops the default server and reopens it through the launcher | Actual `startup` hook succeeds on the owning server; editor and exactly one new managed run are restored |
 | `terminal-shared-session` | Opens two checkouts through the launcher | One running server, distinct workspaces, and an unchanged first run |
@@ -273,10 +274,10 @@ current version pins.
 
 Herdr, git, PTYs, `/proc`, SQLite, and AI Memory HTTP remain real.
 
-The default image pins AI Memory 2.6.2, which includes the post-run harness
-menu introduced in 2.6.0. `restart-fresh` and `switch-agent` require graceful
-wrapper exit without signal escalation, so a menu that holds the pane open
-fails these scenarios even if a later SIGTERM would eventually release it.
+The default image pins AI Memory 3.7.3. Rebuild it after changing the pin.
+`managed-server-required` verifies that an unreachable server prevents the
+harness from starting. `restart-fresh` and `switch-agent` require graceful
+wrapper exit without signal escalation.
 
 ## Codex shared-daemon context
 
@@ -301,61 +302,36 @@ model request; no external model is contacted. This verifies the persistent
 backend and native hooks, not service autostart, TUI attachment, or model output.
 Logs include the tested binary versions and native hook evidence.
 
-Verified on 2026-10-09 with Codex 0.162.0:
+Verified with AI Memory 3.7.3 and Codex 0.174.0. When a single eligible run
+exists, AI Memory can recover its managed context from the stale daemon ID.
+Managed Codex launches in linked worktrees use `--no-daemon` so the hook
+inherits the current run ID. The primary checkout uses the default daemon.
 
-| AI Memory | Result |
-| --- | --- |
-| 2.2.2 | Expected negative control: second run has `context_delivered=false` and receives no portable context |
-| 2.6.1 | Pass: second native session linked and receives only its workstream context |
-| 2.6.2 | Pass: same recovery as 2.6.1 |
-
-These results validate the recovery introduced in 2.6.0 for one eligible live
-run in the authorized checkout/operator scope. They do not establish context
-isolation when multiple runs are eligible: managed run adoption is refused,
-but official 3.4.2/3.4.3 can still fall through to another task's project handoff
-([upstream #2194](https://github.com/akitaonrails/ai-memory/issues/2194)).
-The plugin requires AI Memory 2.6.0+. Managed Codex launches in linked
-worktrees use `--no-daemon`. In the primary checkout, Codex uses its default
-daemon behavior.
-
-The `codex-concurrent-context` regression covers that previously untested case:
+`codex-concurrent-context` starts a shared backend with a stale ID, two eligible
+runs in the same checkout, and a pending handoff for a third task:
 
 ```bash
 python3 scripts/run_e2e.py codex-concurrent-context --sandbox native --keep
 ```
 
-It uses real native hooks and a persistent Codex backend, with two eligible
-runs and a legacy handoff belonging to a third task. It is an opt-in regression
-for the upstream behavior: stock 3.4.2/3.4.3 are expected to fail because they
-continue after ambiguous recovery and can claim the unrelated baton. The plugin
-does not require or install a custom AI Memory build. The proposed corrected
-path, validated separately with a local candidate, blocks the first turn with a
-reason, then resumes an existing native session in that same backend and
-checks its exact run binding, portable history, and preservation of the other
-run and pending handoff. New/Fresh sessions with no identifying native binding
-remain refused when multiple candidates match; the test does not claim to
-recover an identity that Codex did not propagate. No project-wide handoff
-opt-out, daemon disablement, hook-trust bypass, or model service is used.
+AI Memory 3.7.3 refuses to deliver managed context when multiple runs are
+eligible for the stale ID. The native hook reports the refusal on stderr and
+returns empty context. This keeps the pending handoff open and leaves both
+runs unchanged. Resuming a known Codex thread through the same backend still
+uses the stale ID, so its native conversation is available while the managed
+context remains undelivered. The test covers both cases without opting out of
+project-wide handoffs.
 
-Before asserting isolation, the scenario saves
-`logs/codex-concurrent-startup.json` with the inherited run check, selected
-context delivery, startup refusal, and foreign handoff delivery/state. `--keep`
-preserves this evidence; failure output also includes it. A red result remains
-visible until the upstream behavior is corrected; it is not skipped or converted
-into a passing plugin check.
+The scenario saves `logs/codex-concurrent-startup.json` with the inherited run
+check, refusal, and handoff state. The hook recorder runs the installed command
+through the shell so its `$HOME` data-dir reference resolves to the sandbox
+credentials. Use `--keep` to preserve the evidence. When a host wrapper uses
+the real home directory, put the installed Codex executable first on PATH
+before running either scenario.
 
-Resolve mise shims against the host installation before changing HOME, so the
-native scenarios use the installed Codex instead of downloading another copy
-into every throwaway sandbox.
-
-Validated on 2026-11-11 with Codex 0.167.1:
-
-| AI Memory | Scenario | Result |
-| --- | --- | --- |
-| Stock 3.4.2 | `codex-concurrent-context` | Fails as expected: ambiguous startup receives the foreign handoff |
-| Stock 3.4.3 | `codex-concurrent-context` | Same failure, confirmed with the official release binary and its published SHA-256 |
-| 3.4.3 with the local upstream isolation patch | `codex-concurrent-context` | Pass: native turn stops, exact resume succeeds, other run and handoff preserved |
-| 3.4.3 with the same patch | `codex-daemon-context` | Pass: single-candidate recovery remains supported |
+The [AI Memory 3.4 review](ai-memory-3.4-review.md) records the older upstream
+failure and the locally tested patch. The released fix for
+[#2194](https://github.com/akitaonrails/ai-memory/issues/2194) landed in 3.4.6.
 
 ## Concurrency
 
