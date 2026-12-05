@@ -6,6 +6,8 @@
   <p>
     <img alt="Version" src="https://img.shields.io/badge/version-0.8.0-2088FF" />
     <img alt="License" src="https://img.shields.io/badge/license-MIT-111111" />
+    <a href="https://sonarcloud.io/summary/overall?id=MarlonPassos-git_herdr-ai-memory&amp;branch=main"><img src="https://sonarcloud.io/api/project_badges/measure?project=MarlonPassos-git_herdr-ai-memory&amp;branch=main&amp;metric=security_rating" alt="SonarQube Cloud security rating"></a>
+    <a href="https://sonarcloud.io/summary/new_code?id=MarlonPassos-git_herdr-ai-memory&amp;branch=main"><img src="https://sonarcloud.io/api/project_badges/measure?project=MarlonPassos-git_herdr-ai-memory&amp;branch=main&amp;metric=alert_status" alt="SonarQube Cloud Quality Gate"></a>
   </p>
 </div>
 
