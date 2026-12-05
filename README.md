@@ -14,16 +14,19 @@
 ## Features
 
 - Opens or reconnects Herdr in the calling terminal, keeping existing agents and panes.
+- Restores the managed layout and workstreams after a Herdr server restart.
 - Opens a TUI with the workstreams of the current checkout: search, keyboard navigation, and confirmations.
 - Remembers your project choice when AI Memory finds overlapping project names.
 - Vim-style navigation and actions: `j`/`k`, `l`/`Enter`, `h`/`q`, and `/` to search.
 - Switches the agent in the same pane, keeping the layout and the open Neovim instance.
 - Reuses the agent pane for another existing or new workstream through `Switch workstream` in the command palette.
-- Starts a new agent session while keeping the workstream and the memory, with a Fresh command
-  ([what is Fresh?](https://github.com/akitaonrails/ai-memory/blob/main/docs/managed-workstreams.md#first-managed-launch)).
+- Restarts the agent in the same pane with `Restart Fresh`, starting a new session in the same workstream and preserving its memory.
 - Creates a worktree, branch, and Herdr workspace to run several workstreams in parallel.
 - Resumes Codex, Claude, and other harness sessions, with portable history across them.
 - Terminates runs only after verifying the process, releasing the lease safely.
+
+You can also manage workstreams directly with the AI Memory and Herdr CLIs.
+The plugin brings common actions into the picker and command palette.
 
 ## Requirements
 
@@ -85,12 +88,6 @@ preserves it. To finalize the run and close the workspace, use
 Controls, agent selection, Fresh, and worktree creation are in
 [Commands and shortcuts](docs/commands.md).
 
-## Roadmap
-
-- [x] Restore managed layout and workstreams after a full Herdr server restart.
-- [ ] Forward native harness parameters, including YOLO mode (`--yolo`).
-- [ ] Deepen the integration with the official AI Memory CLI/API.
-
 ## Agent integration
 
 The plugin works without integration, but we recommend enabling the Herdr
@@ -99,21 +96,6 @@ and `blocked` states in the panel:
 
 - [Herdr integrations](https://herdr.dev/docs/integrations/)
 - [AI Memory inside Herdr](https://github.com/akitaonrails/ai-memory/blob/main/docs/managed-workstreams.md#running-inside-herdr)
-
-## Limits
-
-You can do everything manually with the AI Memory and Herdr CLIs, but there are
-too many parameters to memorize — the shortcuts and the TUI exist to make it
-fast.
-
-Pane actions `Restart AI Agent Fresh`, `Switch agent`, and the command palette
-reuse the original pane and do not forward native arguments or `--yolo`. The
-palette lists only enabled pane commands. Runs opened before version 0.2.0 have
-no provenance record and are refused by manual termination until they finish or
-expire normally.
-
-Found another problem? Open an
-[issue](https://github.com/MarlonPassos-git/herdr-ai-memory/issues).
 
 ## Documentation
 
@@ -126,7 +108,8 @@ Found another problem? Open an
 ## Contributing
 
 Suggestions and fixes are welcome; see the
-[contributing guide](CONTRIBUTING.md).
+[contributing guide](CONTRIBUTING.md). Report problems in
+[GitHub Issues](https://github.com/MarlonPassos-git/herdr-ai-memory/issues).
 
 ## License
 

@@ -234,6 +234,8 @@ ai-memory install-hooks --agent codex --apply --project-strategy repo-root
 
 ## Pane actions
 
+For custom harness arguments, launch the agent directly with `ai-memory run`.
+
 ### Restart AI Agent Fresh
 
 `prefix+f` keeps the `Restart AI Agent Fresh` Action: it finalizes the certified
