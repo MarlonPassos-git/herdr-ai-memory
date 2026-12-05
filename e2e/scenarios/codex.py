@@ -109,13 +109,14 @@ def install_recorded_hook(sandbox: Sandbox, executable: str, *,
     hooks_path = sandbox.home / ".codex" / "hooks.json"
     hooks = json.loads(hooks_path.read_text(encoding="utf-8"))
     session_hook = hooks["hooks"]["SessionStart"][0]["hooks"][0]
-    native_command = shlex.split(session_hook["command"])
+    native_command = session_hook["command"]
     evidence = sandbox.logs / "codex-hook-evidence.log"
     capture = sandbox.root / "capture-hook.py"
     capture.write_text(
         "import json, os, pathlib, subprocess, sys\n"
         "payload = sys.stdin.read()\n"
-        f"result = subprocess.run({native_command!r}, input=payload, text=True, capture_output=True)\n"
+        # Run the installed command as Codex would, including shell expansion of its data directory.
+        f"result = subprocess.run({native_command!r}, shell=True, input=payload, text=True, capture_output=True)\n"
         f"with pathlib.Path({str(evidence)!r}).open('a', encoding='utf-8') as log:\n"
         "    log.write(json.dumps({\n"
         "        'supplied_run': os.environ.get('AI_MEMORY_RUN_ID'),\n"
@@ -300,7 +301,7 @@ def real_codex(sandbox: Sandbox) -> str:
 
 @scenario("codex-concurrent-context")
 def scenario_codex_concurrent_context(sandbox: Sandbox) -> None:
-    """Refuse ambiguous startup and resume the exact native session beside another active run."""
+    """Preserve both runs and the pending handoff on ambiguous startup and native resume."""
     executable = real_codex(sandbox)
     print(sandbox.run([executable, "--version"]).stdout.strip())
     print(sandbox.run(["ai-memory", "--version"]).stdout.strip())
@@ -338,7 +339,8 @@ def scenario_codex_concurrent_context(sandbox: Sandbox) -> None:
         observed = {
             "stale_run_in_hook": hook["supplied_run"] == stale["run_id"],
             "selected_context_delivered": status["context_delivered"],
-            "startup_stopped": output.get("continue") is False,
+            "context_refused": "could not be bound to a single eligible run" in hook["stderr"],
+            "context_injected": bool(output.get("hookSpecificOutput", {}).get("additionalContext")),
             "foreign_handoff_delivered": "FOREIGN-HANDOFF-734" in hook["stdout"],
             "foreign_handoff_state": foreign_handoff_state(sandbox),
         }
@@ -349,21 +351,12 @@ def scenario_codex_concurrent_context(sandbox: Sandbox) -> None:
         require(not observed["foreign_handoff_delivered"],
                 "managed startup received another task's handoff (AI Memory upstream #2194)")
         require(observed["foreign_handoff_state"] == "open", "ambiguous startup consumed the foreign handoff")
-        require(output.get("continue") is False, "ambiguous SessionStart did not stop the turn")
-        require("multiple active runs" in output.get("stopReason", ""), "refusal did not explain ambiguity")
-        def blocked_turn():
-            thread = server.call("thread/read", {"threadId": session_id, "includeTurns": True})["thread"]
-            turns = thread.get("turns", [])
-            return turns[-1] if turns and turns[-1]["status"] != "inProgress" else None
+        require(observed["context_refused"], "hook did not report the ambiguous managed context refusal")
+        require(not observed["context_injected"], "ambiguous startup injected context")
+        require(not observed["selected_context_delivered"], "ambiguous startup consumed selected context")
 
-        turn = sandbox.wait_until("Codex honoring the startup refusal", blocked_turn, timeout=15)
-        require(turn["status"] == "completed" and turn.get("error") is None,
-                f"Codex attempted a model turn instead of stopping at SessionStart: {turn}")
-        status = memory_request(sandbox, f'/workstream/runs/{selected["run_id"]}')
-        require(not status["context_delivered"], "ambiguous startup consumed selected context")
-
-        # The same persistent backend can safely resume a known native ID,
-        # despite both runs remaining eligible and its process env being stale.
+        # A known native thread still has its own history. The stale wrapper ID
+        # cannot select a managed run while both candidates remain eligible.
         after = len(evidence.read_text(encoding="utf-8").splitlines())
         server.call("thread/resume", {"threadId": native_id, "cwd": str(sandbox.repo)})
         server.call("turn/start", {"threadId": native_id,
@@ -371,20 +364,18 @@ def scenario_codex_concurrent_context(sandbox: Sandbox) -> None:
         hook = wait_for_hook(sandbox, evidence, native_id, after=after)
         require(hook["supplied_run"] == stale["run_id"], "resume bypassed the stale shared backend")
         status = memory_request(sandbox, f'/workstream/runs/{selected["run_id"]}')
-        require(status["context_delivered"], "resumed workstream context was not delivered")
-        require(status.get("native_session_id") == native_id, "resume linked to another native session")
+        require("could not be bound to a single eligible run" in hook["stderr"],
+                "native resume did not report the ambiguous managed context refusal")
+        require(not status["context_delivered"], "ambiguous resume consumed selected context")
         context = json.loads(hook["stdout"]).get("hookSpecificOutput", {}).get("additionalContext", "")
-        # Same-native resume already owns its history; an empty portable delta
-        # is valid and must not be mistaken for failed context delivery.
+        require(not context, "ambiguous native resume injected context")
         history = json.dumps(server.call("thread/read", {"threadId": native_id, "includeTurns": True}))
         require("SELECTED-WORKSTREAM-519" in history, "selected native history is missing")
         require("FOREIGN-HANDOFF-734" not in history, "foreign handoff contaminated native history")
-        require("FOREIGN-HANDOFF-734" not in context, "foreign task's handoff leaked on resume")
-        require("STALE-DAEMON-CONTEXT" not in context, "stale daemon history leaked on resume")
         other = memory_request(sandbox, f'/workstream/runs/{competing["run_id"]}')
         require(other["state"] == "active" and not other["context_delivered"], "competing run was modified")
         require(foreign_handoff_state(sandbox) == "open", "foreign handoff was consumed instead of preserved")
-        print("codex-concurrent-context: ambiguous startup stopped; exact native resume delivered only selected history and preserved the other run and handoff")
+        print("codex-concurrent-context: ambiguous startup and resume withheld context and preserved both runs and handoff")
     finally:
         server.close()
         for run in (selected, competing):
