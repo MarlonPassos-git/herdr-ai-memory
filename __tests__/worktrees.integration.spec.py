@@ -76,8 +76,9 @@ class WorktreeDiscoveryTests(unittest.TestCase):
     def test_revalidation_refuses_a_different_checkout_of_the_same_repository(self):
         linked = self.root / "linked"
         git(self.repo, "worktree", "add", "--detach", str(linked))
+        repository_id = git_checkout(linked).repository_id
         with self.assertRaisesRegex(PluginError, f"found path {self.repo}; expected checkout {linked}"):
-            require_checkout(linked, git_checkout(linked).repository_id, observed=self.repo)
+            require_checkout(linked, repository_id, observed=self.repo)
 
     def test_linked_checkout_uses_primary_project_marker_when_it_has_no_marker(self):
         linked = self.root / "linked"
@@ -113,6 +114,7 @@ class WorktreeDiscoveryTests(unittest.TestCase):
             "shell_pid": os.getpid(), "foreground_process_group_id": os.getpid(),
             "foreground_processes": [],
         }
+        repository_id = git_checkout(linked).repository_id
         with self.assertRaisesRegex(PluginError, "found path .*expected checkout") as error:
-            require_idle_pane(herdr, "w1", "p1", linked, repository_id=git_checkout(linked).repository_id)
+            require_idle_pane(herdr, "w1", "p1", linked, repository_id=repository_id)
         self.assertIn(str(linked), str(error.exception))

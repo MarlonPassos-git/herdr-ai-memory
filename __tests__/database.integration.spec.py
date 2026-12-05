@@ -184,8 +184,9 @@ class DatabaseTests(unittest.TestCase):
         self.connection.commit()
         scope = ProjectScope("default", "project", self.root.resolve())
 
+        repository = WorkstreamRepository(self.database_path)
         with self.assertRaisesRegex(PluginError, "project 'project'.*expected exactly one"):
-            WorkstreamRepository(self.database_path).list_for(scope)
+            repository.list_for(scope)
 
     def test_active_checkout_lookup_crosses_ai_memory_workspaces(self):
         workspace_id, project_id = b"other-w", uuid.uuid5(uuid.NAMESPACE_OID, "other-p").bytes
@@ -216,31 +217,38 @@ class DatabaseTests(unittest.TestCase):
         self.connection.commit()
         repository = WorkstreamRepository(self.database_path, clock=lambda: now * 1_000)
 
+        checkout = self.root.resolve()
         with self.assertRaisesRegex(PluginError, "invalid project name"):
-            repository.active_for_checkout(self.root.resolve())
+            repository.active_for_checkout(checkout)
 
     def test_missing_database_and_incompatible_schema_fail_explicitly(self):
         scope = ProjectScope("default", "project", self.root.resolve())
+        repository = WorkstreamRepository(self.root / "missing.sqlite")
         with self.assertRaisesRegex(PluginError, "expected existing SQLite file"):
-            WorkstreamRepository(self.root / "missing.sqlite").list_for(scope)
+            repository.list_for(scope)
         broken = self.root / "broken.sqlite"
         sqlite3.connect(broken).close()
+        repository = WorkstreamRepository(broken)
         with self.assertRaisesRegex(PluginError, "expected compatible AI Memory managed-workstream columns"):
-            WorkstreamRepository(broken).list_for(scope)
+            repository.list_for(scope)
 
     def test_schema_without_run_scope_refuses_to_read_managed_runs(self):
         self.connection.execute("ALTER TABLE managed_runs RENAME COLUMN scope_by_id TO old_scope")
         self.connection.commit()
 
+        repository = WorkstreamRepository(self.database_path)
+        checkout = self.root.resolve()
         with self.assertRaisesRegex(PluginError, "managed_runs missing .*scope_by_id"):
-            WorkstreamRepository(self.database_path).active_for_checkout(self.root.resolve())
+            repository.active_for_checkout(checkout)
 
     def test_corrupt_sqlite_and_control_characters_fail_closed(self):
         corrupt = self.root / "corrupt.sqlite"
         corrupt.write_bytes(b"not sqlite")
         scope = ProjectScope("default", "project", self.root.resolve())
+        repository = WorkstreamRepository(corrupt)
         with self.assertRaisesRegex(PluginError, "expected readable AI Memory SQLite"):
-            WorkstreamRepository(corrupt).list_for(scope)
+            repository.list_for(scope)
         self.insert_workstream(b"bad", "bad\x1bname", self.root, 10)
+        repository = WorkstreamRepository(self.database_path)
         with self.assertRaisesRegex(PluginError, r"expected \^\[a-z0-9\]"):
-            WorkstreamRepository(self.database_path).list_for(scope)
+            repository.list_for(scope)

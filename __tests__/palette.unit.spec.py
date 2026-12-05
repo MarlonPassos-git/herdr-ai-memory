@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.models import PluginConfig
 from herdr_ai_memory.palette import (
     choose_palette_command,
@@ -54,8 +55,9 @@ class PaletteChoiceTests(unittest.TestCase):
 
     def test_choose_rejects_unknown_selection(self):
         commands = (("switch-agent-confirm", "Switch agent"),)
-        with self.assertRaisesRegex(Exception, "expected one of"):
-            choose_palette_command(commands, QueueExecutor(["unknown\tNope\n"]))
+        executor = QueueExecutor(["unknown\tNope\n"])
+        with self.assertRaisesRegex(PluginError, "expected one of"):
+            choose_palette_command(commands, executor)
 
     def test_fzf_contract_has_prompt_and_cancel(self):
         arguments = " ".join(palette_fzf_arguments())

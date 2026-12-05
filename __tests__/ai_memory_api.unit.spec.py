@@ -47,8 +47,9 @@ class ApiTests(unittest.TestCase):
     def test_remote_identity_mismatch_refuses_cancel(self):
         payload = b'{"run_id":"other","workstream_id":"w1","agent":"codex","state":"active"}'
         client = AiMemoryRunClient({}, lambda *args, **kwargs: FakeResponse(payload))
+        identity = self.identity()
         with self.assertRaisesRegex(PluginError, "expected"):
-            client.cancel(self.identity(), "http://memory")
+            client.cancel(identity, "http://memory")
 
     def test_database_local_config_supplies_server_and_bearer(self):
         with tempfile.TemporaryDirectory() as directory:

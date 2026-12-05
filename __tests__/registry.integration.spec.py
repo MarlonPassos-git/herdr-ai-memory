@@ -106,7 +106,9 @@ class RegistryTests(unittest.TestCase):
             path = Path(directory) / "launches.json"
             for raw in ('not-json', '{}', '[{"workstream_name": 3}]'):
                 path.write_text(raw)
+                registry = LaunchRegistry(path, FIRST)
+                record = LaunchRecord("new", "codex", "w1", "p1", "/repo",
+                                      herdr_session=FIRST.socket_path)
                 with self.assertRaisesRegex(PluginError, "expected valid record list"):
-                    LaunchRegistry(path, FIRST).save(LaunchRecord("new", "codex", "w1", "p1", "/repo",
-                                                                herdr_session=FIRST.socket_path))
+                    registry.save(record)
                 self.assertEqual(path.read_text(), raw)

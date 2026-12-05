@@ -206,8 +206,9 @@ class CommandTests(unittest.TestCase):
 
     def test_worktree_creation_rejects_incomplete_response(self):
         response = subprocess.CompletedProcess([], 0, '{"result":{"workspace":{}}}', "")
+        client = HerdrClient("herdr", JsonExecutor([response]))
         with self.assertRaisesRegex(PluginError, "root_pane.pane_id"):
-            HerdrClient("herdr", JsonExecutor([response])).create_worktree("w1", "fix")
+            client.create_worktree("w1", "fix")
 
     def test_global_pane_list_uses_official_unscoped_command(self):
         response = subprocess.CompletedProcess([], 0, '{"result":{"panes":[{"pane_id":"w2:p2"}]}}', "")
@@ -243,16 +244,19 @@ class CommandTests(unittest.TestCase):
             "pane_id": "w1:p3", "neighbor_pane_id": None, "direction": "left",
         }}}
         response = subprocess.CompletedProcess([], 0, json.dumps(payload), "")
+        client = HerdrClient("herdr", JsonExecutor([response]))
         with self.assertRaisesRegex(PluginError, "expected adjacent pane id"):
-            HerdrClient("herdr", JsonExecutor([response])).neighbor("w1:p3", "left")
+            client.neighbor("w1:p3", "left")
 
     def test_herdr_client_reports_failed_and_malformed_commands(self):
         failed = subprocess.CompletedProcess([], 1, "", "bad")
         malformed = subprocess.CompletedProcess([], 0, "not json", "")
+        client = HerdrClient("herdr", JsonExecutor([failed]))
         with self.assertRaisesRegex(PluginError, "failed"):
-            HerdrClient("herdr", JsonExecutor([failed])).close("p1")
+            client.close("p1")
+        client = HerdrClient("herdr", JsonExecutor([malformed]))
         with self.assertRaisesRegex(PluginError, "expected JSON"):
-            HerdrClient("herdr", JsonExecutor([malformed])).close("p1")
+            client.close("p1")
 
     def test_layout_matches_hdl_and_preserves_source_focus(self):
         client = RecordingClient()
@@ -271,20 +275,26 @@ class CommandTests(unittest.TestCase):
 
     def test_failure_before_process_rolls_back_reverse_order(self):
         client = RecordingClient("rename")
+        layout = LayoutBuilder(client)
+        checkout = Path("/repo")
         with self.assertRaises(PluginError):
-            LayoutBuilder(client).apply("source", "tab", Path("/repo"), "agent")
+            layout.apply("source", "tab", checkout, "agent")
         self.assertEqual(client.events[-2:], [("close", "right-pane"), ("close", "down-pane")])
 
     def test_failure_after_agent_start_preserves_created_panes(self):
         client = RecordingClient("editor")
         recorded = []
+        layout = LayoutBuilder(client)
+        checkout = Path("/repo")
         with self.assertRaises(PluginError):
-            LayoutBuilder(client).apply("source", "tab", Path("/repo"), "agent", recorded.append)
+            layout.apply("source", "tab", checkout, "agent", recorded.append)
         self.assertNotIn("close", [event[0] for event in client.events])
         self.assertEqual(recorded, ["right-pane"])
 
     def test_uncertain_agent_submission_never_rolls_back_panes(self):
         client = RecordingClient("agent")
+        layout = LayoutBuilder(client)
+        checkout = Path("/repo")
         with self.assertRaises(PluginError):
-            LayoutBuilder(client).apply("source", "tab", Path("/repo"), "agent")
+            layout.apply("source", "tab", checkout, "agent")
         self.assertNotIn("close", [event[0] for event in client.events])

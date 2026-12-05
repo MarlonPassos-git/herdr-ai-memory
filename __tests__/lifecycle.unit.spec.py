@@ -765,15 +765,17 @@ class LifecycleTests(unittest.TestCase):
         procfs.agent_alive = False
         procfs.foreground_group = 100
         api = FakeApi()
+        terminator = self.terminator(procfs, api)
         with self.assertRaisesRegex(PluginError, "expected exactly one verified pane"):
-            self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+            terminator.terminate(self.row, self.checkout, "w1")
         self.assertEqual((procfs.signals, api.calls), ([], []))
 
     def test_cancel_failure_keeps_provenance_and_reports_error(self):
         procfs = FakeProcfs(self.checkout)
         api = FakeApi("endpoint unavailable")
+        terminator = self.terminator(procfs, api)
         with self.assertRaisesRegex(PluginError, "endpoint unavailable"):
-            self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+            terminator.terminate(self.row, self.checkout, "w1")
         self.assertIsNotNone(self.registry.find(self.checkout, "feature"))
 
     def test_legacy_launch_is_migrated_only_after_live_session_and_full_process_certification(self):
@@ -792,8 +794,9 @@ class LifecycleTests(unittest.TestCase):
         procfs = FakeProcfs(self.checkout)
         procfs.alive = False
         api = FakeApi()
+        terminator = self.terminator(procfs, api)
         with self.assertRaisesRegex(PluginError, "cannot certify.*without a live process"):
-            self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+            terminator.terminate(self.row, self.checkout, "w1")
         self.assertEqual(api.calls, [])
         self.assertIsNone(self.registry.find(self.checkout, "feature").herdr_session)
 
@@ -815,8 +818,9 @@ class LifecycleTests(unittest.TestCase):
         procfs = FakeProcfs(self.checkout)
         procfs.alive = False
         api = FakeApi()
+        terminator = self.terminator(procfs, api)
         with self.assertRaisesRegex(PluginError, "another Herdr session"):
-            self.terminator(procfs, api).terminate(self.row, self.checkout, "w1")
+            terminator.terminate(self.row, self.checkout, "w1")
         self.assertEqual(api.calls, [])
 
 

@@ -282,13 +282,15 @@ enabled = true
         selection = self.prepare("sds", "front")
         path = self.derived(selection)
         updated = path.read_text().replace('"old-model"', '"new-model"')
-        with self.subTest("a notice for an unrelated model"), self.assertRaises(PluginError):
+        with self.subTest("a notice for an unrelated model"):
             path.write_text(updated + '\n[notice.model_migrations]\nunrelated-model = "new-model"\n')
-            require_profiles(selection)
-        with self.subTest("a valid migration alongside another change"), self.assertRaises(PluginError):
+            with self.assertRaises(PluginError):
+                require_profiles(selection)
+        with self.subTest("a valid migration alongside another change"):
             path.write_text(updated.replace('"enabled" = true', '"enabled" = false')
                             + '\n[notice.model_migrations]\nold-model = "new-model"\n')
-            require_profiles(selection)
+            with self.assertRaises(PluginError):
+                require_profiles(selection)
 
     def test_selector_uses_vim_navigation_and_space_then_applies_profiles_on_enter(self):
         self.write("sds", 'model = "sds"')
