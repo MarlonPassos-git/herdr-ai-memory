@@ -314,14 +314,25 @@ real 3.3+ CLI/server and disposable project metadata, with a fake harness.
 
 ## Publishing and releases
 
-1. Update the version in `herdr-plugin.toml`, in
-   `src/herdr_ai_memory/__init__.py`, and in the README badge; record the change
-   in the [CHANGELOG](CHANGELOG.md).
-2. Run `python3 scripts/run_tests.py` and commit as
-   `chore(release): bump version to X.Y.Z`.
-3. The Herdr marketplace automatically indexes public repositories with the
-   `herdr-plugin` topic and a valid `herdr-plugin.toml` on the default branch;
-   the update takes up to 30 minutes and there is no review queue.
+1. Review the user-facing notes under `[Unreleased]` in the [changelog](CHANGELOG.md).
+2. Run `python3 scripts/release.py prepare X.Y.Z` from the repository root.
+   This updates the manifest, Python version, and README badge and moves the
+   pending notes into a dated release section. Use `--date YYYY-MM-DD` to
+   override the date when preparing a release in advance.
+3. Review the diff, run `python3 scripts/run_tests.py`, and merge the release
+   commit into `main`. Wait for CI on that commit.
+4. Create the annotated tag on the release commit and push it deliberately.
+
+   ```bash
+   git tag -a vX.Y.Z RELEASE_COMMIT -m "Herdr AI Memory vX.Y.Z"
+   git push origin refs/tags/vX.Y.Z
+   ```
+
+The release workflow runs on version tags. It verifies that the tagged commit
+belongs to `main`, checks all four version locations, runs the test suite, and
+publishes the matching changelog section to [GitHub Releases](https://github.com/MarlonPassos-git/herdr-ai-memory/releases).
+The Herdr marketplace indexes public repositories with the `herdr-plugin`
+topic and a valid manifest on the default branch.
 
 When raising `min_herdr_version`, run the E2E with the corresponding pinned
 version (`--herdr-version`) and update the sandbox versions. Renovate proposes

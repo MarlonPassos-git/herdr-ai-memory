@@ -9,6 +9,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- Publish verified version tags to GitHub Releases with notes from the
+  matching changelog section.
 - Select one or more installed Codex profiles and edit the selection from the
   command palette. Fresh and restore reuse saved profiles. Herdr can display
   the selection on the pane border.
