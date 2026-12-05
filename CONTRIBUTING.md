@@ -71,11 +71,16 @@ The contract with Herdr is in `herdr-plugin.toml` and is validated by
 ```bash
 python3 scripts/run_tests.py
 python3 -m compileall -q src bin scripts
+uvx --from ruff==0.17.6 ruff check .
 ```
 
 The suite uses `unittest`, a temporary SQLite database, and fakes at the
 subprocess boundaries; it never writes to the real database nor starts an agent.
-CI reproduces these two commands on Python 3.11 and 3.13.
+CI runs the tests and compilation on Python 3.11 and 3.13 and checks lint with
+Ruff. To enable the SonarQube Cloud job, set the GitHub Actions repository
+variable `SONAR_CI_ENABLED` to `true` and add the `SONAR_TOKEN` repository
+secret. The job generates branch coverage from the same test suite on Python
+3.11 and analyzes pushes to `main` and pull requests from the repository.
 
 End-to-end tests are opt-in and separate: they use real Herdr and AI Memory in a
 Docker image with pinned versions (or `--sandbox native`). See
