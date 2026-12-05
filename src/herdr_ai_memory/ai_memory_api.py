@@ -44,7 +44,7 @@ class AiMemoryRunClient:
                                {"workspace": scope.workspace, "project": scope.project})
         candidates = result.get("candidates")
         if not isinstance(candidates, list) or not isinstance(result.get("truncated"), bool):
-            raise PluginError("project candidates: expected candidates array and truncated boolean from AI Memory 3.3+")
+            raise PluginError("project candidates: expected candidates array and truncated boolean from AI Memory")
         choices = []
         for row in candidates:
             if not isinstance(row, dict) or row.get("workspace") != scope.workspace:

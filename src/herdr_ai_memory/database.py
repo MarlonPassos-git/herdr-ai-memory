@@ -12,13 +12,16 @@ from .selector import NAME_PATTERN
 
 EXPECTED_COLUMNS = {
     "workspaces": {"id", "name"},
-    "projects": {"id", "workspace_id", "name"},
+    "projects": {"id", "workspace_id", "name", "canonical_name", "legacy_name"},
     "workstreams": {
         "id", "workspace_id", "project_id", "repo_fingerprint", "worktree_fingerprint",
         "name", "cwd", "selected_at", "updated_at",
     },
-    "workstream_native_sessions": {"workstream_id", "agent_kind", "is_current", "updated_at"},
-    "managed_runs": {"id", "workstream_id", "agent_kind", "lease_owner", "state", "lease_expires_at", "started_at"},
+    "workstream_native_sessions": {"workstream_id", "agent_kind", "is_current", "updated_at", "native_session_id"},
+    "managed_runs": {
+        "id", "workstream_id", "agent_kind", "lease_owner", "state", "lease_expires_at",
+        "started_at", "native_session_id", "scope_by_id",
+    },
 }
 
 
@@ -84,17 +87,7 @@ class WorkstreamRepository:
                     if project_id is None:
                         return []
                     parameters = (scope.workspace, project_id)
-                run_columns = _table_columns(connection, "managed_runs")
-                native_session = ("mr.native_session_id" if "native_session_id" in run_columns
-                                  else "NULL")
-                scope_by_id = "mr.scope_by_id" if "scope_by_id" in run_columns else "0"
-                codex_session = _CODEX_SESSION if "native_session_id" in _table_columns(
-                    connection, "workstream_native_sessions",
-                ) else "NULL"
-                return connection.execute(
-                    query.format(native_session=native_session, scope_by_id=scope_by_id,
-                                 codex_session=codex_session), parameters,
-                ).fetchall()
+                return connection.execute(query, parameters).fetchall()
         except sqlite3.Error as error:
             message = f"database {self.database_path}: expected readable AI Memory SQLite: {error}"
             raise PluginError(message) from error
@@ -169,16 +162,12 @@ def _resolve_project_id(connection: sqlite3.Connection, scope: ProjectScope) -> 
         if len(rows) != 1:
             raise PluginError(f"project id {project_id!r}: expected one project in workspace {scope.workspace!r}")
         return rows[0][0]
-    columns = _table_columns(connection, "projects")
-    matches = ["p.name = :project"]
-    # AI Memory V76 stores derived names after repository identity resolution
-    # (#1033). Older supported schemas only have the current project name.
-    for column in ("canonical_name", "legacy_name"):
-        if column in columns:
-            matches.append(f"(p.{column} = :project AND p.{column} <> '')")
-    query = f"""
+    query = """
         SELECT p.id FROM projects p JOIN workspaces w ON w.id = p.workspace_id
-        WHERE w.name = :workspace AND ({' OR '.join(matches)})
+        WHERE w.name = :workspace AND (
+            p.name = :project OR (p.canonical_name = :project AND p.canonical_name <> '')
+            OR (p.legacy_name = :project AND p.legacy_name <> '')
+        )
         LIMIT 2
     """
     projects = connection.execute(query, {"workspace": scope.workspace, "project": scope.project}).fetchall()
@@ -216,16 +205,15 @@ def _validate_persisted_label(field: str, value: object) -> None:
         raise PluginError(f"invalid {field} {value!r}: expected non-empty text without control characters")
 
 
-_CODEX_SESSION = """(SELECT ns.native_session_id FROM workstream_native_sessions ns
-    WHERE ns.workstream_id = ws.id AND ns.agent_kind = 'codex' AND ns.is_current = 1)"""
-
 _WORKSTREAM_SELECT = """
 SELECT ws.name, w.name, p.name, ws.cwd, ws.selected_at, ws.updated_at,
        (SELECT ns.agent_kind FROM workstream_native_sessions ns
         WHERE ns.workstream_id = ws.id AND ns.is_current = 1
-        ORDER BY ns.updated_at DESC LIMIT 1) AS latest_agent, p.id, {codex_session},
+        ORDER BY ns.updated_at DESC LIMIT 1) AS latest_agent, p.id,
+       (SELECT ns.native_session_id FROM workstream_native_sessions ns
+        WHERE ns.workstream_id = ws.id AND ns.agent_kind = 'codex' AND ns.is_current = 1),
        mr.id, mr.workstream_id, mr.agent_kind, mr.lease_owner, mr.state,
-       mr.lease_expires_at, {native_session}, ws.repo_fingerprint, ws.worktree_fingerprint, {scope_by_id}
+       mr.lease_expires_at, mr.native_session_id, ws.repo_fingerprint, ws.worktree_fingerprint, mr.scope_by_id
 FROM workstreams ws
 JOIN workspaces w ON w.id = ws.workspace_id
 JOIN projects p ON p.id = ws.project_id

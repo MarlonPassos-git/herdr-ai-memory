@@ -65,7 +65,7 @@ def _switch_workstream(environment, selector, reader, reporter) -> None:
             client = HerdrClient(herdr, session=registry.session)
             if _is_idle_shell(client.process_info(pane_id)):
                 _start_unassigned_pane(registry, repository, client, workspace_id, pane_id,
-                                        checkout, config, selector, reporter, profiles_home)
+                                        checkout, config, selector, profiles_home)
                 return
         candidates = record_candidates(record, repository.active_for_checkout(checkout))
         if record is None and len(candidates) != 1:
@@ -101,7 +101,7 @@ def _switch_workstream(environment, selector, reader, reporter) -> None:
         if candidates:
             record = finalize_active_run(record, active_runs, checkout, config.database_path,
                                          workspace_id, pane_id, registry, herdr, reporter)
-        _launch_target(record, selection, agent, scope, registry, herdr, reporter)
+        _launch_target(record, selection, agent, scope, registry, herdr)
 
 
 def _choose_destination(config, scope, repository, registry, selector, current=None, initial=None,
@@ -135,7 +135,7 @@ def _choose_destination(config, scope, repository, registry, selector, current=N
 
 
 def _start_unassigned_pane(registry, repository, client, workspace_id, pane_id,
-                            checkout, config, selector, reporter, profiles_home):
+                            checkout, config, selector, profiles_home):
     # This is a new, explicitly selected launch in the focused idle shell.
     # Never infer which finished workstream previously occupied an unowned pane.
     require_idle_pane(client, workspace_id, pane_id, checkout)
@@ -164,7 +164,7 @@ def _start_unassigned_pane(registry, repository, client, workspace_id, pane_id,
                            str(checkout), scope.workspace, scope.project,
                            editor_pane_id=editor_pane,
                            herdr_session=registry.session_id, ai_memory_project_id=scope.project_id)
-    _launch_target(record, selection, agent, scope, registry, client.executable, reporter)
+    _launch_target(record, selection, agent, scope, registry, client.executable)
 
 
 def _source_scope(record, candidates, checkout: Path) -> ProjectScope:
@@ -208,14 +208,14 @@ def _require_target(selection: Selection, scope: ProjectScope, repository,
         )
 
 
-def _launch_target(record, selection, agent, scope, registry, herdr, reporter) -> None:
+def _launch_target(record, selection, agent, scope, registry, herdr) -> None:
     target = replace(record, workstream_name=selection.workstream_name, agent=agent,
                      ai_memory_workspace=scope.workspace, ai_memory_project=scope.project,
                      ai_memory_project_id=scope.project_id, codex_profiles=selection.codex_profiles,
                      codex_resume_id=None)
     previous = record if record.workstream_name != target.workstream_name else None
     if selection.action == "resume":
-        resume_in_pane(target, agent, selection.fresh, registry, herdr, reporter, replacing=previous)
+        resume_in_pane(target, agent, selection.fresh, registry, herdr, replacing=previous)
     else:
         client = HerdrClient(herdr, session=registry.session)
         checkout = require_idle_launch(target, registry, client)

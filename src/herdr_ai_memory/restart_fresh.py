@@ -79,4 +79,4 @@ def _restart_locked(registry, workspace_id, pane_id, checkout, config, herdr, re
     else:
         record = finalize_active_run(record, active_runs, checkout, config.database_path,
                                      workspace_id, pane_id, registry, herdr, reporter)
-    resume_in_pane(record, record.agent, True, registry, herdr, reporter)
+    resume_in_pane(record, record.agent, True, registry, herdr, or_new=True)

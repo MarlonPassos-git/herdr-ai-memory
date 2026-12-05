@@ -373,6 +373,16 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
         explicit = {("run", "--executable", executable, *argv[1:])
                     for argv in expected_commands}
         expected_commands = explicit if exact_native else expected_commands | explicit
+        if not legacy_profile:
+            expected_commands = expected_commands | {
+                ("run", "--require-server", *argv[1:]) for argv in explicit
+            }
+            if record.codex_resume_id is None:
+                choices = _workspace_run_commands(record, identity.agent, or_new=True)
+                expected_commands.update(
+                    ("run", "--require-server", "--executable", executable, *argv[1:], *suffix)
+                    for argv in choices for suffix in native
+                )
     if tuple(command) not in expected_commands:
         raise PluginError(
             f"process {wrapper.pid} argv: "
@@ -400,7 +410,11 @@ def _uses_codex_home(process: ProcessSnapshot, home: str, *, allow_implicit: boo
     return bool(user_home and str(Path(user_home) / ".codex") == home)
 
 
-def _workspace_run_commands(record: LaunchRecord, agent: str, *, named_only: bool = False) -> set[tuple[str, ...]]:
+def _workspace_run_commands(record: LaunchRecord, agent: str, *, named_only: bool = False,
+                            or_new: bool = False) -> set[tuple[str, ...]]:
+    if or_new and (record.ai_memory_workspace is None
+                   or (record.ai_memory_project_id is None and record.ai_memory_project is None)):
+        return set()
     workspace = record.ai_memory_workspace or ""
     scope = ("run", "--workspace", workspace)
     if record.ai_memory_project_id is not None:
@@ -414,8 +428,11 @@ def _workspace_run_commands(record: LaunchRecord, agent: str, *, named_only: boo
     for prefix in scopes:
         created = (*prefix, "--new", record.workstream_name)
         selected = (*prefix, "--workstream", record.workstream_name)
+        if or_new:
+            commands.update({(*selected, "--or-new", agent), (*selected, "--or-new", "--fresh", agent)})
+            continue
         commands.update({(*created, agent), (*selected, agent), (*selected, "--fresh", agent)})
-    if record.ai_memory_project_id is None and not named_only:
+    if record.ai_memory_project_id is None and not named_only and not or_new:
         commands.update({(*scope, agent), (*scope, agent, "--fresh")})
     return commands
 

@@ -138,7 +138,7 @@ def _edit(environment, chooser, reader, reporter):
 
         resume_id = session_id if can_resume else None
         resume_in_pane(
-            record, "codex", fresh, registry, herdr, reporter, profiles=profiles,
+            record, "codex", fresh, registry, herdr, profiles=profiles,
             codex_resume_id=resume_id, shell_pid=shell_pid,
             verify_started=lambda replacement, _: _verify_started(
                 repository, terminator, replacement, checkout, active, resume_id,

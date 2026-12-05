@@ -141,10 +141,7 @@ def _switch_locked(registry, workspace_id, pane_id, checkout, config, herdr, cho
     if candidates:
         record = finalize_active_run(record, active_runs, checkout, config.database_path,
                                      workspace_id, pane_id, registry, herdr, reporter)
-    if profiles is None:
-        resume_in_pane(record, target, fresh, registry, herdr, reporter)
-    else:
-        resume_in_pane(record, target, fresh, registry, herdr, reporter, profiles=profiles)
+    resume_in_pane(record, target, fresh, registry, herdr, or_new=True, profiles=profiles)
 
 
 def _require_enabled(environment: dict[str, str]) -> None:

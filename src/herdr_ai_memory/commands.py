@@ -323,29 +323,31 @@ def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
                         workspace: str | None = None, project: str | None = None,
                         project_id: str | None = None, *, linked_worktree: bool = False,
                         codex_profiles: CodexProfiles | None = None,
-                        codex_resume_id: str | None = None) -> str:
+                        codex_resume_id: str | None = None, or_new: bool = False) -> str:
     """Build shell-safe AI Memory launch with HERDR_AGENT identity.
 
     Usage example: ``build_agent_command("resume", "feature", "codex")``.
     """
     flag = "--new" if action == "new" else "--workstream"
-    # AI Memory 2.6+ offers a post-run harness menu unless --executable is
-    # explicit (akitaonrails/ai-memory#975). Herdr owns restart/switch, so
-    # the wrapper must exit.
+    # Explicit executable selection also disables the upstream post-run menu.
     argv = ["env", f"HERDR_AGENT={agent}"]
     if codex_resume_id and (agent != "codex" or fresh or action != "resume"):
         raise PluginError("Codex resume ID: expected a Codex resume without Fresh")
+    if or_new and (action != "resume" or codex_resume_id or workspace is None
+                   or (project is None and project_id is None)):
+        raise PluginError("workstream creation on lookup: expected a scoped resume without a native session ID")
     if agent == "codex" and codex_profiles and codex_profiles.home:
         argv.append(f"CODEX_HOME={codex_profiles.home}")
-    argv.extend(["ai-memory", "run", "--executable", HARNESS_EXECUTABLES[agent]])
+    argv.extend(["ai-memory", "run", "--require-server", "--executable", HARNESS_EXECUTABLES[agent]])
     if workspace is not None:
         argv.extend(["--workspace", workspace])
     if project_id is not None:
-        # AI Memory 3.3.0's native-argument delimiter needs the equals form.
         argv.append(f"--project-id={project_id}")
     elif project is not None:
         argv.extend(["--project", project])
     argv.extend([flag, name])
+    if or_new:
+        argv.append("--or-new")
     if fresh and action == "resume":
         argv.append("--fresh")
     argv.append(agent)

@@ -158,79 +158,15 @@ def finalize_active_run(record: LaunchRecord | None, active_runs: list[Workstrea
     return recovered
 
 
-def selectable_workstreams(record: LaunchRecord, runner=subprocess.run,
-                           executable: str = "ai-memory") -> frozenset[str]:
-    """List names ``--workstream`` can select in the recorded checkout today.
-
-    Names are keyed by AI Memory's repository identity, so a workstream created
-    before a remote/branch change may disappear from this listing.
-
-    Usage example: ``selectable_workstreams(record)``.
-    """
-    arguments = [executable, "workstreams", "--limit", "100", "--json"]
-    if record.ai_memory_workspace is not None:
-        arguments.extend(["--workspace", record.ai_memory_workspace])
-    if record.ai_memory_project_id is not None:
-        arguments.append(f"--project-id={record.ai_memory_project_id}")
-    elif record.ai_memory_project is not None:
-        arguments.extend(["--project", record.ai_memory_project])
-    try:
-        result = runner(arguments, cwd=record.checkout_root, check=False,
-                        capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise PluginError(f"ai-memory workstreams {record.checkout_root}: expected listing: {error}") from error
-    if result.returncode != 0:
-        raise PluginError(
-            f"ai-memory workstreams exit {result.returncode}: expected successful listing: "
-            f"{result.stderr.strip()}",
-        )
-    try:
-        rows = json.loads(result.stdout)
-    except json.JSONDecodeError as error:
-        raise PluginError(f"ai-memory workstreams output {result.stdout!r}: expected JSON array") from error
-    if not isinstance(rows, list):
-        raise PluginError(f"ai-memory workstreams output {rows!r}: expected JSON array")
-    names: set[str] = set()
-    for row in rows:
-        name = row.get("name") if isinstance(row, dict) else None
-        if not isinstance(name, str) or not name:
-            raise PluginError(f"ai-memory workstream row {row!r}: expected non-empty name")
-        names.add(name)
-    return frozenset(names)
-
-
-def resume_command(record: LaunchRecord, agent: str, fresh: bool,
-                   *, linked_worktree: bool = False) -> tuple[str, bool]:
-    """Build the launch command, recreating a workstream lost to identity drift.
-
-    AI Memory scopes named workstreams to the repository/worktree fingerprint.
-    When the recorded name is no longer selectable (for example, the agent added
-    an ``origin`` remote in a previous session), ``--workstream`` fails with 404
-    and the agent is not started; ``--new`` re-establishes the name under the
-    current identity instead.
-
-    Usage example: ``resume_command(record, "codex", True)``.
-    """
-    if record.codex_resume_id is not None or record.workstream_name in selectable_workstreams(record):
-        return build_agent_command("resume", record.workstream_name, agent, fresh,
-                                   record.ai_memory_workspace, record.ai_memory_project,
-                                   record.ai_memory_project_id, linked_worktree=linked_worktree,
-                                   codex_profiles=record.codex_profiles,
-                                   codex_resume_id=record.codex_resume_id), False
-    return build_agent_command("new", record.workstream_name, agent, fresh,
-                               record.ai_memory_workspace, record.ai_memory_project,
-                               record.ai_memory_project_id, linked_worktree=linked_worktree,
-                               codex_profiles=record.codex_profiles), True
-
-
 def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
                    registry: LaunchRegistry, herdr: str,
-                   reporter: Callable[[str], None] = print, *,
+                   *, or_new: bool = False,
                    profiles: CodexProfiles | None = None, codex_resume_id: str | None = None,
                    shell_pid: int | None = None, replacing: LaunchRecord | None = None,
                    verify_started: Callable[[LaunchRecord, HerdrClient], None] | None = None) -> LaunchRecord:
     """Resume one workstream with a chosen harness in its recorded pane.
 
+    Permit recreation only for callers that opt in and have a recorded project scope.
     Usage example: ``resume_in_pane(record, "claude", False, registry, "herdr")``.
     """
     client = HerdrClient(herdr, session=registry.session)
@@ -243,26 +179,15 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
     linked_worktree = bool(checkout and checkout.linked)
     if checkout is not None and record.git_repository_id is None:
         replacement = replace(replacement, git_repository_id=checkout.repository_id)
-    try:
-        command, recreated = resume_command(replacement, agent, fresh, linked_worktree=linked_worktree)
-    except PluginError as error:
-        if record.ai_memory_project_id is not None or codex_resume_id is not None:
-            raise
-        reporter(
-            f"Could not confirm '{record.workstream_name}' in the checkout "
-            f"({error}); relaunching with --workstream…",
-        )
-        command, recreated = build_agent_command("resume", record.workstream_name, agent,
-                                                 fresh, record.ai_memory_workspace,
-                                                 record.ai_memory_project,
-                                                 record.ai_memory_project_id,
-                                                 linked_worktree=linked_worktree,
-                                                 codex_profiles=replacement.codex_profiles), False
-    if recreated:
-        reporter(
-            f"Workstream '{record.workstream_name}' left the scope of this checkout "
-            "(repository identity changed); recreating with --new…",
-        )
+    scoped = record.ai_memory_workspace is not None and (
+        record.ai_memory_project is not None or record.ai_memory_project_id is not None
+    )
+    command = build_agent_command(
+        "resume", record.workstream_name, agent, fresh, record.ai_memory_workspace,
+        record.ai_memory_project, record.ai_memory_project_id, linked_worktree=linked_worktree,
+        codex_profiles=replacement.codex_profiles, codex_resume_id=codex_resume_id,
+        or_new=or_new and scoped,
+    )
     if replacement.git_repository_id is not None or record.ai_memory_project_id is not None or shell_pid is not None:
         require_idle_launch(replacement, registry, client, shell_pid=shell_pid)
     if verify_started is not None:
