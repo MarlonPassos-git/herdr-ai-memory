@@ -174,8 +174,8 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
                           codex_profiles=record.codex_profiles if profiles is None else profiles)
     if agent == "codex":
         require_profiles(replacement.codex_profiles)
-    checkout = require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS,
-                                   shell_pid=shell_pid)
+    checkout, shell_pid = require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS,
+                                              shell_pid=shell_pid)
     linked_worktree = bool(checkout and checkout.linked)
     if checkout is not None and record.git_repository_id is None:
         replacement = replace(replacement, git_repository_id=checkout.repository_id)
@@ -188,8 +188,7 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
         codex_profiles=replacement.codex_profiles, codex_resume_id=codex_resume_id,
         or_new=or_new and scoped,
     )
-    if replacement.git_repository_id is not None or record.ai_memory_project_id is not None or shell_pid is not None:
-        require_idle_launch(replacement, registry, client, shell_pid=shell_pid)
+    require_idle_launch(replacement, registry, client, idle_attempts=SHELL_READY_ATTEMPTS, shell_pid=shell_pid)
     if verify_started is not None:
         registry.save(replacement)
     try:
@@ -219,16 +218,16 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
 
 def require_idle_launch(record: LaunchRecord, registry: LaunchRegistry, client: HerdrClient,
                          *, idle_attempts: int = 1, sleeper=None,
-                         shell_pid: int | None = None) -> GitCheckout | None:
-    """Require an owned idle shell; certified handoffs may wait for prompt hooks."""
+                         shell_pid: int | None = None) -> tuple[GitCheckout | None, int]:
+    """Return the Git checkout, if any, and the PID of the launch's certified idle shell."""
     if registry.session and record.herdr_session != registry.session_id:
         raise PluginError("legacy launch: expected live session certification before relaunch")
     root = Path(record.checkout_root)
     checkout = require_checkout(root, record.git_repository_id)
-    require_idle_pane(client, record.workspace_id, record.pane_id, root,
-                      idle_attempts=idle_attempts, sleeper=sleeper, shell_pid=shell_pid,
-                      repository_id=checkout.repository_id if checkout else None)
-    return checkout
+    idle_shell = require_idle_pane(client, record.workspace_id, record.pane_id, root,
+                                  idle_attempts=idle_attempts, sleeper=sleeper, shell_pid=shell_pid,
+                                  repository_id=checkout.repository_id if checkout else None)
+    return checkout, idle_shell
 
 
 def _recorded_workstream(record: LaunchRecord, candidates: list[Workstream]) -> Workstream:

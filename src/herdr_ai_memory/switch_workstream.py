@@ -218,7 +218,7 @@ def _launch_target(record, selection, agent, scope, registry, herdr) -> None:
         resume_in_pane(target, agent, selection.fresh, registry, herdr, replacing=previous)
     else:
         client = HerdrClient(herdr, session=registry.session)
-        checkout = require_idle_launch(target, registry, client)
+        checkout, _ = require_idle_launch(target, registry, client)
         if checkout is not None:
             target = replace(target, git_repository_id=checkout.repository_id)
         command = build_agent_command("new", target.workstream_name, agent,

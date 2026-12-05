@@ -43,8 +43,8 @@ def _is_idle_shell(process_info: dict) -> bool:
 
 def require_idle_pane(client: HerdrClient, workspace_id: str, pane_id: str, checkout: Path,
                        *, idle_attempts: int = 1, sleeper=None, shell_pid: int | None = None,
-                       repository_id: str | None = None) -> None:
-    """Validate the pane on every poll, refusing shell replacement during a handoff."""
+                       repository_id: str | None = None) -> int:
+    """Return the idle shell PID, validating pane and shell identity on every poll."""
     if not isinstance(idle_attempts, int) or idle_attempts < 1:
         raise PluginError(f"idle_attempts {idle_attempts!r}: expected positive integer")
     sleep = time.sleep if sleeper is None else sleeper
@@ -58,7 +58,7 @@ def require_idle_pane(client: HerdrClient, workspace_id: str, pane_id: str, chec
         if _is_idle_shell(info):
             if repository_id is not None:
                 require_checkout(checkout, repository_id, observed=Path(f"/proc/{shell_pid}/cwd"))
-            return
+            return shell_pid
         if attempt + 1 < idle_attempts:
             sleep(SHELL_READY_POLL_SECONDS)
     raise PluginError(f"pane {pane_id!r}: expected idle shell before launch after {idle_attempts} check(s)",

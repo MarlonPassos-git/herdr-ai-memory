@@ -367,7 +367,7 @@ def _restart_agent_pane(selection: Selection, record: LaunchRecord,
     replacement = replace(record, agent=agent, codex_resume_id=None)
     try:
         client = HerdrClient(herdr, session=registry.session)
-        checkout = require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS)
+        checkout, _ = require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS)
         if checkout is not None:
             replacement = replace(replacement, git_repository_id=checkout.repository_id)
         command = build_agent_command("resume", selection.workstream_name or "", agent, True,
