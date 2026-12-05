@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 from .agents import canonical_harness, harness_label
 from .codex_profiles import discover_profiles, prepare_profiles
@@ -16,6 +17,7 @@ from .terminal_input import read_text
 from .worktrees import GitWorktree
 
 NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+_ROW_FIELDS = ("--delimiter=\t", "--with-nth=2..")
 FzfExecutor = Callable[..., subprocess.CompletedProcess[str]]
 BranchValidator = Callable[[str], str | None]
 ConfirmationReader = Callable[[str], str]
@@ -60,12 +62,13 @@ class WorkstreamSelector:
         """Ask only when a Codex destination has no previous launch selection."""
         if selection.codex_profiles is not None:
             return selection
-        if saved is not None:
-            return replace(selection, codex_profiles=saved)
-        if agent != "codex" or self.profiles_home is None:
-            return selection
-        profiles = choose_codex_profiles(self.profiles_home, checkout, executor=self.executor)
-        return Selection("cancel") if profiles is None else replace(selection, codex_profiles=profiles)
+        if saved is None:
+            if agent != "codex" or self.profiles_home is None:
+                return selection
+            saved = choose_codex_profiles(self.profiles_home, checkout, executor=self.executor)
+            if saved is None:
+                return Selection("cancel")
+        return cast(Selection, replace(selection, codex_profiles=saved))
 
     def choose(self, workstreams: list[Workstream], duplicate_check: Callable[[str], bool],
                *, existing_worktrees: tuple[GitWorktree, ...] = ()) -> Selection:
@@ -77,25 +80,26 @@ class WorkstreamSelector:
             )
             if key in {"h", "q"} or row_id is None:
                 return Selection("cancel")
-            if self.switch_mode and key in {"w", "x"}:
-                continue
-            if key == "f":
-                fresh, selected_id = not fresh, row_id
-                continue
-            if key == "a":
-                self.selected_agent, selected_id = self._choose_agent(), row_id
-                continue
-            if key == "w":
-                worktree, selected_id = not worktree, row_id
-                continue
-            if row_id.startswith("__worktree_"):
-                if key in {"enter", "l"}:
-                    for index, item in enumerate(existing_worktrees):
-                        if row_id == f"__worktree_{index}":
-                            return Selection("open_worktree", checkout_root=item.checkout.root)
-                    raise PluginError(f"selected row {row_id!r}: expected a listed Git worktree")
-                if key != "n":
+            match key:
+                case "w" | "x" if self.switch_mode:
                     continue
+                case "f":
+                    fresh, selected_id = not fresh, row_id
+                    continue
+                case "a":
+                    self.selected_agent, selected_id = self._choose_agent(), row_id
+                    continue
+                case "w":
+                    worktree, selected_id = not worktree, row_id
+                    continue
+            if row_id.startswith("__worktree_"):
+                match key:
+                    case "enter" | "l":
+                        return _select_existing_worktree(row_id, existing_worktrees)
+                    case "n":
+                        pass
+                    case _:
+                        continue
             selection = self._selection_for_row(
                 key, row_id, workstreams, fresh, worktree, duplicate_check, self.selected_agent,
             )
@@ -210,6 +214,13 @@ class _ProfileChoiceCancelled(Exception):
     pass
 
 
+def _select_existing_worktree(row_id: str, worktrees: tuple[GitWorktree, ...]) -> Selection:
+    for index, worktree in enumerate(worktrees):
+        if row_id == f"__worktree_{index}":
+            return Selection("open_worktree", checkout_root=worktree.checkout.root)
+    raise PluginError(f"selected row {row_id!r}: expected a listed Git worktree")
+
+
 def choose_codex_profiles(home: Path, checkout: Path, current: CodexProfiles | None = None,
                           executor: FzfExecutor = subprocess.run) -> CodexProfiles | None:
     """Select installed profiles, returning an empty selection for Default."""
@@ -242,7 +253,7 @@ def choose_codex_profiles(home: Path, checkout: Path, current: CodexProfiles | N
 
 def _profile_fzf(lines: list[str], executor: FzfExecutor, position: int) -> tuple[str, str]:
     arguments = [
-        "fzf", "--disabled", "--no-multi", "--layout=reverse", "--delimiter=\t", "--with-nth=2..",
+        "fzf", "--disabled", "--no-multi", "--layout=reverse", *_ROW_FIELDS,
         "--prompt=Codex profiles> ",
         "--header=j/k navigate · Space marks · Enter confirms · none marked uses Default · Esc cancels",
         "--expect=space,enter", "--bind=j:down,k:up,g:first,G:last,h:abort,q:abort,esc:abort",
@@ -341,7 +352,7 @@ def fzf_arguments(fresh: bool = True, row_position: int | None = None,
                     f"+rebind({keys})+unbind(esc)")
     start_action = "start:unbind(esc)" if row_position is None else f"start:pos({row_position})+unbind(esc)"
     return [
-        "fzf", "--ansi", "--disabled", "--delimiter=\t", "--with-nth=2..",
+        "fzf", "--ansi", "--disabled", *_ROW_FIELDS,
         "--prompt=Workstreams> ", f"--header={normal_footer}", f"--expect={expected}",
         "--bind=j:down,k:up", f"--bind={enter_search}",
         f"--bind={leave_search}", f"--bind={start_action}",
@@ -351,7 +362,7 @@ def fzf_arguments(fresh: bool = True, row_position: int | None = None,
 def agent_fzf_arguments(row_position: int) -> list[str]:
     """Return fzf argv for explicit agent choice; example: ``agent_fzf_arguments(1)``."""
     return [
-        "fzf", "--ansi", "--disabled", "--delimiter=\t", "--with-nth=2..",
+        "fzf", "--ansi", "--disabled", *_ROW_FIELDS,
         "--prompt=Agent> ", "--header=Choose agent · j/k navigate · Enter confirms · q cancels",
         "--bind=j:down,k:up,q:abort", f"--bind=start:pos({row_position})",
     ]

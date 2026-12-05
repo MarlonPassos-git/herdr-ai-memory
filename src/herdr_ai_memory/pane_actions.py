@@ -6,6 +6,7 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 from .ai_memory_api import AiMemoryRunClient
 from .codex_profiles import require_profiles
@@ -149,7 +150,7 @@ def finalize_active_run(record: LaunchRecord | None, active_runs: list[Workstrea
     """
     candidates = record_candidates(record, active_runs)
     client, procfs = HerdrClient(herdr, session=registry.session), ProcfsInspector()
-    workstream = (_recorded_workstream(record, candidates) if record is not None
+    workstream = (_recorded_workstream(candidates) if record is not None
                   else _active_workspace_workstream(candidates, workspace_id, checkout,
                                                     client, procfs))
     terminator = _run_terminator(client, procfs, database_path, registry, reporter)
@@ -173,15 +174,17 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
     Usage example: ``resume_in_pane(record, "claude", False, registry, "herdr")``.
     """
     client = HerdrClient(herdr, session=registry.session)
-    replacement = replace(record, agent=agent, codex_resume_id=codex_resume_id,
-                          codex_profiles=record.codex_profiles if profiles is None else profiles)
+    replacement = cast(LaunchRecord, replace(
+        record, agent=agent, codex_resume_id=codex_resume_id,
+        codex_profiles=record.codex_profiles if profiles is None else profiles,
+    ))
     if agent == "codex":
         require_profiles(replacement.codex_profiles)
     checkout, shell_pid = require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS,
                                               shell_pid=shell_pid)
     linked_worktree = bool(checkout and checkout.linked)
     if checkout is not None and record.git_repository_id is None:
-        replacement = replace(replacement, git_repository_id=checkout.repository_id)
+        replacement = cast(LaunchRecord, replace(replacement, git_repository_id=checkout.repository_id))
     scoped = record.ai_memory_workspace is not None and (
         record.ai_memory_project is not None or record.ai_memory_project_id is not None
     )
@@ -192,6 +195,13 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
         or_new=or_new and scoped,
     )
     require_idle_launch(replacement, registry, client, idle_attempts=SHELL_READY_ATTEMPTS, shell_pid=shell_pid)
+    _submit_relaunch(client, registry, record, replacement, command, shell_pid, replacing, verify_started)
+    prior = replacing or record
+    report_launch(client, replacement, previous_profiles=prior.codex_profiles)
+    return replacement
+
+
+def _submit_relaunch(client, registry, record, replacement, command, shell_pid, replacing, verify_started):
     if verify_started is not None:
         registry.save(replacement)
     try:
@@ -214,9 +224,6 @@ def resume_in_pane(record: LaunchRecord, agent: str, fresh: bool,
             registry.save(replacement)
         else:
             registry.save(replacement, replacing=replacing)
-    prior = replacing or record
-    report_launch(client, replacement, previous_profiles=prior.codex_profiles)
-    return replacement
 
 
 def require_idle_launch(record: LaunchRecord, registry: LaunchRegistry, client: HerdrClient,
@@ -233,7 +240,7 @@ def require_idle_launch(record: LaunchRecord, registry: LaunchRegistry, client: 
     return checkout, idle_shell
 
 
-def _recorded_workstream(record: LaunchRecord, candidates: list[Workstream]) -> Workstream:
+def _recorded_workstream(candidates: list[Workstream]) -> Workstream:
     if len(candidates) != 1:
         names = [(run.workspace_name, run.name) for run in candidates]
         raise PluginError(f"recorded managed runs {names!r}: expected exactly one active identity")

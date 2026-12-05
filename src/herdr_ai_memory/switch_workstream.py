@@ -3,6 +3,7 @@
 import os
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 from .agents import resolve_picker_harnesses
 from .codex_profiles import codex_home, require_profiles
@@ -215,10 +216,12 @@ def _require_target(selection: Selection, scope: ProjectScope, repository,
 
 
 def _launch_target(record, selection, agent, scope, registry, herdr) -> None:
-    target = replace(record, workstream_name=selection.workstream_name, agent=agent,
-                     ai_memory_workspace=scope.workspace, ai_memory_project=scope.project,
-                     ai_memory_project_id=scope.project_id, codex_profiles=selection.codex_profiles,
-                     codex_resume_id=None)
+    target = cast(LaunchRecord, replace(
+        record, workstream_name=selection.workstream_name, agent=agent,
+        ai_memory_workspace=scope.workspace, ai_memory_project=scope.project,
+        ai_memory_project_id=scope.project_id, codex_profiles=selection.codex_profiles,
+        codex_resume_id=None,
+    ))
     previous = record if record.workstream_name != target.workstream_name else None
     if selection.action == "resume":
         resume_in_pane(target, agent, selection.fresh, registry, herdr, replacing=previous)

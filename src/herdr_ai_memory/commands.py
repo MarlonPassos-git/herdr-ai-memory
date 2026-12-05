@@ -339,12 +339,7 @@ def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
     if agent == "codex" and codex_profiles and codex_profiles.home:
         argv.append(f"CODEX_HOME={codex_profiles.home}")
     argv.extend(["ai-memory", "run", "--require-server", "--executable", HARNESS_EXECUTABLES[agent]])
-    if workspace is not None:
-        argv.extend(["--workspace", workspace])
-    if project_id is not None:
-        argv.append(f"--project-id={project_id}")
-    elif project is not None:
-        argv.extend(["--project", project])
+    argv.extend(_launch_scope_arguments(workspace, project, project_id))
     argv.extend([flag, name])
     if or_new:
         argv.append("--or-new")
@@ -353,3 +348,14 @@ def build_agent_command(action: str, name: str, agent: str, fresh: bool = False,
     argv.append(agent)
     argv.extend(codex_arguments(agent, codex_profiles, codex_resume_id, linked_worktree))
     return shlex.join(argv)
+
+
+def _launch_scope_arguments(workspace: str | None, project: str | None, project_id: str | None) -> list[str]:
+    argv = []
+    if workspace is not None:
+        argv.extend(["--workspace", workspace])
+    if project_id is not None:
+        argv.append(f"--project-id={project_id}")
+    elif project is not None:
+        argv.extend(["--project", project])
+    return argv

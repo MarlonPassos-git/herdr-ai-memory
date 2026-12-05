@@ -100,8 +100,8 @@ def discover_worktrees(cwd: Path) -> tuple[GitWorktree, ...]:
     repository_root = _primary_path(entries)
     worktrees = []
     for entry in entries:
-        fields = dict((key, value) for key, _, value in
-                      (field.partition(" ") for field in entry.split("\0")))
+        fields = {key: value for key, _, value in
+                  (field.partition(" ") for field in entry.split("\0"))}
         if "worktree" not in fields or "bare" in fields or "prunable" in fields:
             continue
         try:

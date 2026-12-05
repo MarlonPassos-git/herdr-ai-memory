@@ -6,6 +6,7 @@ import tempfile
 import uuid
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from typing import cast
 
 from .errors import PluginError
 from .locking import file_lock
@@ -43,6 +44,7 @@ class LaunchRegistry:
 
     def __init__(self, path: Path, session: HerdrSession | None = None):
         self.path = path
+        self.lock_path = path.with_suffix(".lock")
         self.session = session
 
     @property
@@ -57,7 +59,7 @@ class LaunchRegistry:
         """
         if self.session and record.herdr_session != self.session_id:
             raise PluginError(f"launch session {record.herdr_session!r}: expected {self.session_id!r}")
-        with file_lock(self.path.with_suffix(".lock")):
+        with file_lock(self.lock_path):
             current = self._read()
             if replacing is not None:
                 if (replacing not in current or
@@ -101,7 +103,7 @@ class LaunchRegistry:
 
         Usage example: ``registry.remove(Path.cwd(), "feature")``.
         """
-        with file_lock(self.path.with_suffix(".lock")):
+        with file_lock(self.lock_path):
             current = self._read()
             matches = [item for item in current if (item.checkout_root, item.workstream_name)
                        == (str(checkout_root), workstream_name)
@@ -150,8 +152,8 @@ class LaunchRegistry:
         """
         if self.session is None or record.herdr_session is not None:
             raise PluginError("legacy migration: expected unscoped record and explicit session")
-        replacement = replace(record, herdr_session=self.session_id)
-        with file_lock(self.path.with_suffix(".lock")):
+        replacement = cast(LaunchRecord, replace(record, herdr_session=self.session_id))
+        with file_lock(self.lock_path):
             records = self._read()
             if record not in records or any(_record_key(item) == _record_key(replacement) for item in records):
                 raise PluginError("legacy migration: launch changed during certification; retry")
@@ -185,30 +187,38 @@ class LaunchRegistry:
                     value = {**value, "codex_profiles": CodexProfiles(**profiles)}
                 records.append(LaunchRecord(**value))
             for record in records:
-                for field in ("workstream_name", "agent", "workspace_id", "pane_id", "checkout_root"):
-                    if not isinstance(getattr(record, field), str) or not getattr(record, field):
-                        raise ValueError(f"{field} {getattr(record, field)!r}: expected non-empty string")
-                for field in ("ai_memory_workspace", "ai_memory_project", "editor_pane_id", "herdr_session",
-                              "ai_memory_project_id", "git_repository_id"):
-                    value = getattr(record, field)
-                    if value is not None and (not isinstance(value, str) or not value):
-                        raise ValueError(f"{field} {value!r}: expected non-empty string or null")
-                if record.herdr_session and not Path(record.herdr_session).is_absolute():
-                    raise ValueError(f"herdr_session {record.herdr_session!r}: expected absolute API socket path")
-                if record.codex_resume_id is not None and (
-                    record.agent != "codex" or not is_codex_session_id(record.codex_resume_id)
-                ):
-                    raise ValueError("codex_resume_id: expected a canonical Codex session UUID")
-                if record.ai_memory_project_id is not None:
-                    if str(uuid.UUID(record.ai_memory_project_id)) != record.ai_memory_project_id:
-                        raise ValueError("ai_memory_project_id: expected canonical UUID")
-                    if not record.ai_memory_workspace or not record.ai_memory_project:
-                        raise ValueError("ai_memory_project_id: expected workspace and project labels")
+                _validate_record(record)
             if len({_record_key(item) for item in records}) != len(records):
                 raise ValueError("expected unique session/checkout/workstream records")
             return records
         except (OSError, ValueError, TypeError) as error:
             raise PluginError(f"launch registry {self.path}: expected valid record list: {error}") from error
+
+
+def _validate_record(record: LaunchRecord) -> None:
+    _validate_record_fields(record)
+    if record.herdr_session and not Path(record.herdr_session).is_absolute():
+        raise ValueError(f"herdr_session {record.herdr_session!r}: expected absolute API socket path")
+    if record.codex_resume_id is not None and (
+        record.agent != "codex" or not is_codex_session_id(record.codex_resume_id)
+    ):
+        raise ValueError("codex_resume_id: expected a canonical Codex session UUID")
+    if record.ai_memory_project_id is not None:
+        if str(uuid.UUID(record.ai_memory_project_id)) != record.ai_memory_project_id:
+            raise ValueError("ai_memory_project_id: expected canonical UUID")
+        if not record.ai_memory_workspace or not record.ai_memory_project:
+            raise ValueError("ai_memory_project_id: expected workspace and project labels")
+
+
+def _validate_record_fields(record: LaunchRecord) -> None:
+    for field in ("workstream_name", "agent", "workspace_id", "pane_id", "checkout_root"):
+        if not isinstance(getattr(record, field), str) or not getattr(record, field):
+            raise ValueError(f"{field} {getattr(record, field)!r}: expected non-empty string")
+    for field in ("ai_memory_workspace", "ai_memory_project", "editor_pane_id", "herdr_session",
+                  "ai_memory_project_id", "git_repository_id"):
+        value = getattr(record, field)
+        if value is not None and (not isinstance(value, str) or not value):
+            raise ValueError(f"{field} {value!r}: expected non-empty string or null")
 
 
 def _record_key(record: LaunchRecord) -> tuple[str | None, str, str, str | None]:

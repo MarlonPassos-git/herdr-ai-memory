@@ -8,6 +8,7 @@ import tempfile
 import uuid
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlsplit, urlunsplit
 
 from .ai_memory_api import AiMemoryRunClient
@@ -64,7 +65,7 @@ def resolve_project_scope(scope: ProjectScope, repository, config_dir: Path, *,
         raise PluginError("project selection: expected exactly one authorized listed project")
     # Retain the requested name as a display/compatibility label. Only the UUID
     # selects the server project; never send both name and ID selectors.
-    resolved = replace(scope, project_id=selected.project_id)
+    resolved = cast(ProjectScope, replace(scope, project_id=selected.project_id))
     repository.list_for(resolved)
     client.list_workstreams(resolved)
     key = _binding_key(scope, client.endpoint)

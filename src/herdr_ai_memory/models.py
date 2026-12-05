@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 CODEX_PROFILE_PREFIX = "herdr-ai-memory-"
-CODEX_PROFILE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
+CODEX_PROFILE_NAME = re.compile(r"\w[\w-]*", re.ASCII)
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 
 

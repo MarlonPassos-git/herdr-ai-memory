@@ -186,40 +186,63 @@ def _execute_selection(selection, workstreams, scope, registry, pane_id: str, ta
     if any(row.name == selection.workstream_name and row.active
            and row.checkout_root in {None, target_cwd} for row in workstreams):
         raise PluginError(f"workstream {selection.workstream_name!r}: run is already active; reopen its session")
-    if record is not None and registry.session and record.herdr_session is None:
-        _require_inactive_legacy_selection(selection, workstreams, target_cwd, registry,
-                                           workspace_id, pane_id, cwd, herdr, database_path)
-        # An explicit inactive selection starts a new scoped launch. Preserve
-        # the legacy record without claiming or reusing its unknown server.
-        record = None
-    if record is not None:
-        if scope.project_id is not None:
-            record = replace(record, ai_memory_workspace=scope.workspace,
-                             ai_memory_project=scope.project, ai_memory_project_id=scope.project_id)
-        from .pane_actions import resume_in_pane
-        resume_in_pane(record, selection.agent or agent, selection.fresh, registry, herdr)
-        HerdrClient(herdr, session=registry.session).focus_workspace(record.workspace_id)
+    if _resume_recorded_selection(selection, workstreams, scope, registry, pane_id,
+                                  workspace_id, cwd, target_cwd, agent, herdr, database_path, record):
         return True
     target_agent = selection.agent or agent
     if selector is not None:
-        saved = None
-        if target_agent == "codex" and selection.action == "resume":
-            saved = ((previously_launched.codex_profiles or CodexProfiles()) if previously_launched
-                     else registry.saved_codex_profiles(target_cwd, selection.workstream_name or "", scope.project_id))
-        selection = selector.prepare_codex_launch(selection, target_agent, target_cwd, saved)
+        selection = _prepare_unrecorded_selection(
+            selector, selection, target_agent, target_cwd, previously_launched, registry, scope,
+        )
         if selection.action == "cancel":
             return True
     if target_agent == "codex":
         require_profiles(selection.codex_profiles)
+    _launch_unrecorded_selection(selection, registry, scope, pane_id, tab_id,
+                                 workspace_id, cwd, target_cwd, agent, herdr, checkout)
+    return True
+
+
+def _resume_recorded_selection(selection, workstreams, scope, registry, pane_id, workspace_id,
+                               cwd, target_cwd, agent, herdr, database_path, record):
+    if record is None:
+        return False
+    if registry.session and record.herdr_session is None:
+        # An explicit inactive selection can start a new scoped launch. Keep
+        # the legacy record with its original, unidentified server.
+        _require_inactive_legacy_selection(selection, workstreams, target_cwd, registry,
+                                           workspace_id, pane_id, cwd, herdr, database_path)
+        return False
+    if scope.project_id is not None:
+        record = replace(record, ai_memory_workspace=scope.workspace,
+                         ai_memory_project=scope.project, ai_memory_project_id=scope.project_id)
+    from .pane_actions import resume_in_pane
+    resume_in_pane(record, selection.agent or agent, selection.fresh, registry, herdr)
+    HerdrClient(herdr, session=registry.session).focus_workspace(record.workspace_id)
+    return True
+
+
+def _launch_unrecorded_selection(selection, registry, scope, pane_id, tab_id, workspace_id,
+                                 cwd, target_cwd, agent, herdr, checkout):
     if selection.worktree_branch is not None:
         _launch_worktree_selection(selection, registry, scope, agent, herdr, checkout)
-        return True
+        return
     if target_cwd != scope.checkout_root:
         _launch_existing_worktree_selection(selection, registry, target_cwd, scope, agent, herdr, checkout)
-        return True
+        return
     _launch_selection(selection, registry, pane_id, tab_id, workspace_id, cwd,
                       scope, agent, herdr, checkout)
-    return True
+
+
+def _prepare_unrecorded_selection(selector, selection, target_agent, target_cwd,
+                                  previously_launched, registry, scope):
+    saved = None
+    if target_agent == "codex" and selection.action == "resume":
+        if previously_launched is not None:
+            saved = previously_launched.codex_profiles or CodexProfiles()
+        else:
+            saved = registry.saved_codex_profiles(target_cwd, selection.workstream_name or "", scope.project_id)
+    return selector.prepare_codex_launch(selection, target_agent, target_cwd, saved)
 
 
 def _require_inactive_legacy_selection(selection: Selection, workstreams, target_cwd: Path,

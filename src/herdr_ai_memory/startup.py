@@ -106,40 +106,17 @@ class StartupRestorer:
             raise PluginError("legacy launch: cannot certify session ownership during cold restore")
         checkout = Path(record.checkout_root)
         git = require_checkout(checkout, record.git_repository_id)
-        repository_id = git.repository_id if git else None
         panes = self.herdr.list_panes(record.workspace_id)
-        agent_pane = _require_pane(panes, record.pane_id, checkout)
+        _require_pane(panes, record.pane_id, checkout)
         editor_pane_id = record.editor_pane_id or self.herdr.neighbor(record.pane_id, "left")
         editor_pane = _require_pane(panes, editor_pane_id, checkout)
         if editor_pane_id != record.editor_pane_id:
             record = replace(record, editor_pane_id=editor_pane_id)
             self.registry.save(record)
 
-        initial_info = self.herdr.process_info(agent_pane["pane_id"])
+        initial_info = self.herdr.process_info(record.pane_id)
         if _is_idle_shell(initial_info):
-            original = record
-            if record.agent == "codex":
-                require_profiles(record.codex_profiles)
-            if record.ai_memory_workspace and record.ai_memory_project:
-                scope = resolve_project_scope(record_scope(record, checkout), self.repository,
-                                               self.registry.path.parent, interactive=False, api=self.api)
-                if scope.project_id != record.ai_memory_project_id:
-                    record = replace(record, ai_memory_project_id=scope.project_id)
-            self._release_stale_run(record, checkout)
-            require_idle_pane(self.herdr, record.workspace_id, record.pane_id, checkout,
-                              idle_attempts=SHELL_READY_ATTEMPTS, shell_pid=initial_info["shell_pid"],
-                              repository_id=repository_id)
-            record = replace(record, git_repository_id=repository_id, codex_resume_id=None)
-            if record != original or record.ai_memory_project_id is not None:
-                self.registry.save(record)
-            command = build_agent_command(
-                "resume", record.workstream_name, record.agent,
-                workspace=record.ai_memory_workspace, project=record.ai_memory_project,
-                project_id=record.ai_memory_project_id, linked_worktree=bool(git and git.linked),
-                codex_profiles=record.codex_profiles,
-            )
-            self.herdr.run(agent_pane["pane_id"], command)
-            report_launch(self.herdr, record)
+            self._resume_idle_agent(record, checkout, git, initial_info["shell_pid"])
         elif record.agent == "codex" and record.codex_profiles and record.codex_profiles.names:
             runs = record_candidates(record, self.repository.active_for_checkout(checkout))
             if len(runs) == 1:
@@ -150,6 +127,32 @@ class StartupRestorer:
             require_idle_pane(self.herdr, record.workspace_id, editor_pane_id, checkout,
                               idle_attempts=SHELL_READY_ATTEMPTS, shell_pid=editor_info.get("shell_pid"))
             self.herdr.run(editor_pane["pane_id"], "nvim .")
+
+    def _resume_idle_agent(self, record, checkout, git, shell_pid):
+        repository_id = git.repository_id if git else None
+        original = record
+        if record.agent == "codex":
+            require_profiles(record.codex_profiles)
+        if record.ai_memory_workspace and record.ai_memory_project:
+            scope = resolve_project_scope(record_scope(record, checkout), self.repository,
+                                           self.registry.path.parent, interactive=False, api=self.api)
+            if scope.project_id != record.ai_memory_project_id:
+                record = replace(record, ai_memory_project_id=scope.project_id)
+        self._release_stale_run(record, checkout)
+        require_idle_pane(self.herdr, record.workspace_id, record.pane_id, checkout,
+                          idle_attempts=SHELL_READY_ATTEMPTS, shell_pid=shell_pid,
+                          repository_id=repository_id)
+        record = replace(record, git_repository_id=repository_id, codex_resume_id=None)
+        if record != original or record.ai_memory_project_id is not None:
+            self.registry.save(record)
+        command = build_agent_command(
+            "resume", record.workstream_name, record.agent,
+            workspace=record.ai_memory_workspace, project=record.ai_memory_project,
+            project_id=record.ai_memory_project_id, linked_worktree=bool(git and git.linked),
+            codex_profiles=record.codex_profiles,
+        )
+        self.herdr.run(record.pane_id, command)
+        report_launch(self.herdr, record)
 
     def _release_stale_run(self, record: LaunchRecord, checkout: Path) -> None:
         if record.ai_memory_workspace and record.ai_memory_project:

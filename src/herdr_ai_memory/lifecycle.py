@@ -4,6 +4,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 from .agents import HARNESS_EXECUTABLES
 from .ai_memory_api import AiMemoryRunClient
@@ -78,6 +79,11 @@ class RunTerminator:
         else:
             self.reporter("Process missing; releasing stale lease…")
         self.api.cancel(identity, endpoint, token)
+        self._finish_termination(workstream, checkout, record, snapshot, retain_launch)
+        self.reporter("Run terminated.")
+        return record
+
+    def _finish_termination(self, workstream, checkout, record, snapshot, retain_launch):
         if not retain_launch:
             self.registry.remove(checkout, workstream.name, record.ai_memory_project_id if record else None)
             if snapshot is not None and record is not None and not _has_profile(record):
@@ -85,8 +91,6 @@ class RunTerminator:
         if record is not None and _has_profile(record) and (snapshot is not None or self._has_idle_pane(record)):
             label = record.workstream_name if retain_launch else None
             self.herdr.report_workstream(record.pane_id, label, profiles=CodexProfiles())
-        self.reporter("Run terminated.")
-        return record
 
     def _has_idle_pane(self, record: LaunchRecord) -> bool:
         """Check the pane still exists before updating metadata for a stale lease."""
@@ -119,7 +123,7 @@ class RunTerminator:
         _verify_checkout_ownership(identity, Path(record.checkout_root))
         if wrapper.pid != parse_local_lease_pid(identity.lease_owner):
             raise PluginError("legacy launch: expected the lease owner's live process")
-        candidate = replace(record, herdr_session=self.registry.session_id)
+        candidate = cast(LaunchRecord, replace(record, herdr_session=self.registry.session_id))
         self._certify(identity, candidate, wrapper)
         return self.registry.claim_legacy(record)
 
@@ -205,7 +209,7 @@ class RunTerminator:
         if index >= len(wrapper.argv) or workstream.project_name is None:
             raise PluginError("project scope: expected database project and ai-memory run arguments")
         project = wrapper.argv[index]
-        candidate = replace(record, ai_memory_project=project)
+        candidate = cast(LaunchRecord, replace(record, ai_memory_project=project))
         # Verify the entire command before passing any recovered scope to the CLI.
         _verify_wrapper(wrapper, workstream.active_run, candidate)
         if project != workstream.project_name and not self.project_verifier(
@@ -348,49 +352,9 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
     if record.ai_memory_project_id is not None and not identity.scope_by_id:
         raise PluginError("process project scope: expected an ID-pinned managed run", code="project_scope_mismatch")
     command = wrapper.argv[1:] if wrapper.argv and Path(wrapper.argv[0]).name == "ai-memory" else ()
-    expected_commands = set() if legacy_profile or record.ai_memory_project_id is not None else {
-        ("run", "--new", record.workstream_name, identity.agent),
-        ("run", "--workstream", record.workstream_name, identity.agent),
-        ("run", "--workstream", record.workstream_name, "--fresh", identity.agent),
-    }
-    if record.ai_memory_workspace is not None:
-        expected_commands.update(_workspace_run_commands(record, identity.agent, named_only=legacy_profile))
     profile_home = (record.codex_profiles.home
                     if identity.agent == "codex" and record.codex_profiles else None)
-    exact_native = bool(profile_home or record.codex_resume_id)
-    if record.codex_resume_id:
-        expected_commands = {argv for argv in expected_commands
-                             if "--workstream" in argv and "--fresh" not in argv}
-    daemon_modes = (False,)
-    if identity.agent == "codex":
-        if exact_native:
-            git = require_checkout(Path(record.checkout_root), record.git_repository_id)
-            daemon_modes = (bool(git and git.linked),)
-        else:
-            # Keep legacy launches with the linked-worktree workaround certifiable.
-            daemon_modes = (False, True)
-    native = [codex_arguments(identity.agent, record.codex_profiles, record.codex_resume_id, linked)
-              for linked in daemon_modes]
-    if legacy_profile:
-        native = [(*suffix[:-2], "--profile", suffix[-1]) for suffix in native]
-    expected_commands = {(*argv, *suffix) for argv in expected_commands for suffix in native}
-    executable = HARNESS_EXECUTABLES.get(identity.agent)
-    if executable is not None:
-        # Keep legacy launches certifiable, but only accept the canonical
-        # executable selected by the plugin; never allow arbitrary paths.
-        explicit = {("run", "--executable", executable, *argv[1:])
-                    for argv in expected_commands}
-        expected_commands = explicit if exact_native else expected_commands | explicit
-        if not legacy_profile:
-            expected_commands = expected_commands | {
-                ("run", "--require-server", *argv[1:]) for argv in explicit
-            }
-            if record.codex_resume_id is None:
-                choices = _workspace_run_commands(record, identity.agent, or_new=True)
-                expected_commands.update(
-                    ("run", "--require-server", "--executable", executable, *argv[1:], *suffix)
-                    for argv in choices for suffix in native
-                )
+    expected_commands = _permitted_wrapper_commands(record, identity.agent, legacy_profile, profile_home)
     if tuple(command) not in expected_commands:
         raise PluginError(
             f"process {wrapper.pid} argv: "
@@ -404,6 +368,59 @@ def _verify_wrapper(wrapper: ProcessSnapshot, identity: ActiveRunIdentity, recor
                           code="checkout_mismatch")
     if wrapper.process_group != wrapper.pid:
         raise PluginError(f"process group {wrapper.process_group}: expected wrapper PID {wrapper.pid}")
+
+
+def _permitted_wrapper_commands(record, agent, legacy_profile, profile_home):
+    expected_commands = set() if legacy_profile or record.ai_memory_project_id is not None else {
+        ("run", "--new", record.workstream_name, agent),
+        ("run", "--workstream", record.workstream_name, agent),
+        ("run", "--workstream", record.workstream_name, "--fresh", agent),
+    }
+    if record.ai_memory_workspace is not None:
+        expected_commands.update(_workspace_run_commands(record, agent, named_only=legacy_profile))
+    exact_native = bool(profile_home or record.codex_resume_id)
+    if record.codex_resume_id:
+        expected_commands = {argv for argv in expected_commands
+                             if "--workstream" in argv and "--fresh" not in argv}
+    native = _native_suffixes(record, agent, legacy_profile, exact_native)
+    expected_commands = {(*argv, *suffix) for argv in expected_commands for suffix in native}
+    return _commands_with_executable(expected_commands, record, agent, native, legacy_profile, exact_native)
+
+
+def _native_suffixes(record, agent, legacy_profile, exact_native):
+    daemon_modes = (False,)
+    if agent == "codex":
+        if exact_native:
+            git = require_checkout(Path(record.checkout_root), record.git_repository_id)
+            daemon_modes = (bool(git and git.linked),)
+        else:
+            # Keep legacy launches with the linked-worktree workaround certifiable.
+            daemon_modes = (False, True)
+    native = [codex_arguments(agent, record.codex_profiles, record.codex_resume_id, linked)
+              for linked in daemon_modes]
+    if legacy_profile:
+        native = [(*suffix[:-2], "--profile", suffix[-1]) for suffix in native]
+    return native
+
+
+def _commands_with_executable(expected_commands, record, agent, native, legacy_profile, exact_native):
+    executable = HARNESS_EXECUTABLES.get(agent)
+    if executable is None:
+        return expected_commands
+    # Keep legacy launches certifiable, but only accept the canonical
+    # executable selected by the plugin; never allow arbitrary paths.
+    explicit = {("run", "--executable", executable, *argv[1:]) for argv in expected_commands}
+    commands = explicit.copy() if exact_native else expected_commands | explicit
+    if legacy_profile:
+        return commands
+    commands.update(("run", "--require-server", *argv[1:]) for argv in explicit)
+    if record.codex_resume_id is None:
+        choices = _workspace_run_commands(record, agent, or_new=True)
+        commands.update(
+            ("run", "--require-server", "--executable", executable, *argv[1:], *suffix)
+            for argv in choices for suffix in native
+        )
+    return commands
 
 
 def _has_profile(record: LaunchRecord) -> bool:

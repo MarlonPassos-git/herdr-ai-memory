@@ -6,7 +6,6 @@ import subprocess
 import tomllib
 import uuid
 from pathlib import Path
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -165,11 +164,11 @@ class AiMemoryRunClient:
         try:
             with self.opener(request, timeout=timeout) as response:
                 payload = response.read()
-        except (HTTPError, URLError, TimeoutError, OSError) as error:
+        except OSError as error:
             raise PluginError(f"AI Memory endpoint {url!r}: expected successful {method}: {error}") from error
         try:
             result = json.loads(payload) if payload else {}
-        except (ValueError, UnicodeError) as error:
+        except ValueError as error:
             raise PluginError(f"AI Memory endpoint {url!r}: expected JSON object") from error
         if not isinstance(result, dict):
             raise PluginError(f"AI Memory endpoint {url!r}: expected JSON object")

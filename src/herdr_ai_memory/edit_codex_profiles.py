@@ -90,21 +90,7 @@ def _edit(environment, chooser, reader, reporter):
                                    AiMemoryRunClient(database_path=config.database_path), registry)
         active = _active_run(repository, record, checkout)
         shell_pid = _shell_pid(client, record, checkout)
-        if active:
-            current = terminator.certify_live(record, active).codex_profiles
-        else:
-            try:
-                require_idle_launch(record, registry, client, shell_pid=shell_pid,
-                                    idle_attempts=SHELL_READY_ATTEMPTS)
-            except PluginError as error:
-                if error.code != "pane_busy":
-                    raise
-                raise PluginError(
-                    "This pane is busy and has no active AI Memory lease. "
-                    "Exit the foreground program, then reopen Edit Codex profiles from this pane.",
-                    code=error.code,
-                ) from error
-            current = record.codex_profiles
+        current = _current_profiles(client, registry, terminator, record, active, shell_pid)
         current = current or CodexProfiles()
         home = Path(current.home) if current.home else codex_home(environment)
         profiles = chooser(home, checkout, current)
@@ -119,19 +105,10 @@ def _edit(environment, chooser, reader, reporter):
         session_id, has_history = _native_session(repository, record, active, checkout)
         can_resume = has_codex_session(home, checkout, session_id)
         fresh = bool((has_history or active) and not can_resume)
-        if fresh:
-            if not confirm("The Codex conversation is unavailable. Apply profiles and start Fresh? [y/N] ", reader):
-                return
-        elif active:
-            if not confirm("Terminate and sync this run, then resume the same Codex conversation "
-                           "with the selected profiles? [y/N] ", reader):
-                return
+        if not _confirm_profile_change(fresh, active, reader):
+            return
 
-        # The panel or lease can change independently of the plugin's checkout lock.
-        if (_codex_record(registry, workspace_id, pane_id, checkout) != record
-                or _active_run(repository, record, checkout) != active
-                or _shell_pid(client, record, checkout) != shell_pid):
-            raise PluginError("Codex launch changed during selection; reopen Edit Codex profiles")
+        _require_same_codex_launch(registry, repository, client, record, active, checkout, shell_pid)
         validate_profiles(profiles, checkout)
         if can_resume and not has_codex_session(home, checkout, session_id):
             raise PluginError("Codex conversation changed during selection; reopen Edit Codex profiles")
@@ -149,6 +126,40 @@ def _edit(environment, chooser, reader, reporter):
                 repository, terminator, replacement, checkout, active, resume_id,
             ),
         )
+
+
+def _current_profiles(client, registry, terminator, record, active, shell_pid):
+    if active:
+        return terminator.certify_live(record, active).codex_profiles
+    try:
+        require_idle_launch(record, registry, client, shell_pid=shell_pid,
+                            idle_attempts=SHELL_READY_ATTEMPTS)
+    except PluginError as error:
+        if error.code != "pane_busy":
+            raise
+        raise PluginError(
+            "This pane is busy and has no active AI Memory lease. "
+            "Exit the foreground program, then reopen Edit Codex profiles from this pane.",
+            code=error.code,
+        ) from error
+    return record.codex_profiles
+
+
+def _confirm_profile_change(fresh, active, reader):
+    if fresh:
+        return confirm("The Codex conversation is unavailable. Apply profiles and start Fresh? [y/N] ", reader)
+    if active:
+        return confirm("Terminate and sync this run, then resume the same Codex conversation "
+                       "with the selected profiles? [y/N] ", reader)
+    return True
+
+
+def _require_same_codex_launch(registry, repository, client, record, active, checkout, shell_pid):
+    # The panel or lease can change independently of the plugin's checkout lock.
+    if (_codex_record(registry, record.workspace_id, record.pane_id, checkout) != record
+            or _active_run(repository, record, checkout) != active
+            or _shell_pid(client, record, checkout) != shell_pid):
+        raise PluginError("Codex launch changed during selection; reopen Edit Codex profiles")
 
 
 def _shell_pid(client, record, checkout):
@@ -184,17 +195,23 @@ def _verify_started(repository, terminator, record, checkout, previous, resume_i
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         row = _active_run(repository, record, checkout)
-        if row and (previous is None or row.active_run.run_id != previous.active_run.run_id):
-            native = row.active_run.native_session_id
-            if resume_id and native and native != resume_id:
-                raise PluginError("Codex reported a different conversation after relaunch")
-            if resume_id is None or native == resume_id:
-                try:
-                    terminator.certify_live(record, row)
-                except PluginError:
-                    # AI Memory acquires its lease before the native child starts.
-                    pass
-                else:
-                    return
+        if row and _is_expected_relaunch(terminator, record, row, previous, resume_id):
+            return
         time.sleep(0.15)
     raise PluginError("Codex relaunch could not be certified in the recorded pane")
+
+
+def _is_expected_relaunch(terminator, record, row, previous, resume_id):
+    if previous is not None and row.active_run.run_id == previous.active_run.run_id:
+        return False
+    native = row.active_run.native_session_id
+    if resume_id is not None and native != resume_id:
+        if native:
+            raise PluginError("Codex reported a different conversation after relaunch")
+        return False
+    try:
+        terminator.certify_live(record, row)
+    except PluginError:
+        # AI Memory acquires its lease before the native child starts.
+        return False
+    return True

@@ -32,6 +32,8 @@ from .sessions import (
 from .startup import StartupRestorer
 
 STARTUP_TIMEOUT = 30
+_CONFIG_NAME = "config.toml"
+_REGISTRY_NAME = "launches.json"
 
 
 @dataclass(frozen=True)
@@ -55,8 +57,8 @@ def launch_terminal(herdr: str, cwd: Path, agent: str | None,
     checkout = resolve_checkout_root(cwd)
     config_dir = plugin_config_dir(herdr, runner)
     with file_lock(config_dir / "locks" / "config.lock"):
-        ensure_config(config_dir / "config.toml")
-        config = load_config(config_dir / "config.toml")
+        ensure_config(config_dir / _CONFIG_NAME)
+        config = load_config(config_dir / _CONFIG_NAME)
     # Never allow an inherited socket to redirect the new headless server.
     env = {key: value for key, value in environment.items()
            if key not in {"HERDR_SOCKET_PATH", "HERDR_SESSION"}}
@@ -81,7 +83,7 @@ def launch_terminal(herdr: str, cwd: Path, agent: str | None,
         client = HerdrClient(herdr, runner, session, env)
         _wait_ready(client)
         print(f"Herdr session: {session.name}", file=sys.stderr)
-        registry = LaunchRegistry(config_dir / "launches.json", session)
+        registry = LaunchRegistry(config_dir / _REGISTRY_NAME, session)
         with file_lock(checkout_lock_path(config_dir, checkout)):
             _prepare_workspace(client, checkout, registry, agent, env, runner, cwd)
     result = runner([herdr, "--session", session.name], cwd=checkout,
@@ -158,7 +160,7 @@ def _select_session(checkout, config_dir, rows, runner, session_name, new_sessio
         if len(matches) != 1:
             raise PluginError(f"session name {session_name!r}: expected an existing session; use --new-session NAME to create one")
         return session_from_row(matches[0])
-    records = LaunchRegistry(config_dir / "launches.json").all()
+    records = LaunchRegistry(config_dir / _REGISTRY_NAME).all()
     identities = {record.herdr_session for record in records if record.checkout_root == str(checkout)}
     if None in identities:
         raise PluginError("legacy launch: cannot locate its Herdr session without a certified live run")
@@ -207,38 +209,49 @@ def _choose(items, label, prompt, runner, *, key, header):
 def _prepare_workspace(client, checkout, registry, agent, environment, runner, source_cwd=None):
     records = [record for record in registry.all() if record.checkout_root == str(checkout)]
     if records:
-        targets = {}
-        for record in records:
-            if record.herdr_session != registry.session_id:
-                raise PluginError("legacy launch: expected a certified Herdr session before reconnecting")
-            panes = client.list_panes(record.workspace_id)
-            _require_pane(panes, record.pane_id, checkout)
-            if record.editor_pane_id:
-                _require_pane(panes, record.editor_pane_id, checkout)
-            targets.setdefault(record.workspace_id, []).append(record)
-        workspace_id = _choose(list(targets),
-                               lambda target: ", ".join(f"{record.workstream_name} ({record.agent})"
-                                                        for record in targets[target]) + f"  [{target}]",
-                               "Herdr workspace> ", runner, key=str,
-                               header=f"Session: {client.session.name} | Checkout: {checkout}\n"
-                                      "Enter: open workspace | Esc: cancel")
-        client.focus_workspace(workspace_id)
-        # A cold hook may defer a name collision. Resolve it in the calling
-        # terminal, then reconcile only this explicitly selected idle launch.
-        for record in records:
-            if record.workspace_id != workspace_id or not record.ai_memory_workspace or not record.ai_memory_project:
-                continue
-            if not _is_idle_shell(client.process_info(record.pane_id)):
-                continue
-            config = load_config(registry.path.parent / "config.toml")
-            repository = WorkstreamRepository(config.database_path)
-            api = AiMemoryRunClient(environment, database_path=config.database_path)
-            scope = resolve_project_scope(record_scope(record, checkout), repository,
-                                           registry.path.parent, api=api)
-            if scope.project_id is not None:
-                record = replace(record, ai_memory_project_id=scope.project_id)
-                StartupRestorer(client, repository, api, ProcfsInspector(), registry).restore_record(record)
+        _reconnect_managed_workspace(client, checkout, registry, environment, runner, records)
         return
+    target = _prepare_initial_target(client, checkout, registry, agent, runner)
+    _open_initial_picker(client, checkout, registry, agent, environment, runner, source_cwd, target)
+
+
+def _reconnect_managed_workspace(client, checkout, registry, environment, runner, records):
+    targets = {}
+    for record in records:
+        if record.herdr_session != registry.session_id:
+            raise PluginError("legacy launch: expected a certified Herdr session before reconnecting")
+        panes = client.list_panes(record.workspace_id)
+        _require_pane(panes, record.pane_id, checkout)
+        if record.editor_pane_id:
+            _require_pane(panes, record.editor_pane_id, checkout)
+        targets.setdefault(record.workspace_id, []).append(record)
+    workspace_id = _choose(list(targets),
+                           lambda target: ", ".join(f"{record.workstream_name} ({record.agent})"
+                                                    for record in targets[target]) + f"  [{target}]",
+                           "Herdr workspace> ", runner, key=str,
+                           header=f"Session: {client.session.name} | Checkout: {checkout}\n"
+                                  "Enter: open workspace | Esc: cancel")
+    client.focus_workspace(workspace_id)
+    for record in targets[workspace_id]:
+        _restore_selected_launch(client, checkout, registry, environment, record)
+
+
+def _restore_selected_launch(client, checkout, registry, environment, record):
+    # Resolve a name collision while the chosen workspace's managed shell is idle.
+    if not record.ai_memory_workspace or not record.ai_memory_project:
+        return
+    if not _is_idle_shell(client.process_info(record.pane_id)):
+        return
+    config = load_config(registry.path.parent / _CONFIG_NAME)
+    repository = WorkstreamRepository(config.database_path)
+    api = AiMemoryRunClient(environment, database_path=config.database_path)
+    scope = resolve_project_scope(record_scope(record, checkout), repository, registry.path.parent, api=api)
+    if scope.project_id is not None:
+        record = replace(record, ai_memory_project_id=scope.project_id)
+        StartupRestorer(client, repository, api, ProcfsInspector(), registry).restore_record(record)
+
+
+def _prepare_initial_target(client, checkout, registry, agent, runner):
     panes = client.list_all_panes()
     candidates = [pane for pane in panes if isinstance(pane.get("cwd"), str)
                   and Path(pane["cwd"]).resolve() == checkout]
@@ -251,20 +264,22 @@ def _prepare_workspace(client, checkout, registry, agent, environment, runner, s
         if len(owned) != 1 or len([pane for pane in candidates if pane.get("workspace_id") == workspace_id]) != 1:
             raise PluginError(f"workspace {workspace_id!r}: expected a managed launch or one checkout shell pane")
         pane = owned[0]
-        target = WorkspaceTarget(workspace_id, pane.get("tab_id", ""), pane["pane_id"])
-    else:
-        # Preflight precedes workspace/layout mutations on the first launch.
-        config = load_config(registry.path.parent / "config.toml")
-        require_executables(agent or config.default_agent, client.executable)
-        require_database(config)
-        response = client.invoke_json(["workspace", "create", "--cwd", str(checkout),
-                                       "--label", checkout.name, "--no-focus"])
-        try:
-            result = response["result"]
-            target = WorkspaceTarget(result["workspace"]["workspace_id"],
-                                     result["tab"]["tab_id"], result["root_pane"]["pane_id"])
-        except (KeyError, TypeError) as error:
-            raise PluginError("Herdr workspace creation: expected workspace, tab, and root pane IDs") from error
+        return WorkspaceTarget(workspace_id, pane.get("tab_id", ""), pane["pane_id"])
+    # Preflight precedes workspace/layout mutations on the first launch.
+    config = load_config(registry.path.parent / _CONFIG_NAME)
+    require_executables(agent or config.default_agent, client.executable)
+    require_database(config)
+    response = client.invoke_json(["workspace", "create", "--cwd", str(checkout),
+                                   "--label", checkout.name, "--no-focus"])
+    try:
+        result = response["result"]
+        return WorkspaceTarget(result["workspace"]["workspace_id"],
+                                 result["tab"]["tab_id"], result["root_pane"]["pane_id"])
+    except (KeyError, TypeError) as error:
+        raise PluginError("Herdr workspace creation: expected workspace, tab, and root pane IDs") from error
+
+
+def _open_initial_picker(client, checkout, registry, agent, environment, runner, source_cwd, target):
     if not all((target.workspace_id, target.tab_id, target.pane_id)):
         raise PluginError(f"Herdr workspace topology {target!r}: expected workspace, tab, and pane IDs")
     client.focus_workspace(target.workspace_id)
@@ -275,7 +290,7 @@ def _prepare_workspace(client, checkout, registry, agent, environment, runner, s
         return
     if not _is_idle_shell(info):
         raise PluginError(f"pane {target.pane_id!r}: expected idle shell for the initial picker")
-    config = load_config(registry.path.parent / "config.toml")
+    config = load_config(registry.path.parent / _CONFIG_NAME)
     require_executables(agent or config.default_agent, client.executable)
     require_database(config)
     token = uuid.uuid4().hex
@@ -324,7 +339,7 @@ def finish_initial_picker(environment: dict[str, str]) -> None:
 
 
 def _migrate_legacy(herdr, checkout, config_dir, database_path, environment, rows):
-    records = [record for record in LaunchRegistry(config_dir / "launches.json").all()
+    records = [record for record in LaunchRegistry(config_dir / _REGISTRY_NAME).all()
                if record.checkout_root == str(checkout) and record.herdr_session is None]
     if not records:
         return
@@ -346,7 +361,7 @@ def _migrate_legacy(herdr, checkout, config_dir, database_path, environment, row
         if len(matches) != 1:
             raise PluginError("legacy launch: expected the live process's unique local Herdr server")
         session = session_from_row(matches[0])
-        registry = LaunchRegistry(config_dir / "launches.json", session)
+        registry = LaunchRegistry(config_dir / _REGISTRY_NAME, session)
         terminator = RunTerminator(HerdrClient(herdr, session=session, environment=environment),
                                   procfs, AiMemoryRunClient(database_path=database_path), registry)
         with file_lock(checkout_lock_path(config_dir, checkout)):

@@ -48,14 +48,8 @@ def _read_text_keys(fd: int, sink, encoding: str) -> str:
     decoder = codecs.getincrementaldecoder(encoding)(errors="replace")
     while True:
         key = read_keypress(fd)
-        if key in {ESCAPE, b"\x03"}:
-            sink.write("\n")
-            sink.flush()
-            raise KeyboardInterrupt
-        if key in {b"\r", b"\n"}:
-            sink.write("\n")
-            sink.flush()
-            return "".join(characters)
+        if key in {ESCAPE, b"\x03", b"\r", b"\n"}:
+            break
         if key == b"\x04":
             raise EOFError
         if key in {b"\x7f", b"\x08"}:
@@ -69,6 +63,11 @@ def _read_text_keys(fd: int, sink, encoding: str) -> str:
                 characters.append(character)
                 sink.write(character)
         sink.flush()
+    sink.write("\n")
+    sink.flush()
+    if key in {ESCAPE, b"\x03"}:
+        raise KeyboardInterrupt
+    return "".join(characters)
 
 
 def read_keypress(fd: int) -> bytes:

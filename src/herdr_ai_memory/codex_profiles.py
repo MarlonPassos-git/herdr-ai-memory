@@ -20,6 +20,7 @@ from .models import (
 )
 
 _SUFFIX = ".config.toml"
+_OCCUPIED_COMPOSITION = "occupied composition name"
 _REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "ultra")
 
 
@@ -46,7 +47,7 @@ def discover_profiles(home: Path) -> dict[str, Path]:
                 identity = info.st_dev, info.st_ino
                 if not stat.S_ISREG(info.st_mode) or identity in seen or not _read_profile(path):
                     continue
-            except (OSError, UnicodeError, ValueError):
+            except (OSError, ValueError):
                 continue
             seen.add(identity)
             profiles[name] = path
@@ -76,7 +77,7 @@ def prepare_profiles(home: Path, names: tuple[str, ...], *, cwd: Path | None = N
         contents = _encode_profile(merged)
         if _encode_profile(tomllib.loads(contents.decode("utf-8"))) != contents:
             raise ValueError("TOML round trip changed the configuration")
-    except (OSError, UnicodeError, ValueError) as error:
+    except (OSError, ValueError) as error:
         raise PluginError("Codex profiles: could not prepare valid TOML for the selection") from error
     digest = hashlib.sha256(contents).hexdigest()
     managed = len(names) > 1 or bool(inherited)
@@ -87,7 +88,7 @@ def prepare_profiles(home: Path, names: tuple[str, ...], *, cwd: Path | None = N
         try:
             _publish(_snapshot_path(path), contents, lambda existing: existing == contents)
             _publish(path, contents, lambda existing: _matches_composition(contents, existing))
-        except (OSError, UnicodeError, ValueError) as error:
+        except (OSError, ValueError) as error:
             raise PluginError(f"Codex profiles {selection.label!r}: could not save or reuse the composed profile",
                               code="codex_profile_composition_unavailable") from error
     if cwd is not None:
@@ -111,7 +112,7 @@ def require_profiles(selection: CodexProfiles | None, *, unchanged: bool = False
             if hashlib.sha256(contents).hexdigest() != selection.digest:
                 raise ValueError("composition snapshot changed")
             _require_managed_profile(path, contents)
-    except (OSError, UnicodeError, ValueError) as error:
+    except (OSError, ValueError) as error:
         raise PluginError(f"Codex profiles {selection.label!r}: expected available profiles; "
                           "reopen Edit Codex profiles to prepare a new selection") from error
 
@@ -288,7 +289,7 @@ def _require_managed_profile(path: Path, contents: bytes) -> None:
     if _matches_composition(completed, existing):
         return
     if not _matches_composition(contents, existing):
-        raise ValueError("occupied composition name")
+        raise ValueError(_OCCUPIED_COMPOSITION)
     active = tomllib.loads(existing.decode("utf-8"))
     _add_mcp_transports(active, inherited)
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".herdr-ai-memory-") as directory:
@@ -393,7 +394,7 @@ def _publish(path: Path, contents: bytes, matches: Callable[[bytes], bool]) -> N
         pass
     else:
         if not matches(existing):
-            raise ValueError("occupied composition name")
+            raise ValueError(_OCCUPIED_COMPOSITION)
         return
 
     # Linking a complete file publishes it atomically without replacing a user
@@ -406,4 +407,4 @@ def _publish(path: Path, contents: bytes, matches: Callable[[bytes], bool]) -> N
             os.link(handle.name, path)
         except FileExistsError:
             if not matches(_private_contents(path)):
-                raise ValueError("occupied composition name")
+                raise ValueError(_OCCUPIED_COMPOSITION)
