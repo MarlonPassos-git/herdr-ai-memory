@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -316,7 +317,49 @@ def _matches_composition(contents: bytes, existing: bytes) -> bool:
         # The TUI saves the model and explicit reasoning effort together.
         _restore_model_defaults(expected, current)
     _normalize_model_migration(expected, current)
+    _normalize_trust_decisions(expected, current)
     return contents == _encode_profile(_profile_settings(current, keep_animations))
+
+
+def _normalize_trust_decisions(expected: dict, current: dict) -> None:
+    # Codex saves trust decisions into the active profile. Ignore only new
+    # records in the comparison, leaving the saved decisions on disk.
+    _remove_added_records(expected, current, "projects", _is_project_trust)
+    hooks = current.get("hooks")
+    expected_hooks = expected.get("hooks", {})
+    if not isinstance(hooks, dict) or not isinstance(expected_hooks, dict):
+        return
+    if _remove_added_records(expected_hooks, hooks, "state", _is_hook_trust) and not hooks and "hooks" not in expected:
+        del current["hooks"]
+
+
+def _remove_added_records(expected: dict, current: dict, key: str,
+                          matches: Callable[[str, object], bool]) -> bool:
+    original = expected.get(key, {})
+    active = current.get(key)
+    if not isinstance(original, dict) or not isinstance(active, dict):
+        return False
+    added = active.keys() - original.keys()
+    for name in added:
+        if matches(name, active[name]):
+            del active[name]
+    if added and not active and key not in expected:
+        del current[key]
+        return True
+    return False
+
+
+def _is_project_trust(path: str, record: object) -> bool:
+    return Path(path).is_absolute() and record in (
+        {"trust_level": "trusted"}, {"trust_level": "untrusted"},
+    )
+
+
+def _is_hook_trust(identifier: str, record: object) -> bool:
+    if not identifier or not isinstance(record, dict) or record.keys() != {"trusted_hash"}:
+        return False
+    digest = record["trusted_hash"]
+    return isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is not None
 
 
 def _normalize_model_migration(expected: dict, current: dict) -> None:
