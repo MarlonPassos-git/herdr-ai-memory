@@ -264,6 +264,41 @@ enabled = true
         self.assertEqual(restored["model"], "old-model")
         self.assertEqual(restored["model_reasoning_effort"], "high")
 
+    def test_codex_trust_decisions_keep_the_saved_composition_reusable(self):
+        self.write("back", '[mcp_servers.local]\nenabled = true')
+        (self.home / "config.toml").write_text('[mcp_servers.local]\ncommand = "fixture"')
+        selection = self.prepare("back")
+        path = self.derived(selection)
+        saved = path.read_text() + (
+            '\n[projects."/fixture/repo"]\ntrust_level = "trusted"\n'
+            '[hooks.state."/fixture/hooks.json:session_start:0:0"]\n'
+            f'trusted_hash = "sha256:{"a" * 64}"\n'
+        )
+        path.write_text(saved)
+
+        require_profiles(selection)
+        self.assertEqual(self.prepare("back"), selection)
+        self.assertEqual(path.read_text(), saved)
+
+    def test_trust_decisions_do_not_hide_other_profile_changes(self):
+        self.write("back", 'model = "fixture"')
+        self.write("front", '[projects."/fixture/repo"]\ntrust_level = "untrusted"')
+        selection = self.prepare("back", "front")
+        path = self.derived(selection)
+        original = path.read_text()
+        changes = {
+            "changed configured trust": original.replace('"untrusted"', '"trusted"'),
+            "inline hook definition": original + '\n[hooks]\nSessionStart = []\n',
+            "invalid hook state": original + '\n[hooks.state.fixture]\ntrusted_hash = "invalid"\n',
+            "extra project setting": original.replace('"untrusted"', '"untrusted", "extra" = true'),
+        }
+        for scenario, changed in changes.items():
+            with self.subTest(scenario=scenario):
+                path.write_text(changed)
+                with self.assertRaises(PluginError):
+                    require_profiles(selection)
+                self.assertEqual(path.read_text(), changed)
+
     def test_codex_can_migrate_a_model_inherited_from_the_base_config(self):
         (self.home / "config.toml").write_text('model = "old-model"\n')
         self.write("front", '[skills]\nconfig = [{name = "front", enabled = true}]\n')
