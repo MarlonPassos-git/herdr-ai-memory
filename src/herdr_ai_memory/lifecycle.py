@@ -8,7 +8,8 @@ from typing import cast
 
 from .agents import HARNESS_EXECUTABLES
 from .ai_memory_api import AiMemoryRunClient
-from .codex_profiles import codex_home, has_codex_session, prepare_profiles
+from .codex_profiles import codex_home, prepare_profiles
+from .codex_sessions import has_codex_session
 from .commands import codex_arguments
 from .errors import PluginError
 from .models import (

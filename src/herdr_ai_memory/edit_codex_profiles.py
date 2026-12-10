@@ -5,7 +5,8 @@ import time
 from pathlib import Path
 
 from .ai_memory_api import AiMemoryRunClient
-from .codex_profiles import codex_home, has_codex_session, validate_profiles
+from .codex_profiles import codex_home, validate_profiles
+from .codex_sessions import has_codex_session
 from .commands import HerdrClient
 from .config import load_config
 from .confirmation import confirm, read_confirmation_key, wait_for_enter
