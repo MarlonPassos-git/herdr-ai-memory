@@ -25,6 +25,14 @@ class ProcessSnapshot:
     environment: dict[str, str]
 
 
+@dataclass(frozen=True)
+class _ProcessStat:
+    state: bytes
+    parent_pid: int
+    process_group: int
+    start_ticks: str
+
+
 class ProcfsInspector:
     """Inspect Linux `/proc` and signal only validated process groups.
 
@@ -45,20 +53,21 @@ class ProcfsInspector:
         try:
             stat = _process_stat(directory)
             # Zombie keeps proc directory briefly while protected files become unreadable.
-            if stat[2] == "Z":
+            if stat.state == b"Z":
                 return None
-            start_ticks = stat[21]
+            start_ticks = stat.start_ticks
             argv = _nul_values(directory / "cmdline")
             environment = _environment_values(directory / "environ")
             cwd = directory.joinpath("cwd").resolve(strict=True)
-            return ProcessSnapshot(pid, int(stat[3]), int(stat[4]), start_ticks,
-                                   cwd, argv, environment)
-        except FileNotFoundError:
-            return None
-        except (OSError, ValueError, IndexError) as error:
-            if start_ticks is not None and not _same_live_identity(directory, start_ticks):
+            return ProcessSnapshot(pid, stat.parent_pid, stat.process_group, start_ticks, cwd, argv, environment)
+        except (OSError, ValueError) as error:
+            # A live process can lose its cwd or protected metadata independently of stat.
+            exited = (isinstance(error, FileNotFoundError) if start_ticks is None
+                      else not _same_live_identity(directory, start_ticks))
+            if exited:
                 return None
-            raise PluginError(f"process {pid}: expected readable Linux /proc identity: {error}") from error
+            raise PluginError(f"process {pid}: expected readable Linux /proc identity: {error}",
+                              code="procfs_identity_unavailable") from error
 
     def descends_from(self, pid: int, ancestor: int) -> bool:
         """Check ancestry without accepting unreadable or cyclic chains.
@@ -121,11 +130,23 @@ def _nul_values(path: Path) -> tuple[str, ...]:
     return tuple(value.decode(errors="replace") for value in path.read_bytes().split(b"\0") if value)
 
 
-def _process_stat(directory: Path) -> list[str]:
-    """Read proc stat fields; example: ``_process_stat(Path('/proc/1'))``."""
-    stat_path = directory / "stat"
-    content = stat_path.read_text()
-    return content.split()
+def _process_stat(directory: Path) -> _ProcessStat:
+    content = (directory / "stat").read_bytes()
+    pid, opening, rest = content.partition(b" (")
+    # The command name can contain whitespace, parentheses, and non-UTF-8 bytes.
+    _, closing, suffix = rest.rpartition(b") ")
+    fields = suffix.split()
+    if not opening or not closing or pid != directory.name.encode("ascii") or len(fields) < 20:
+        raise ValueError("expected PID, parenthesized command name, and complete process identity in stat")
+
+    # Fields 3–5 and 22 in proc_pid_stat(5), after the PID and command name.
+    state, parent_pid, process_group = fields[:3]
+    start_ticks = fields[19]
+    if len(state) != 1 or not state.isalpha():
+        raise ValueError("expected a single process state letter in stat")
+    if not all(field.isdigit() for field in (parent_pid, process_group, start_ticks)):
+        raise ValueError("expected decimal parent PID, process group, and start ticks in stat")
+    return _ProcessStat(state, int(parent_pid), int(process_group), start_ticks.decode("ascii"))
 
 
 def _same_live_identity(directory: Path, start_ticks: str) -> bool:
@@ -133,11 +154,9 @@ def _same_live_identity(directory: Path, start_ticks: str) -> bool:
         current = _process_stat(directory)
     except FileNotFoundError:
         return False
-    except OSError:
+    except (OSError, ValueError):
         return True
-    if len(current) <= 21:
-        return True
-    return current[2] != "Z" and current[21] == start_ticks
+    return current.state != b"Z" and current.start_ticks == start_ticks
 
 
 def _environment_values(path: Path) -> dict[str, str]:
