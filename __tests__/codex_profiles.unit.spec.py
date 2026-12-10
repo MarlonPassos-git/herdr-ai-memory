@@ -140,6 +140,54 @@ command = "other"
         self.assertEqual(self.prepare("back", "sds"), selection)
         self.assertEqual(tomllib.loads(path.read_text())["model"], "chosen-model")
 
+    def test_profile_can_be_reused_after_codex_saves_fast_mode(self):
+        self.write("chrome-extension", '[mcp_servers.browser]\ncommand = "fixture"')
+        self.write("front", '[plugins."front@local"]\nenabled = true')
+        selection = self.prepare("chrome-extension", "front")
+        path = self.derived(selection)
+        saved = path.read_text() + ('service_tier = "fast"\n'
+                                    '[projects."/fixture/repo"]\ntrust_level = "trusted"\n')
+        path.write_text(saved)
+
+        self.assertEqual(self.prepare("chrome-extension", "front"), selection)
+        require_profiles(selection, unchanged=True)
+        self.assertEqual(path.read_text(), saved)
+
+    def test_profile_can_be_reused_after_codex_changes_or_clears_a_configured_service_tier(self):
+        self.write("chrome-extension", '[mcp_servers.browser]\ncommand = "fixture"')
+        self.write("front", 'service_tier = "fast"')
+        selection = self.prepare("chrome-extension", "front")
+        path = self.derived(selection)
+        original = path.read_text()
+        without_tier = original.replace('"service_tier" = "fast"\n', "")
+        for tier in ('service_tier = "default"\n', 'service_tier = "flex"\n', ""):
+            with self.subTest(tier=tier):
+                saved = without_tier + tier
+                path.write_text(saved)
+
+                require_profiles(selection)
+                self.assertEqual(self.prepare("chrome-extension", "front"), selection)
+                self.assertEqual(path.read_text(), saved)
+
+    def test_service_tier_changes_are_checked_alongside_the_rest_of_the_profile(self):
+        self.write("chrome-extension", '[mcp_servers.browser]\ncommand = "fixture"')
+        self.write("front", '[plugins."front@local"]\nenabled = true')
+        selection = self.prepare("chrome-extension", "front")
+        path = self.derived(selection)
+        original = path.read_text()
+        changes = {
+            "unknown tier": original + 'service_tier = "unknown"\n',
+            "invalid tier type": original + 'service_tier = true\n',
+            "changed MCP server": original.replace('"fixture"', '"other"') + 'service_tier = "fast"\n',
+        }
+        for scenario, changed in changes.items():
+            with self.subTest(scenario=scenario):
+                path.write_text(changed)
+
+                with self.assertRaises(PluginError):
+                    require_profiles(selection)
+                self.assertEqual(path.read_text(), changed)
+
     def test_combination_uses_installed_contents_and_retains_tool_identity(self):
         self.write("sds", """
 model = "locally-edited-model"
@@ -244,6 +292,25 @@ enabled = true
         path.unlink()
         require_profiles(selection)
         self.assertNotIn("tui", tomllib.loads(path.read_text()))
+
+    def test_codex_can_save_a_theme_without_invalidating_the_composition(self):
+        self.write("sds", '[tui]\ntheme = "default"\nanimations = true')
+        self.write("front", 'model_reasoning_effort = "low"')
+        selection = self.prepare("sds", "front")
+        path = self.derived(selection)
+        saved = path.read_text().replace('"default"', '"coldark-cold"')
+        path.write_text(saved)
+
+        require_profiles(selection)
+        self.assertEqual(self.prepare("sds", "front"), selection)
+        self.assertEqual(path.read_text(), saved)
+
+        for invalid in (saved.replace('"coldark-cold"', 'false'), saved.replace('true', 'false')):
+            with self.subTest(invalid=invalid):
+                path.write_text(invalid)
+                with self.assertRaises(PluginError) as failure:
+                    require_profiles(selection)
+                self.assertEqual(failure.exception.code, "codex_profile_selection_unavailable")
 
     def test_codex_model_migration_keeps_the_saved_composition_reusable(self):
         self.write("sds", 'model = "old-model"\nmodel_reasoning_effort = "high"\n')
