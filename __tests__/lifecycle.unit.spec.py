@@ -38,6 +38,7 @@ class FakeProcfs:
                        "AI_MEMORY_WORKSTREAM_ID": "00000000-0000-0000-0000-000000000002",
                        "AI_MEMORY_HOOK_URL": "http://memory.test"}
         self.child = ProcessSnapshot(701, 700, 700, "12", checkout, ("codex",), environment)
+        self.helpers = {}
 
     def snapshot(self, pid):
         """Return fixture snapshots until termination."""
@@ -51,10 +52,13 @@ class FakeProcfs:
         if pid == 701 and not self.agent_alive:
             return None
         return {700: self.wrapper, 701: self.child,
-                100: ProcessSnapshot(100, 1, 100, "1", Path("/"), ("sh",), {})}.get(pid)
+                100: ProcessSnapshot(100, 1, 100, "1", Path("/"), ("sh",), {}),
+                **self.helpers}.get(pid)
 
     def descends_from(self, pid, ancestor):
         """Model exact shell, wrapper, and child ancestry."""
+        if pid != ancestor and pid in self.helpers:
+            return self.descends_from(self.helpers[pid].parent_pid, ancestor)
         return (pid, ancestor) in {(700, 100), (701, 700)} or pid == ancestor
 
     def is_running(self, pid, start_ticks):
@@ -107,6 +111,7 @@ class FakeHerdr:
             return {"pane_id": pane_id, "shell_pid": 900, "foreground_process_group_id": 900,
                     "foreground_processes": []}
         processes = [{"pid": 701}] if self.procfs.agent_alive else []
+        processes.extend({"pid": pid} for pid in self.procfs.helpers)
         return {"pane_id": pane_id, "shell_pid": 100,
                 "foreground_process_group_id": self.procfs.foreground_group,
                 "foreground_processes": processes}
@@ -266,6 +271,33 @@ class LifecycleTests(unittest.TestCase):
                 self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
                 self.assertEqual(len(api.calls), 1)
                 self.assertIsNone(self.registry.find(self.checkout, "feature"))
+
+    def test_default_codex_can_terminate_with_run_bound_helpers(self):
+        procfs = FakeProcfs(self.checkout)
+        procfs.helpers[702] = replace(procfs.child, pid=702, parent_pid=701, argv=("systemd-inhibit",))
+        procfs.helpers[703] = replace(procfs.child, pid=703, parent_pid=702, argv=("sleep", "30"))
+        api = FakeApi()
+        terminator = self.terminator(procfs, api)
+
+        terminator.terminate(self.row, self.checkout, "w1")
+
+        self.assertEqual(terminator.herdr.interrupts, ["w1:p2"])
+        self.assertEqual(api.calls, [(self.row.active_run.run_id, "http://memory.test", None)])
+
+    def test_default_codex_refuses_ambiguous_foreground_children_or_an_unexpected_profile(self):
+        for parent, argv in ((700, ("codex",)), (701, ("codex", "-p", "other"))):
+            with self.subTest(parent=parent, argv=argv):
+                procfs = FakeProcfs(self.checkout)
+                procfs.child = replace(procfs.child, argv=argv)
+                procfs.helpers[702] = replace(procfs.child, pid=702, parent_pid=parent, argv=("sleep", "30"))
+                api = FakeApi()
+                terminator = self.terminator(procfs, api)
+
+                with self.assertRaises(PluginError) as failure:
+                    terminator.terminate(self.row, self.checkout, "w1")
+
+                self.assertEqual(failure.exception.code, "foreground_agent_mismatch")
+                self.assertEqual((terminator.herdr.interrupts, procfs.signals, api.calls), ([], [], []))
 
     def test_no_daemon_does_not_allow_unverified_arguments_or_scope(self):
         commands = (
