@@ -115,7 +115,8 @@ def require_profiles(selection: CodexProfiles | None, *, unchanged: bool = False
             _require_managed_profile(path, contents)
     except (OSError, ValueError) as error:
         raise PluginError(f"Codex profiles {selection.label!r}: expected available profiles; "
-                          "reopen Edit Codex profiles to prepare a new selection") from error
+                          "reopen Edit Codex profiles to prepare a new selection",
+                          code="codex_profile_selection_unavailable") from error
 
 
 def validate_profiles(selection: CodexProfiles, cwd: Path) -> None:
@@ -311,11 +312,19 @@ def _matches_composition(contents: bytes, existing: bytes) -> bool:
     expected, current = (tomllib.loads(value.decode("utf-8")) for value in (contents, existing))
     expected_tui = expected.get("tui", {})
     keep_animations = isinstance(expected_tui, dict) and "animations" in expected_tui
+    current_tui = current.get("tui")
+    if isinstance(expected_tui, dict) and isinstance(current_tui, dict):
+        theme = current_tui.get("theme")
+        if isinstance(theme, str) and theme.strip():
+            _restore_defaults(expected_tui, current_tui, "theme")
     model = current.get("model")
     if (isinstance(model, str) and model and not any(character.isspace() for character in model)
             and current.get("model_reasoning_effort") in _REASONING_EFFORTS):
         # The TUI saves the model and explicit reasoning effort together.
-        _restore_model_defaults(expected, current)
+        _restore_defaults(expected, current, "model", "model_reasoning_effort")
+    # Codex writes or clears its speed selection in the active profile.
+    if current.get("service_tier") in (None, "default", "fast", "flex"):
+        _restore_defaults(expected, current, "service_tier")
     _normalize_model_migration(expected, current)
     _normalize_trust_decisions(expected, current)
     return contents == _encode_profile(_profile_settings(current, keep_animations))
@@ -379,7 +388,7 @@ def _normalize_model_migration(expected: dict, current: dict) -> None:
             return
         if effort != expected.get("model_reasoning_effort") and effort not in _REASONING_EFFORTS:
             return
-        _restore_model_defaults(expected, current)
+        _restore_defaults(expected, current, "model", "model_reasoning_effort")
 
     if "model_migrations" in expected_notice:
         notice["model_migrations"] = expected_notice["model_migrations"]
@@ -389,8 +398,8 @@ def _normalize_model_migration(expected: dict, current: dict) -> None:
             del current["notice"]
 
 
-def _restore_model_defaults(expected: dict, current: dict) -> None:
-    for key in ("model", "model_reasoning_effort"):
+def _restore_defaults(expected: dict, current: dict, *keys: str) -> None:
+    for key in keys:
         if key in expected:
             current[key] = expected[key]
         else:
