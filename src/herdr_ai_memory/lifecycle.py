@@ -469,7 +469,9 @@ def _verified_foreground_child(info: dict, wrapper: ProcessSnapshot, identity: A
     candidates = [_matching_child(value, wrapper, identity, procfs)
                   for value in info.get("foreground_processes", [])]
     matches = [value for value in candidates if value is not None]
-    if _has_profile(record) or record.codex_resume_id:
+    if len(matches) == 1 and not (_has_profile(record) or record.codex_resume_id):
+        return matches[0]
+    if record.agent == "codex":
         # MCP servers and shell tools inherit the run identity. Require one
         # direct Codex child and prove that every other match belongs to it.
         roots = [child for child in matches if child.parent_pid == wrapper.pid]
@@ -479,12 +481,10 @@ def _verified_foreground_child(info: dict, wrapper: ProcessSnapshot, identity: A
                     and all(procfs.descends_from(child.pid, root.pid) for child in matches)
                     and _has_expected_codex_profile(root, record, wrapper)):
                 return root
-        raise PluginError("foreground Codex run: expected one direct agent with the recorded profile",
+        raise PluginError("foreground Codex run: expected one direct agent with the recorded launch options",
                           code="foreground_agent_mismatch")
-    if len(matches) != 1:
-        raise PluginError(f"foreground run matches {len(matches)}: expected exactly one verified agent",
-                          code="foreground_agent_mismatch")
-    return matches[0]
+    raise PluginError(f"foreground run matches {len(matches)}: expected exactly one verified agent",
+                      code="foreground_agent_mismatch")
 
 
 def _is_codex_command(argv: tuple[str, ...]) -> bool:
