@@ -21,7 +21,6 @@ from .models import (
 
 _SUFFIX = ".config.toml"
 _OCCUPIED_COMPOSITION = "occupied composition name"
-_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "ultra")
 
 
 def codex_home(environment: Mapping[str, str] = os.environ) -> Path:
@@ -287,6 +286,11 @@ def _require_managed_profile(path: Path, contents: bytes) -> None:
             raise ValueError("composition changed while restoring its MCP transports")
 
 
+def _is_reasoning_effort(value: object) -> bool:
+    # Codex models advertise their own effort names (e.g. "persistent").
+    return isinstance(value, str) and bool(value.strip())
+
+
 def _matches_composition(contents: bytes, existing: bytes) -> bool:
     if contents == existing:
         return True
@@ -300,7 +304,7 @@ def _matches_composition(contents: bytes, existing: bytes) -> bool:
             _restore_defaults(expected_tui, current_tui, "theme")
     model = current.get("model")
     if (isinstance(model, str) and model and not any(character.isspace() for character in model)
-            and current.get("model_reasoning_effort") in _REASONING_EFFORTS):
+            and _is_reasoning_effort(current.get("model_reasoning_effort"))):
         # The TUI saves the model and explicit reasoning effort together.
         _restore_defaults(expected, current, "model", "model_reasoning_effort")
     # Codex writes or clears its speed selection in the active profile.
@@ -367,7 +371,7 @@ def _normalize_model_migration(expected: dict, current: dict) -> None:
         effort = current.get("model_reasoning_effort")
         if not _is_migrated_model(original, active, migrations):
             return
-        if effort != expected.get("model_reasoning_effort") and effort not in _REASONING_EFFORTS:
+        if effort != expected.get("model_reasoning_effort") and not _is_reasoning_effort(effort):
             return
         _restore_defaults(expected, current, "model", "model_reasoning_effort")
 
