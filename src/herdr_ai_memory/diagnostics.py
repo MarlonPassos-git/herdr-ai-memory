@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
+from .codex_profiles import ProfileConflict
 from .errors import PluginError
 from .locking import file_lock
 
@@ -47,6 +48,8 @@ def record_failure(environment: Mapping[str, str], action: str, error: Exception
         "action": action,
         "code": code if _valid_identifier(code) else fallback,
     }
+    if isinstance(error, ProfileConflict):
+        event["profile_fields"] = sorted(error.fields)
     context = {
         "herdr_session": environment.get("HERDR_SESSION"),
         "workspace_id": workspace_id or _environment_identity(environment, "WORKSPACE"),
@@ -158,6 +161,9 @@ def _group(events: list[dict]) -> list[dict]:
         key = tuple(event.get(field) for field in GROUP_FIELDS)
         fields = dict(zip(GROUP_FIELDS, key))
         group = groups.setdefault(key, {**fields, "count": 0, "first_seen": event["timestamp"]})
+        changed = event.get("profile_fields")
+        if isinstance(changed, list) and changed and all(_valid_identifier(item) for item in changed):
+            group["profile_fields"] = sorted(set(group.get("profile_fields", ())).union(changed))
         group["count"] += 1
         group["last_seen"] = event["timestamp"]
     return list(groups.values())
