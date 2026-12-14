@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from herdr_ai_memory.agents import HARNESS_EXECUTABLES
+from herdr_ai_memory.codex_profiles import prepare_profiles
 from herdr_ai_memory.errors import PluginError
 from herdr_ai_memory.models import ActiveRunIdentity, Workstream
 from herdr_ai_memory.registry import LaunchRecord, LaunchRegistry
@@ -25,7 +26,7 @@ class RecordingHerdrClient:
     def run(self, pane_id, command):
         self.runs.append((pane_id, command))
 
-    def report_workstream(self, pane_id, name):
+    def report_workstream(self, pane_id, name, *, profiles=None):
         self.labels.append((pane_id, name))
 
     def process_info(self, pane_id):
@@ -88,6 +89,35 @@ class RestartFreshFlowTests(unittest.TestCase):
             self.assertEqual(RecordingHerdrClient.runs[0][0], "p1")
             self.assertEqual(RecordingHerdrClient.labels, [("p1", "feature")])
             self.assertIn("--project project --workstream feature --or-new --fresh codex", RecordingHerdrClient.runs[0][1])
+
+    def test_profile_recovery_must_be_approved_before_termination_and_saved_on_relaunch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir, workstream = self.fixtures(root)
+            (root / "a.config.toml").write_text('plugins."example@local".enabled = true')
+            (root / "b.config.toml").write_text('model = "fixture"')
+            profiles = prepare_profiles(root, ("a", "b"))
+            path = root / f"{profiles.identifier}.config.toml"
+            path.write_text(path.read_text().replace("true", "false"))
+            registry = LaunchRegistry(config_dir / "launches.json")
+            record = replace(registry.find(root, "feature"), codex_profiles=profiles)
+            registry.save(record)
+            terminator = Mock()
+            patches = self.flow_patches(root, workstream, terminator)
+            terminator.terminate.return_value = record
+            answers = iter(["y", "n", "y", "y"])
+            env = self.environment(str(config_dir), root)
+            with patches[0], patches[1], patches[2], patches[3], patches[4], patch(
+                    "herdr_ai_memory.codex_profiles.validate_profiles"):
+                self.assertEqual(confirm_restart_fresh(env, lambda _: next(answers)), 0)
+                terminator.terminate.assert_not_called()
+                self.assertEqual(registry.find(root, "feature"), record)
+                self.assertEqual(confirm_restart_fresh(env, lambda _: next(answers)), 0)
+            terminator.terminate.assert_called_once()
+            recovered = registry.find(root, "feature").codex_profiles
+            self.assertNotEqual(recovered.identifier, profiles.identifier)
+            self.assertIn(recovered.identifier, RecordingHerdrClient.runs[0][1])
+            self.assertIn("false", path.read_text())
 
     def test_finalization_failure_never_relaunches(self):
         with tempfile.TemporaryDirectory() as directory:

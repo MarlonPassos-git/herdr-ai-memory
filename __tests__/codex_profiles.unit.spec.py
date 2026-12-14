@@ -11,12 +11,13 @@ from unittest.mock import Mock, patch
 from herdr_ai_memory.codex_profiles import (
     codex_home,
     discover_profiles,
+    interactive_profiles,
     prepare_profiles,
     require_profiles,
 )
 from herdr_ai_memory.errors import PluginError
-from herdr_ai_memory.models import CodexProfiles
-from herdr_ai_memory.selector import choose_codex_profiles
+from herdr_ai_memory.models import CodexProfiles, Selection
+from herdr_ai_memory.selector import WorkstreamSelector, choose_codex_profiles
 
 
 class CodexProfileTests(unittest.TestCase):
@@ -206,7 +207,8 @@ command = "other"
         path = self.derived(selection)
         original = path.read_text()
         changes = {
-            "unknown tier": original + 'service_tier = "unknown"\n',
+            "blank tier": original + 'service_tier = "  "\n',
+            "invalid identifier": original + 'service_tier = "two words"\n',
             "invalid tier type": original + 'service_tier = true\n',
             "changed MCP server": original.replace('"fixture"', '"other"') + 'service_tier = "fast"\n',
         }
@@ -217,6 +219,112 @@ command = "other"
                 with self.assertRaises(PluginError):
                     require_profiles(selection)
                 self.assertEqual(path.read_text(), changed)
+
+    def test_model_and_interface_preferences_can_change_or_be_cleared(self):
+        self.write("front", 'model = "fixture"\nmodel_reasoning_effort = "persistent"')
+        self.write("back", 'plan_mode_reasoning_effort = "high"\npersonality = "friendly"\n'
+                   'service_tier = "fast"\n[tui]\nstatus_line = ["model"]\ntheme = "default"')
+        selection = self.prepare("front", "back")
+        path = self.derived(selection)
+        for saved in ('model = "fixture"', 'model_reasoning_effort = "persistent"',
+                      'service_tier = "priority"', 'service_tier = "future-tier"\n'
+                      'plan_mode_reasoning_effort = "future-effort"\npersonality = "pragmatic"\n'
+                      '[tui]\nstatus_line = ["model", "context"]\nterminal_title = ["project"]\n'
+                      'vim_mode_default = true'):
+            with self.subTest(saved=saved):
+                path.write_text(saved)
+                require_profiles(selection)
+                self.assertEqual(self.prepare("front", "back"), selection)
+                self.assertEqual(path.read_text(), saved)
+
+    def test_invalid_preferences_report_fields_without_values(self):
+        self.write("front", 'model = "fixture"')
+        self.write("back", 'service_tier = "fast"')
+        selection = self.prepare("front", "back")
+        for field, value in (("plan_mode_reasoning_effort", '""'), ("personality", '"invalid"'),
+                             ("tui.vim_mode_default", "1"), ("tui.status_line", '["secret", 1]'),
+                             ("tui.terminal_title", '[""]'), ("model", '"bad name"')):
+            with self.subTest(field=field):
+                self.derived(selection).write_text(f"{field} = {value}")
+                with self.assertRaises(PluginError) as failure:
+                    require_profiles(selection)
+                self.assertIn(field, str(failure.exception))
+                self.assertNotIn(value, str(failure.exception))
+
+    def test_saved_skill_change_requires_confirmation_and_preserves_the_original(self):
+        self.write("front", 'skills.config = [{name = "example", enabled = true}]')
+        self.write("back", 'model = "fixture"')
+        saved = self.prepare("front", "back")
+        path = self.derived(saved)
+        original = path.read_text()
+        edited = original.replace("true", "false") + 'service_tier = "priority"\n'
+        path.write_text(edited)
+        selection = Selection("resume", "feature")
+        picker = WorkstreamSelector(confirm_reader=lambda _: "n")
+        self.assertEqual(picker.prepare_codex_launch(selection, "codex", self.home, saved).action, "cancel")
+        self.assertEqual(list(self.home.glob("herdr-ai-memory-*.config.toml")), [path])
+        prompts = []
+        picker = WorkstreamSelector(confirm_reader=lambda prompt: prompts.append(prompt) or "y")
+        with patch("herdr_ai_memory.codex_profiles.subprocess.run", return_value=Mock(returncode=0)) as run:
+            recovered = picker.prepare_codex_launch(selection, "codex", self.home, saved).codex_profiles
+        self.assertIn("skills.config", prompts[0])
+        self.assertIn(recovered.identifier, run.call_args.args[0])
+        self.assertEqual(recovered.names, saved.names)
+        self.assertEqual(tomllib.loads(self.derived(recovered).read_text()), tomllib.loads(original))
+        self.assertEqual(path.read_text(), edited)
+        with self.derived(recovered).open("a") as handle:
+            handle.write('service_tier = "future"\n')
+        require_profiles(recovered)
+        with self.assertRaises(PluginError):
+            require_profiles(saved)
+
+    def test_reselecting_an_edited_composition_can_restore_plugins(self):
+        self.write("front", 'plugins."example@local".enabled = true')
+        self.write("back", 'model = "fixture"')
+        saved = self.prepare("front", "back")
+        path = self.derived(saved)
+        path.write_text(path.read_text().replace("true", "false"))
+        enter = Mock(return_value=subprocess.CompletedProcess(["fzf"], 0, "enter\nfront\t[x] front\n", ""))
+        with patch("herdr_ai_memory.codex_profiles.subprocess.run", return_value=Mock(returncode=0)):
+            result = choose_codex_profiles(self.home, self.home, saved, enter, confirm_reader=lambda _: "y")
+        self.assertNotEqual(result.identifier, saved.identifier)
+        self.assertIn("true", self.derived(result).read_text())
+        self.assertIn("false", path.read_text())
+
+    def test_preference_and_skill_changes_cannot_mask_sensitive_changes(self):
+        self.write("front", 'skills.config = [{name = "example", enabled = true}]')
+        self.write("back", 'mcp_servers.private.command = "secret"')
+        saved = self.prepare("front", "back")
+        path = self.derived(saved)
+        edited = path.read_text().replace("true", "false") + 'service_tier = "priority"\n'
+        reader = Mock(return_value="y")
+        for field, text in (("mcp_servers", edited.replace("secret", "other")),
+                            ("hooks", edited + "hooks.SessionStart = []"),
+                            ("sandbox_mode", edited + 'sandbox_mode = "danger-full-access"'),
+                            ("approval_policy", edited + 'approval_policy = "never"')):
+            with self.subTest(field=field):
+                path.write_text(text)
+                with self.assertRaises(PluginError) as failure:
+                    interactive_profiles(saved, self.home, reader)
+                reader.assert_not_called()
+                self.assertIn(field, str(failure.exception))
+                self.assertNotIn("private", str(failure.exception))
+                self.assertNotIn("secret", str(failure.exception))
+                self.assertEqual(path.read_text(), text)
+
+    def test_recovery_rechecks_for_other_changes_during_confirmation(self):
+        self.write("front", 'plugins."example@local".enabled = true')
+        self.write("back", 'model = "fixture"')
+        saved = self.prepare("front", "back")
+        path = self.derived(saved)
+        path.write_text(path.read_text().replace("true", "false"))
+
+        def confirm(_):
+            path.write_text(path.read_text() + 'approval_policy = "never"')
+            return "y"
+
+        with self.assertRaisesRegex(PluginError, "approval_policy"):
+            interactive_profiles(saved, self.home, confirm)
 
     def test_combination_uses_installed_contents_and_retains_tool_identity(self):
         self.write("sds", """
@@ -305,6 +413,9 @@ enabled = true
         with self.assertRaises(PluginError):
             require_profiles(selection)
         self.assertEqual(path.read_text(), 'model = "user-edit"')
+        path.write_text("")
+        with self.assertRaises(PluginError):
+            require_profiles(selection)
 
     def test_codex_tui_state_keeps_the_saved_composition_reusable(self):
         primary = self.write("sds", 'model = "one"\n')
