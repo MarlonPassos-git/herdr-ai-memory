@@ -140,6 +140,36 @@ command = "other"
         self.assertEqual(self.prepare("back", "sds"), selection)
         self.assertEqual(tomllib.loads(path.read_text())["model"], "chosen-model")
 
+    def test_profile_preserves_model_specific_reasoning_effort(self):
+        self.write("front", 'model = "fixture"\nmodel_reasoning_effort = "low"')
+        self.write("svelte", '[mcp_servers.local]\ncommand = "server"')
+        selection = self.prepare("front", "svelte")
+        path = self.derived(selection)
+        original = path.read_text()
+        for effort in ("persistent", "future-effort"):
+            with self.subTest(effort=effort):
+                saved = original.replace('"low"', f'"{effort}"')
+                path.write_text(saved)
+                require_profiles(selection, unchanged=True)
+                self.assertEqual(self.prepare("front", "svelte"), selection)
+                self.assertEqual(path.read_text(), saved)
+
+    def test_saved_effort_must_be_valid_and_cannot_mask_other_changes(self):
+        self.write("front", 'model = "fixture"')
+        self.write("svelte", '[mcp_servers.local]\ncommand = "server"')
+        selection = self.prepare("front", "svelte")
+        path = self.derived(selection)
+        original = path.read_text()
+        for value in ('""', '"   "', 'true', '"persistent"'):
+            with self.subTest(value=value):
+                edited = original + f'model_reasoning_effort = {value}\n'
+                if value == '"persistent"':
+                    edited = edited.replace('"server"', '"other"')
+                path.write_text(edited)
+                with self.assertRaises(PluginError):
+                    require_profiles(selection)
+                self.assertEqual(path.read_text(), edited)
+
     def test_profile_can_be_reused_after_codex_saves_fast_mode(self):
         self.write("chrome-extension", '[mcp_servers.browser]\ncommand = "fixture"')
         self.write("front", '[plugins."front@local"]\nenabled = true')
