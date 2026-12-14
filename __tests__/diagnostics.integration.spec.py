@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from herdr_ai_memory.codex_profiles import prepare_profiles, require_profiles
 from herdr_ai_memory.diagnostics import (
     record_failure,
     state_directory,
@@ -51,6 +52,24 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(second["failures"][0]["code"], "missing_active_run")
         self.assertNotEqual(second["last_event_id"], first["last_event_id"])
         self.assertEqual(self.summary(), second)
+
+    def test_profile_conflicts_report_only_schema_fields_in_events_and_summary(self):
+        home = Path(self.environment["XDG_STATE_HOME"])
+        (home / "a.config.toml").write_text('mcp_servers.private.command = "original"')
+        (home / "b.config.toml").write_text('model = "fixture"')
+        profiles = prepare_profiles(home, ("a", "b"))
+        path = home / f"{profiles.identifier}.config.toml"
+        path.write_text('mcp_servers.private.command = "secret"\nprivate_key = "secret"')
+        with self.assertRaises(PluginError) as failure:
+            require_profiles(profiles)
+        record_failure(self.environment, "startup_restore", failure.exception)
+
+        event = json.loads((self.directory / "events.jsonl").read_text())
+        summary = self.summary()
+        for item in (event, summary["failures"][0]):
+            self.assertEqual(item["profile_fields"], ["mcp_servers", "other"])
+            self.assertNotIn("private", str(item))
+            self.assertNotIn("secret", str(item))
 
     def test_summary_recovers_when_rotation_removes_its_cursor(self):
         with patch("herdr_ai_memory.diagnostics.MAX_LOG_BYTES", 280):
