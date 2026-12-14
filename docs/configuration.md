@@ -80,9 +80,19 @@ profiles that inherit an MCP server's `command` or `url` from `config.toml`
 use a private, content-addressed profile in the same Codex home. Including
 the inherited transport lets Codex save settings such as the default model
 to that profile. The reserved name starts with `herdr-ai-memory-`. The plugin
-keeps a private snapshot to verify the profile after Codex writes interface
-preferences, saves a model with its reasoning effort, or records a model
-migration. Keep both files while a saved launch may reuse the selection.
+keeps a private snapshot to verify the profile. Keep both files while a saved
+launch may reuse the selection.
+
+Codex can change the service tier, reasoning effort (including plan mode),
+personality, theme, status line, terminal title and Vim default. Model-specific
+tier and effort identifiers can change without a plugin update. A replacement
+model needs an explicit effort or a recorded migration. Clearing an effort
+while keeping the same model is supported.
+
+The plugin checks other settings independently. Changes to MCP commands,
+sandbox policy, approval policy or hook definitions block reuse even when
+preferences also changed. See [profile recovery](commands.md#codex-profiles)
+for skill and plugin conflicts.
 
 ## Workstream names and Codex profiles on pane borders
 

@@ -98,7 +98,9 @@ The plugin records command failures in
 Each entry contains a timestamp, action, diagnostic code, and any known Herdr
 session, workspace, pane, or workstream identifiers. The log keeps four
 generations of up to 256 KiB each. Recorded fields are limited to diagnostic
-metadata.
+metadata. For conflicting Codex profiles, `profile_fields` lists recognized
+configuration fields. Unknown fields appear as `other`. Values, paths and
+server names are omitted.
 
 Run `python3 scripts/herdr-ai-memory-diagnostics` from the checkout to refresh
 `summary.json` in that directory. The summary groups failures recorded since

@@ -137,6 +137,14 @@ destination's selection when available and offers the picker for a new Codex
 destination. [Configure the pane border](configuration.md#workstream-names-and-codex-profiles-on-pane-borders)
 to show the selected profiles.
 
+If only skill or plugin settings conflict with a saved composition, an
+interactive launch offers to restore **all settings from the snapshot** in a
+separate private profile. This also resets later model and interface choices
+in that copy. Press `y` to validate the copy with Codex and use it for the
+launch. The edited file stays intact. Declining cancels before any running
+agent is stopped. Automatic startup skips the conflicting launch. Open the
+workstream interactively to review the prompt.
+
 ### Fresh and resume
 
 The picker starts with `Fresh: ON`. In this mode, an available workstream runs
