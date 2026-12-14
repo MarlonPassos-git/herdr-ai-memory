@@ -9,7 +9,12 @@ from pathlib import Path
 from typing import cast
 
 from .agents import canonical_harness, harness_label
-from .codex_profiles import discover_profiles, prepare_profiles
+from .codex_profiles import (
+    ProfileConflict,
+    discover_profiles,
+    interactive_profiles,
+    prepare_profiles,
+)
 from .confirmation import confirm, read_confirmation_key
 from .errors import PluginError
 from .models import CodexProfiles, Selection, Workstream
@@ -59,15 +64,18 @@ class WorkstreamSelector:
 
     def prepare_codex_launch(self, selection: Selection, agent: str, checkout: Path,
                              saved: CodexProfiles | None) -> Selection:
-        """Ask only when a Codex destination has no previous launch selection."""
-        if selection.codex_profiles is not None:
+        """Reuse saved profiles, offering recovery for conflicting skills or plugins."""
+        if selection.codex_profiles is not None or agent != "codex":
+            return selection
+        if saved is not None:
+            saved = interactive_profiles(saved, checkout, self.confirm_reader)
+        elif self.profiles_home is not None:
+            saved = choose_codex_profiles(self.profiles_home, checkout, executor=self.executor,
+                                          confirm_reader=self.confirm_reader)
+        else:
             return selection
         if saved is None:
-            if agent != "codex" or self.profiles_home is None:
-                return selection
-            saved = choose_codex_profiles(self.profiles_home, checkout, executor=self.executor)
-            if saved is None:
-                return Selection("cancel")
+            return Selection("cancel")
         return cast(Selection, replace(selection, codex_profiles=saved))
 
     def choose(self, workstreams: list[Workstream], duplicate_check: Callable[[str], bool],
@@ -220,7 +228,8 @@ def _select_existing_worktree(row_id: str, worktrees: tuple[GitWorktree, ...]) -
 
 
 def choose_codex_profiles(home: Path, checkout: Path, current: CodexProfiles | None = None,
-                          executor: FzfExecutor = subprocess.run) -> CodexProfiles | None:
+                          executor: FzfExecutor = subprocess.run, *,
+                          confirm_reader: ConfirmationReader = read_confirmation_key) -> CodexProfiles | None:
     """Select installed profiles, returning an empty selection for Default."""
     catalog = tuple(discover_profiles(home))
     if not catalog:
@@ -245,6 +254,10 @@ def choose_codex_profiles(home: Path, checkout: Path, current: CodexProfiles | N
                 and current.digest == profiles.digest and current.home == profiles.home):
             return current
         return profiles
+    except ProfileConflict as error:
+        if error.selection is None:
+            raise
+        return interactive_profiles(error.selection, checkout, confirm_reader)
     except _ProfileChoiceCancelled:
         return None
 

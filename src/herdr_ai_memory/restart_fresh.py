@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-from .codex_profiles import require_profiles
+from .codex_profiles import interactive_profiles
 from .config import load_config
 from .confirmation import confirm, read_confirmation_key, wait_for_enter
 from .database import WorkstreamRepository
@@ -46,7 +46,7 @@ def confirm_restart_fresh(environment: dict[str, str] | None = None,
     if not confirm("Restart AI Agent Fresh? [y/N] ", reader):
         return 0
     try:
-        _restart_confirmed_run(env, reporter)
+        _restart_confirmed_run(env, reporter, reader)
         return 0
     except (PluginError, OSError) as error:
         record_failure(env, "restart_fresh", error)
@@ -62,7 +62,7 @@ def _require_enabled(environment: dict[str, str]) -> None:
     raise PluginError("restart_fresh_action.enabled false: expected true")
 
 
-def _restart_confirmed_run(environment: dict[str, str], reporter) -> None:
+def _restart_confirmed_run(environment: dict[str, str], reporter, reader) -> None:
     workspace_id, _, pane_id, checkout = confirmation_context(environment)
     config_path = Path(environment["HERDR_PLUGIN_CONFIG_DIR"]) / "config.toml"
     config = load_config(config_path)
@@ -71,13 +71,16 @@ def _restart_confirmed_run(environment: dict[str, str], reporter) -> None:
     herdr = herdr_executable(environment)
     registry = LaunchRegistry(config_path.parent / "launches.json", session_context(herdr, environment))
     with file_lock(checkout_lock_path(config_path.parent, checkout)):
-        _restart_locked(registry, workspace_id, pane_id, checkout, config, herdr, reporter)
+        _restart_locked(registry, workspace_id, pane_id, checkout, config, herdr, reporter, reader)
 
 
-def _restart_locked(registry, workspace_id, pane_id, checkout, config, herdr, reporter) -> None:
+def _restart_locked(registry, workspace_id, pane_id, checkout, config, herdr, reporter, reader) -> None:
     record = workspace_record(registry, workspace_id, pane_id, checkout)
-    if record is not None and record.agent == "codex":
-        require_profiles(record.codex_profiles)
+    profiles = None
+    if record is not None and record.agent == "codex" and record.codex_profiles is not None:
+        profiles = interactive_profiles(record.codex_profiles, checkout, reader)
+        if profiles is None:
+            return
     repository = WorkstreamRepository(config.database_path)
     active_runs = repository.active_for_checkout(checkout)
     if not record_candidates(record, active_runs) and record is not None:
@@ -85,4 +88,4 @@ def _restart_locked(registry, workspace_id, pane_id, checkout, config, herdr, re
     else:
         record = finalize_active_run(record, active_runs, checkout, config.database_path,
                                      workspace_id, pane_id, registry, herdr, reporter)
-    resume_in_pane(record, record.agent, True, registry, herdr, or_new=True)
+    resume_in_pane(record, record.agent, True, registry, herdr, or_new=True, profiles=profiles)

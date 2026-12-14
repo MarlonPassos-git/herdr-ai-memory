@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .agents import HARNESS_EXECUTABLES, canonical_harness, resolve_picker_harnesses
 from .ai_memory_api import AiMemoryRunClient
-from .codex_profiles import codex_home, require_profiles
+from .codex_profiles import codex_home, interactive_profiles, require_profiles
 from .commands import HerdrClient, LayoutBuilder, build_agent_command, report_launch
 from .config import PLUGIN_ID, ensure_config, load_config, plugin_config_dir
 from .confirmation import wait_for_enter
@@ -217,7 +217,13 @@ def _resume_recorded_selection(selection, workstreams, scope, registry, pane_id,
         record = replace(record, ai_memory_workspace=scope.workspace,
                          ai_memory_project=scope.project, ai_memory_project_id=scope.project_id)
     from .pane_actions import resume_in_pane
-    resume_in_pane(record, selection.agent or agent, selection.fresh, registry, herdr)
+    target = selection.agent or agent
+    profiles = record.codex_profiles
+    if target == "codex" and profiles is not None:
+        profiles = interactive_profiles(profiles, target_cwd)
+        if profiles is None:
+            return True
+    resume_in_pane(record, target, selection.fresh, registry, herdr, profiles=profiles)
     HerdrClient(herdr, session=registry.session).focus_workspace(record.workspace_id)
     return True
 
@@ -268,13 +274,16 @@ def _restart_fresh(selection: Selection, workstreams, registry: LaunchRegistry,
     name = selection.workstream_name or ""
     target_agent = selection.agent or agent
     previous = registry.find(cwd, name, scope.project_id if scope is not None else None)
-    if previous is not None and target_agent == "codex":
-        require_profiles(previous.codex_profiles)
+    profiles = None
+    if previous is not None and target_agent == "codex" and previous.codex_profiles is not None:
+        profiles = interactive_profiles(previous.codex_profiles, cwd)
+        if profiles is None:
+            return True
     terminated, record = _termination_result(name, workstreams, cwd, workspace_id,
                                              herdr, registry, database_path, retain_launch=True)
     if not terminated:
         return False
-    fresh_selection = Selection("resume", name, True, target_agent)
+    fresh_selection = Selection("resume", name, True, target_agent, codex_profiles=profiles)
     if record is not None:
         if scope is not None and scope.project_id is not None:
             record = replace(record, ai_memory_workspace=scope.workspace,
@@ -391,8 +400,11 @@ def _launch_at_target(selection: Selection, registry: LaunchRegistry, pane_id: s
 
 def _restart_agent_pane(selection: Selection, record: LaunchRecord,
                         registry: LaunchRegistry, agent: str, herdr: str) -> bool:
-    replacement = replace(record, agent=agent, codex_resume_id=None)
+    replacement = replace(record, agent=agent, codex_resume_id=None,
+                          codex_profiles=selection.codex_profiles or record.codex_profiles)
     try:
+        if agent == "codex":
+            require_profiles(replacement.codex_profiles)
         client = HerdrClient(herdr, session=registry.session)
         checkout, _ = require_idle_launch(record, registry, client, idle_attempts=SHELL_READY_ATTEMPTS)
         if checkout is not None:
@@ -401,7 +413,7 @@ def _restart_agent_pane(selection: Selection, record: LaunchRecord,
                                       record.ai_memory_workspace, record.ai_memory_project,
                                       record.ai_memory_project_id,
                                       linked_worktree=bool(checkout and checkout.linked),
-                                      codex_profiles=record.codex_profiles)
+                                      codex_profiles=replacement.codex_profiles)
         client.run(record.pane_id, command)
         registry.save(replacement)
         report_launch(client, replacement, previous_profiles=record.codex_profiles)

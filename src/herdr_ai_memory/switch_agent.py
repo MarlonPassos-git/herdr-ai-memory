@@ -12,7 +12,7 @@ from .agents import (
     harness_label,
     resolve_picker_harnesses,
 )
-from .codex_profiles import require_profiles
+from .codex_profiles import interactive_profiles, require_profiles
 from .config import load_config
 from .confirmation import confirm, read_confirmation_key, wait_for_enter
 from .database import WorkstreamRepository
@@ -141,13 +141,18 @@ def _switch_locked(registry, workspace_id, pane_id, checkout, config, herdr, cho
         profiles = record.codex_profiles
         if profiles is None:
             profiles = registry.saved_codex_profiles(checkout, record.workstream_name, record.ai_memory_project_id)
-        require_profiles(profiles)
+        if profiles is not None:
+            profiles = interactive_profiles(profiles, checkout, reader)
+            if profiles is None:
+                return
     if candidates:
         prompt = _switch_prompt(record, candidates, current, target, fresh)
         if not confirm(prompt, reader):
             return
     if record is None and not candidates:
         raise PluginError(f"pane {pane_id!r}: expected recorded or certified managed launch")
+    if profiles is not None:
+        require_profiles(profiles)
     if candidates:
         record = finalize_active_run(record, active_runs, checkout, config.database_path,
                                      workspace_id, pane_id, registry, herdr, reporter)

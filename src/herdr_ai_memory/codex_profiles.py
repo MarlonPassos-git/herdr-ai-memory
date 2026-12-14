@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import stat
 import subprocess
 import tempfile
@@ -12,6 +13,7 @@ from collections.abc import Callable, Mapping
 from datetime import date, datetime, time
 from pathlib import Path
 
+from .confirmation import confirm
 from .errors import PluginError
 from .models import (
     CODEX_PROFILE_PREFIX,
@@ -21,6 +23,29 @@ from .models import (
 
 _SUFFIX = ".config.toml"
 _OCCUPIED_COMPOSITION = "occupied composition name"
+
+
+# Only schema keys may appear in diagnostics. Dynamic identifiers such as
+# server names, skill paths and environment variables stay private.
+_PROFILE_FIELDS = frozenset({
+    "model", "model_provider", "model_providers", "model_reasoning_effort", "plan_mode_reasoning_effort",
+    "service_tier", "personality", "mcp_servers", "plugins", "skills", "skills.config", "hooks",
+    "projects", "approval_policy", "sandbox_mode", "sandbox_workspace_write", "permissions", "features",
+    "agents", "tools", "notice", "notice.model_migrations", "tui", "tui.status_line", "tui.terminal_title",
+    "tui.theme", "tui.vim_mode_default", "tui.animations", "tui.screen_reader_detection_done",
+    "tui.model_availability_nux",
+})
+
+
+class ProfileConflict(PluginError):
+    """A private profile differs from its verified configuration."""
+
+    selection: CodexProfiles | None = None
+
+    def __init__(self, fields: set[str]):
+        self.fields = {field if field in _PROFILE_FIELDS else "other" for field in fields}
+        super().__init__(f"Codex profile changed: {', '.join(sorted(self.fields))}; "
+                         "expected the saved settings", code="codex_profile_selection_unavailable")
 
 
 def codex_home(environment: Mapping[str, str] = os.environ) -> Path:
@@ -78,21 +103,74 @@ def prepare_profiles(home: Path, names: tuple[str, ...], *, cwd: Path | None = N
             raise ValueError("TOML round trip changed the configuration")
     except (OSError, ValueError) as error:
         raise PluginError("Codex profiles: could not prepare valid TOML for the selection") from error
-    digest = hashlib.sha256(contents).hexdigest()
-    managed = len(names) > 1 or bool(inherited)
-    identifier = CODEX_PROFILE_PREFIX + digest if managed else names[0]
-    selection = CodexProfiles(names, identifier, digest, str(home))
-    if managed:
-        path = home / (identifier + _SUFFIX)
-        try:
-            _publish(_snapshot_path(path), contents, lambda existing: existing == contents)
-            _publish(path, contents, lambda existing: _matches_composition(contents, existing))
-        except (OSError, ValueError) as error:
-            raise PluginError(f"Codex profiles {selection.label!r}: could not save or reuse the composed profile",
-                              code="codex_profile_composition_unavailable") from error
+    if len(names) > 1 or inherited:
+        selection = _save_composition(home, names, contents)
+    else:
+        selection = CodexProfiles(names, names[0], hashlib.sha256(contents).hexdigest(), str(home))
     if cwd is not None:
         validate_profiles(selection, cwd)
     return selection
+
+
+def _save_composition(home: Path, names: tuple[str, ...], contents: bytes) -> CodexProfiles:
+    digest = hashlib.sha256(contents).hexdigest()
+    selection = CodexProfiles(names, CODEX_PROFILE_PREFIX + digest, digest, str(home))
+    path = home / (selection.identifier + _SUFFIX)
+    try:
+        _publish(_snapshot_path(path), contents, lambda existing: existing == contents)
+        _publish(path, contents, lambda existing: _check_composition(contents, existing))
+    except ProfileConflict as error:
+        error.selection = selection
+        error.code = "codex_profile_composition_unavailable"
+        raise
+    except (OSError, ValueError) as error:
+        raise PluginError(f"Codex profiles {selection.label!r}: could not save or reuse the composed profile",
+                          code="codex_profile_composition_unavailable") from error
+    return selection
+
+
+def interactive_profiles(selection: CodexProfiles, cwd: Path,
+                         reader: Callable[[str], str] | None = None) -> CodexProfiles | None:
+    """Return a checked selection, or None if the user declines a separate restored copy."""
+    try:
+        require_profiles(selection)
+        return selection
+    except ProfileConflict as error:
+        if not error.fields <= {"skills", "skills.config", "plugins"}:
+            raise
+        if not confirm(f"{error}. Restore all saved settings in a separate profile "
+                       "and leave the edited file intact? [y/N] ", reader):
+            return None
+        approved = error.fields
+
+    # The file may have changed while the confirmation was open.
+    try:
+        require_profiles(selection)
+        return selection
+    except ProfileConflict as error:
+        if error.fields != approved:
+            raise
+    home = Path(selection.home)
+    path = home / (selection.identifier + _SUFFIX)
+    try:
+        contents = _verified_snapshot(path, selection.digest)
+        config = tomllib.loads(contents.decode("utf-8"))
+        _add_mcp_transports(config, _inherited_mcp_transports(home, config))
+    except (OSError, ValueError) as error:
+        raise PluginError("Codex profiles: could not verify the saved snapshot",
+                          code="codex_profile_selection_unavailable") from error
+    # Distinguish the restored copy from the occupied content-addressed path.
+    restored = f"# Restored copy {secrets.token_hex(16)}\n".encode() + _encode_profile(config)
+    result = _save_composition(home, selection.names, restored)
+    validate_profiles(result, cwd)
+    return result
+
+
+def _verified_snapshot(path: Path, digest: str) -> bytes:
+    contents = _private_contents(_snapshot_path(path))
+    if hashlib.sha256(contents).hexdigest() != digest:
+        raise ValueError("composition snapshot changed")
+    return contents
 
 
 def require_profiles(selection: CodexProfiles | None, *, unchanged: bool = False) -> None:
@@ -107,10 +185,7 @@ def require_profiles(selection: CodexProfiles | None, *, unchanged: bool = False
                                  != selection.digest):
                 raise ValueError("empty or missing profile")
         else:
-            contents = _private_contents(_snapshot_path(path))
-            if hashlib.sha256(contents).hexdigest() != selection.digest:
-                raise ValueError("composition snapshot changed")
-            _require_managed_profile(path, contents)
+            _require_managed_profile(path, _verified_snapshot(path, selection.digest))
     except (OSError, ValueError) as error:
         raise PluginError(f"Codex profiles {selection.label!r}: expected available profiles; "
                           "reopen Edit Codex profiles to prepare a new selection",
@@ -256,7 +331,7 @@ def _require_managed_profile(path: Path, contents: bytes) -> None:
     snapshot = tomllib.loads(contents.decode("utf-8"))
     inherited = _inherited_mcp_transports(path.parent, snapshot)
     if not inherited:
-        _publish(path, contents, lambda existing: _matches_composition(contents, existing))
+        _publish(path, contents, lambda existing: _check_composition(contents, existing))
         return
 
     # Keep older launch identifiers and their verified snapshots. Complete only
@@ -266,12 +341,18 @@ def _require_managed_profile(path: Path, contents: bytes) -> None:
     try:
         existing = _private_contents(path)
     except FileNotFoundError:
-        _publish(path, completed, lambda current: _matches_composition(completed, current))
+        _publish(path, completed, lambda current: _check_composition(completed, current))
         return
-    if _matches_composition(completed, existing):
+    completed_changes = _composition_changes(completed, existing)
+    if not completed_changes:
         return
-    if not _matches_composition(contents, existing):
-        raise ValueError(_OCCUPIED_COMPOSITION)
+    original_changes = _composition_changes(contents, existing)
+    if original_changes:
+        # A legacy file can legitimately have either transport layout.
+        # Report an MCP conflict only if neither layout matches its servers.
+        if "mcp_servers" not in original_changes:
+            completed_changes.discard("mcp_servers")
+        raise ProfileConflict(completed_changes)
     active = tomllib.loads(existing.decode("utf-8"))
     _add_mcp_transports(active, inherited)
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".herdr-ai-memory-") as directory:
@@ -282,37 +363,88 @@ def _require_managed_profile(path: Path, contents: bytes) -> None:
         current = _private_contents(path)
         if current == existing:
             os.replace(replacement.name, path)
-        elif not _matches_composition(completed, current):
+        elif _composition_changes(completed, current):
             raise ValueError("composition changed while restoring its MCP transports")
 
 
-def _is_reasoning_effort(value: object) -> bool:
-    # Codex models advertise their own effort names (e.g. "persistent").
-    return isinstance(value, str) and bool(value.strip())
+def _token(value: object) -> bool:
+    return isinstance(value, str) and bool(value) and value.isprintable() and not any(c.isspace() for c in value)
 
 
-def _matches_composition(contents: bytes, existing: bytes) -> bool:
+def _normalize_preferences(expected: dict, current: dict) -> None:
+    # Models advertise their own effort and speed identifiers.
+    for key in ("service_tier", "plan_mode_reasoning_effort"):
+        if key not in current or _token(current[key]):
+            _restore_defaults(expected, current, key)
+    # Unlike model-specific identifiers, Codex parses personality as an enum.
+    if current.get("personality") in (None, "none", "friendly", "pragmatic"):
+        _restore_defaults(expected, current, "personality")
+
+    effort = "model_reasoning_effort"
+    if effort not in current or _token(current[effort]):
+        # A standalone model replacement still needs a migration record.
+        if "model" not in current or (_token(current["model"]) and effort in current):
+            _restore_defaults(expected, current, "model")
+        _restore_defaults(expected, current, effort)
+
+
+def _normalize_interface(expected: dict, current: dict) -> None:
+    original = expected.get("tui", {})
+    active = current.get("tui", {})
+    if not isinstance(original, dict) or not isinstance(active, dict):
+        return
+    for key in ("status_line", "terminal_title"):
+        items = active.get(key)
+        if items is None or (isinstance(items, list) and all(_token(item) for item in items)):
+            _restore_defaults(original, active, key)
+    if "vim_mode_default" not in active or isinstance(active["vim_mode_default"], bool):
+        _restore_defaults(original, active, "vim_mode_default")
+    theme = active.get("theme")
+    if theme is None or (isinstance(theme, str) and theme.strip() and theme.isprintable()):
+        _restore_defaults(original, active, "theme")
+    if active:
+        current["tui"] = active
+
+
+def _check_composition(contents: bytes, existing: bytes) -> bool:
+    changes = _composition_changes(contents, existing)
+    if changes:
+        raise ProfileConflict(changes)
+    return True
+
+
+def _composition_changes(contents: bytes, existing: bytes) -> set[str]:
     if contents == existing:
-        return True
+        return set()
     expected, current = (tomllib.loads(value.decode("utf-8")) for value in (contents, existing))
+    if not current:
+        raise ValueError("empty managed profile")
     expected_tui = expected.get("tui", {})
     keep_animations = isinstance(expected_tui, dict) and "animations" in expected_tui
-    current_tui = current.get("tui")
-    if isinstance(expected_tui, dict) and isinstance(current_tui, dict):
-        theme = current_tui.get("theme")
-        if isinstance(theme, str) and theme.strip():
-            _restore_defaults(expected_tui, current_tui, "theme")
-    model = current.get("model")
-    if (isinstance(model, str) and model and not any(character.isspace() for character in model)
-            and _is_reasoning_effort(current.get("model_reasoning_effort"))):
-        # The TUI saves the model and explicit reasoning effort together.
-        _restore_defaults(expected, current, "model", "model_reasoning_effort")
-    # Codex writes or clears its speed selection in the active profile.
-    if current.get("service_tier") in (None, "default", "fast", "flex"):
-        _restore_defaults(expected, current, "service_tier")
+    _normalize_preferences(expected, current)
+    _normalize_interface(expected, current)
     _normalize_model_migration(expected, current)
     _normalize_trust_decisions(expected, current)
-    return contents == _encode_profile(_profile_settings(current, keep_animations))
+    _profile_settings(current, keep_animations)
+    return _changed_fields(expected, current)
+
+
+def _changed_fields(expected: dict, current: dict) -> set[str]:
+    # Compare TOML types exactly (Python considers True and 1 equal). Never
+    # include user-provided table names, paths, environment keys or values.
+    fields = set()
+    for key in expected.keys() | current.keys():
+        before, after = expected.get(key), current.get(key)
+        if before is not None and after is not None and _toml_value(before) == _toml_value(after):
+            continue
+        if (key in ("skills", "tui", "notice") and isinstance(expected.get(key, {}), dict)
+                and isinstance(current.get(key, {}), dict)):
+            nested = _changed_fields(before or {}, after or {})
+            if nested:
+                fields.update(f"{key}.{field}" for field in nested)
+                continue
+        fields.add(key if "." not in key else "other")
+    return fields
 
 
 def _normalize_trust_decisions(expected: dict, current: dict) -> None:
@@ -371,7 +503,7 @@ def _normalize_model_migration(expected: dict, current: dict) -> None:
         effort = current.get("model_reasoning_effort")
         if not _is_migrated_model(original, active, migrations):
             return
-        if effort != expected.get("model_reasoning_effort") and not _is_reasoning_effort(effort):
+        if effort != expected.get("model_reasoning_effort") and not _token(effort):
             return
         _restore_defaults(expected, current, "model", "model_reasoning_effort")
 
@@ -392,7 +524,7 @@ def _restore_defaults(expected: dict, current: dict, *keys: str) -> None:
 
 
 def _is_migrated_model(original: object, active: object, migrations: dict[str, str]) -> bool:
-    if not isinstance(active, str) or not active:
+    if not _token(active):
         return False
     if original is None:
         # A composition without a model can inherit the migration source from the base config.
